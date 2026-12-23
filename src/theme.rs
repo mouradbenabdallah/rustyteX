@@ -123,6 +123,9 @@ pub mod icon {
     pub const MOON: &str = "\u{e330}";
     pub const ZIP: &str = "\u{e958}";
     pub const NEW_FILE: &str = "\u{e236}";
+    pub const LIST: &str = "\u{e2f2}";
+    pub const PRESENT: &str = "\u{e654}";
+    pub const SIDEBAR: &str = "\u{ec24}";
     pub const ERROR: &str = "\u{e4e2}";
 }
 

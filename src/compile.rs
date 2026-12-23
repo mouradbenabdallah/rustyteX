@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::synctex::SyncTex;
+
 pub const MAX_PASSES: u32 = 4;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -15,6 +17,8 @@ pub struct CompileResult {
     pub passes: u32,
     pub log: String,
     pub pdf: Option<Vec<u8>>,
+    /// Links between the PDF and the source files.
+    pub sync: Option<SyncTex>,
     pub elapsed_ms: u128,
 }
 
@@ -254,6 +258,8 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
             "-interaction=nonstopmode",
             "-halt-on-error",
             "-file-line-error",
+            // A negative value writes the data uncompressed.
+            "-synctex=-1",
             &output_arg,
         ])
         .arg(root_rel)
@@ -307,6 +313,7 @@ pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileRes
         passes,
         log,
         pdf: None,
+        sync: None,
         elapsed_ms: started.elapsed().as_millis(),
     };
     let Ok(root_rel) = root.strip_prefix(project) else {
@@ -365,6 +372,9 @@ pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileRes
                 passes,
                 log: last_log,
                 pdf: Some(bytes),
+                sync: fs::read(out_dir.join(format!("{job}.synctex")))
+                    .ok()
+                    .map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project)),
                 elapsed_ms: started.elapsed().as_millis(),
             },
             Err(e) => fail(last_status, format!("{last_log}\nCould not read PDF output: {e}"), passes),

@@ -1,5 +1,7 @@
 // Lightweight LaTeX syntax coloring for the editor.
 
+use std::ops::Range;
+
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::FontId;
 
@@ -89,6 +91,19 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
             }
         };
         push(i - start, kind);
+    }
+    out
+}
+
+/// Byte ranges of normal text, without commands, math and comments.
+pub fn prose(text: &str) -> Vec<Range<usize>> {
+    let mut start = 0;
+    let mut out = Vec::new();
+    for (len, kind) in runs(text) {
+        if kind == Kind::Text {
+            out.push(start..start + len);
+        }
+        start += len;
     }
     out
 }

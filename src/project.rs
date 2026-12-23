@@ -1,5 +1,6 @@
 // Project files, templates, configuration and ZIP import/export on the local disk.
 
+use crate::spell::Language;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -321,6 +322,9 @@ pub struct Config {
     pub dark: bool,
     pub font_size: f32,
     pub check_updates: bool,
+    /// Compile by itself shortly after typing.
+    pub live_preview: bool,
+    pub spelling: Language,
 }
 
 impl Default for Config {
@@ -331,12 +335,16 @@ impl Default for Config {
             dark: true,
             font_size: 14.0,
             check_updates: true,
+            live_preview: true,
+            spelling: Language::Auto,
         }
     }
 }
 
 /// Line in the settings file that turns the update check off.
 const NO_UPDATES: &str = "no-update-check";
+const NO_LIVE_PREVIEW: &str = "no-live-preview";
+const SPELLING: &str = "spelling=";
 
 pub fn config_path() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -367,9 +375,12 @@ pub fn load_config() -> Config {
         }
     }
     cfg.check_updates = !text.lines().any(|l| l.trim() == NO_UPDATES);
+    cfg.live_preview = !text.lines().any(|l| l.trim() == NO_LIVE_PREVIEW);
+    let language = text.lines().find_map(|l| Language::from_code(l.trim().strip_prefix(SPELLING)?));
+    cfg.spelling = language.unwrap_or(cfg.spelling);
     let mut projs: Vec<PathBuf> = lines
         .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES)
+        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES && *l != NO_LIVE_PREVIEW && !l.starts_with(SPELLING))
         .map(PathBuf::from)
         .collect();
     cfg.last_project = projs.first().cloned();
@@ -397,6 +408,11 @@ pub fn save_config(cfg: &Config) {
         out.push_str(NO_UPDATES);
         out.push('\n');
     }
+    if !cfg.live_preview {
+        out.push_str(NO_LIVE_PREVIEW);
+        out.push('\n');
+    }
+    out.push_str(&format!("{SPELLING}{}\n", cfg.spelling.code()));
     let mut paths: Vec<String> = Vec::new();
     if let Some(last) = &cfg.last_project {
         paths.push(last.to_string_lossy().into_owned());

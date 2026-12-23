@@ -3,15 +3,22 @@
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
 mod compile;
+mod editor;
 mod highlight;
+mod latex;
 mod pdf;
+mod preview;
 mod project;
+mod search;
+mod spell;
+mod synctex;
 mod theme;
 mod update;
 mod view;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -21,7 +28,11 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 
 use compile::{compile_project, find_texbin, pick_root, tex_version, CompileResult};
+use commands::CommandPalette;
+use latex::{FileInfo, Heading};
 use pdf::{PageInfo, RenderedPage};
+use spell::{Language, Speller};
+use synctex::SyncTex;
 use project::{
     create_project, ensure_welcome, export_zip, import_zip, is_text, is_tex,
     list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
@@ -60,13 +71,27 @@ struct PdfState {
     /// Rendered pages near the visible area, with the pixel width they were rendered for.
     textures: HashMap<usize, (u32, egui::TextureHandle)>,
     errors: HashMap<usize, (u32, String)>,
-    offset_y: f32,
-    /// Page to scroll to on the next frame.
-    jump: Option<usize>,
+    offset: egui::Vec2,
+    /// Whether the scale is moving towards the chosen zoom.
+    zooming: bool,
+    /// The point of the view that stays still while zooming.
+    anchor: Option<egui::Vec2>,
+    /// Place to scroll to on the next frame: a height in the page column, in PDF points, and
+    /// how far down the view to put it (0 is the top, 1 the bottom).
+    jump: Option<(f32, f32)>,
     /// Scroll animation: start offset, end offset and start time.
     glide: Option<(f32, f32, Instant)>,
     /// When each page image appeared, to fade it in.
     shown: HashMap<usize, Instant>,
+    /// Images from before the last compilation, shown while the new ones fade in.
+    previous: HashMap<usize, egui::TextureHandle>,
+    thumbs: HashMap<usize, egui::TextureHandle>,
+    /// Thumbnails that are up to date.
+    thumbs_done: HashSet<usize>,
+    /// Page the thumbnails last scrolled to.
+    thumb_page: Option<usize>,
+    /// Area to highlight, and since when.
+    flash: Option<(usize, synctex::Area, Instant)>,
 }
 
 impl PdfState {
@@ -84,10 +109,17 @@ impl PdfState {
             last_scale: 1.0,
             textures: HashMap::new(),
             errors: HashMap::new(),
-            offset_y: 0.0,
+            offset: egui::Vec2::ZERO,
+            zooming: false,
+            anchor: None,
             jump: None,
             glide: None,
             shown: HashMap::new(),
+            previous: HashMap::new(),
+            thumbs: HashMap::new(),
+            thumbs_done: HashSet::new(),
+            thumb_page: None,
+            flash: None,
         }
     }
 
@@ -95,7 +127,13 @@ impl PdfState {
     fn keep_view_of(&mut self, old: &PdfState) {
         self.zoom = old.zoom;
         self.last_scale = old.last_scale;
-        self.offset_y = old.offset_y;
+        self.offset = old.offset;
+        self.zooming = old.zooming;
+        self.anchor = old.anchor;
+        self.glide = old.glide;
+        self.jump = old.jump;
+        self.thumbs = old.thumbs.clone();
+        self.thumb_page = old.thumb_page;
         self.page = old.page.min(self.pages.len() - 1);
         // Show the old images until the new ones are ready. Width 0 marks them as outdated.
         self.textures = old.textures.iter().map(|(page, (_, image))| (*page, (0, image.clone()))).collect();
@@ -103,6 +141,9 @@ impl PdfState {
     }
 
     fn is_current(&self, (page, px): RenderKey) -> bool {
+        if px == preview::THUMB_PX {
+            return self.thumbs_done.contains(&page);
+        }
         self.textures.get(&page).is_some_and(|(w, _)| *w == px)
             || self.errors.get(&page).is_some_and(|(w, _)| *w == px)
     }
@@ -142,6 +183,12 @@ struct ProjectState {
     buffer: String,
     saved: String,
     last_edit: Option<Instant>,
+    tabs: Vec<editor::Tab>,
+    /// What the text files define, by project-relative name.
+    index: BTreeMap<String, FileInfo>,
+    outline: Vec<Heading>,
+    /// The index does not include the latest changes to the open file.
+    stale: bool,
 }
 
 impl ProjectState {
@@ -150,6 +197,57 @@ impl ProjectState {
     }
     fn refresh(&mut self) {
         self.items = list_tree(&self.root);
+        self.index = self.sources().map(|(rel, text)| {
+            let info = latex::scan(&text, rel.to_ascii_lowercase().ends_with(".bib"));
+            (rel, info)
+        }).collect();
+        self.update_outline();
+    }
+
+    /// The names and contents of all text files, with unsaved changes.
+    fn sources(&self) -> impl Iterator<Item = (String, String)> {
+        const LARGEST: u64 = 4 << 20;
+        let active = self.active.clone().map(|rel| (rel, self.buffer.clone()));
+        let names: Vec<String> = self.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)).map(|i| i.rel.clone()).collect();
+        let root = self.root.clone();
+        names.into_iter().filter_map(move |rel| {
+            if let Some((_, text)) = active.as_ref().filter(|(name, _)| *name == rel) {
+                return Some((rel, text.clone()));
+            }
+            let path = root.join(&rel);
+            let small = fs::metadata(&path).is_ok_and(|m| m.len() <= LARGEST);
+            let text = small.then(|| fs::read_to_string(&path).ok()).flatten()?;
+            Some((rel, text))
+        })
+    }
+
+    /// The main document, relative to the project folder.
+    fn document(&self) -> Option<String> {
+        let active = self.active.as_ref().map(|r| self.root.join(r));
+        let opened = self.main.as_ref().map(|r| self.root.join(r)).filter(|p| p.is_file());
+        let path = opened.or_else(|| pick_root(&self.root, active.as_deref()))?;
+        Some(path.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/"))
+    }
+
+    fn update_index(&mut self) {
+        self.stale = false;
+        if let Some(rel) = self.active.clone() {
+            let info = latex::scan(&self.buffer, rel.to_ascii_lowercase().ends_with(".bib"));
+            self.index.insert(rel, info);
+        }
+        self.update_outline();
+    }
+
+    fn update_outline(&mut self) {
+        let document = self.document();
+        self.outline = document.as_deref().map(|d| latex::outline(&self.index, d)).unwrap_or_default();
+        // A file that the document does not include has its own outline.
+        if let Some(active) = self.active.as_ref().filter(|a| is_tex(a) && Some(*a) != document.as_ref()) {
+            let own = latex::outline(&self.index, active);
+            if !own.is_empty() && !self.outline.iter().any(|h| h.file == *active) {
+                self.outline = own;
+            }
+        }
     }
     fn name(&self) -> String {
         self.root
@@ -173,12 +271,15 @@ enum Dialog {
         error: Option<String>,
         first: bool,
     },
+    /// Confirms replacing in all files.
+    ReplaceAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 enum BottomTab {
     Problems,
     Log,
+    Search,
 }
 
 enum TopAction {
@@ -194,6 +295,26 @@ enum TopAction {
     ExportPdf,
     About,
     Quit,
+    Compile,
+    Palette,
+    Find,
+    Replace,
+    FindInProject,
+    ShowInPdf,
+    Present,
+    Focus,
+    ToggleFiles,
+    ToggleOutline,
+    TogglePdf,
+    ToggleThumbs,
+    ToggleLog,
+    ToggleLive,
+    SwitchTheme,
+    FontSize(f32),
+    Spelling(Language),
+    OpenFile(String),
+    GoTo(String, usize),
+    CloseTab,
 }
 
 struct App {
@@ -224,8 +345,42 @@ struct App {
     darkness: f32,
     show_files: bool,
     bottom_tab: BottomTab,
-    /// Line to show in the editor on the next frame.
-    goto_line: Option<usize>,
+    /// Place to show in the editor on the next frame.
+    goto: Option<editor::Goto>,
+    /// Changes whenever the text in the editor does.
+    revision: u64,
+    /// Cursor position and selection, in characters.
+    caret: usize,
+    selection: Option<std::ops::Range<usize>>,
+    /// Line with the cursor, or the first one in view.
+    reading_line: usize,
+    /// Editor that should get the keyboard focus.
+    focus_editor: Option<egui::Id>,
+    tab_drag: Option<(String, f32)>,
+    find: editor::Find,
+    completion: Option<editor::Completion>,
+    completion_since: Instant,
+    /// Look for suggestions although nothing was typed.
+    suggest_now: bool,
+    speller: Speller,
+    /// Misspelled words, in characters, and the revision they were computed for.
+    misspelled: Vec<std::ops::Range<usize>>,
+    spelled_for: Option<u64>,
+    /// Language found in the document, and the revision it was found in.
+    document_language: Language,
+    language_for: Option<u64>,
+    /// The word under an open context menu, with suggestions.
+    spell_menu: Option<(std::ops::Range<usize>, String, Vec<String>)>,
+    palette: Option<CommandPalette>,
+    presentation: Option<preview::Presentation>,
+    focus: bool,
+    show_pdf: bool,
+    show_outline: bool,
+    show_thumbs: bool,
+    sync: Option<SyncTex>,
+    /// Compile as soon as possible, without disturbing the user about errors.
+    recompile: bool,
+    quiet: bool,
     /// When the welcome page appeared, for its entrance animation.
     welcome_since: Instant,
 }
@@ -266,7 +421,32 @@ impl App {
             darkness,
             show_files: true,
             bottom_tab: BottomTab::Problems,
-            goto_line: None,
+            goto: None,
+            revision: 0,
+            caret: 0,
+            selection: None,
+            reading_line: 1,
+            focus_editor: None,
+            tab_drag: None,
+            find: Default::default(),
+            completion: None,
+            completion_since: Instant::now(),
+            suggest_now: false,
+            speller: Speller::default(),
+            misspelled: Vec::new(),
+            spelled_for: None,
+            document_language: Language::English,
+            language_for: None,
+            spell_menu: None,
+            palette: None,
+            presentation: None,
+            focus: false,
+            show_pdf: true,
+            show_outline: true,
+            show_thumbs: false,
+            sync: None,
+            recompile: false,
+            quiet: false,
             welcome_since: Instant::now(),
         };
         if app.cfg.check_updates {
@@ -369,6 +549,10 @@ impl App {
             buffer: String::new(),
             saved: String::new(),
             last_edit: None,
+            tabs: Vec::new(),
+            index: BTreeMap::new(),
+            outline: Vec::new(),
+            stale: false,
         };
         p.refresh();
         let first = p
@@ -381,9 +565,11 @@ impl App {
             let path = p.root.join(&rel);
             match fs::read_to_string(&path) {
                 Ok(text) => {
+                    p.tabs.push(editor::Tab::new(&rel));
                     p.active = Some(rel);
                     p.buffer = text.clone();
                     p.saved = text;
+                    p.update_index();
                 }
                 Err(e) => {
                     self.toast(format!("Could not read {}: {e}", path.display()), true);
@@ -405,6 +591,17 @@ impl App {
 
     /// Forgets everything that belongs to the project that was open.
     fn reset_document(&mut self) {
+        self.sync = None;
+        self.recompile = false;
+        self.quiet = false;
+        self.goto = None;
+        self.revision += 1;
+        self.caret = 0;
+        self.selection = None;
+        self.completion = None;
+        self.find = Default::default();
+        self.focus = false;
+        self.presentation = None;
         self.pdf = None;
         self.render_rx = None;
         self.render_pending = None;
@@ -477,19 +674,32 @@ impl App {
             return false;
         }
         if let Some(p) = self.project.as_mut() {
+            if !p.tabs.iter().any(|t| t.rel == rel) {
+                // New tabs open next to the current one.
+                let current = p.tabs.iter().position(|t| Some(&t.rel) == p.active.as_ref());
+                p.tabs.insert(current.map_or(p.tabs.len(), |i| i + 1), editor::Tab::new(rel));
+            }
             p.active = Some(rel.to_string());
             p.saved = text.clone();
             p.buffer = text;
             p.last_edit = None;
+            p.update_index();
         }
+        self.revision += 1;
         self.cursor = (1, 1);
+        self.caret = 0;
+        self.selection = None;
+        self.completion = None;
         true
     }
 
     fn start_compile(&mut self, ctx: &egui::Context) {
         if self.compile_rx.is_some() {
+            // The user asked for it now, so show the result of the running compilation.
+            self.quiet = false;
             return;
         }
+        self.quiet = std::mem::take(&mut self.recompile);
         if !self.save_active() {
             return;
         }
@@ -522,8 +732,11 @@ impl App {
             return;
         };
 
-        self.errors.clear();
-        self.compile_msg = "Compiling…".into();
+        // Keep the old problems while compiling in the background, so nothing flickers.
+        if !self.quiet {
+            self.errors.clear();
+            self.compile_msg = "Compiling…".into();
+        }
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -556,6 +769,7 @@ impl App {
                             state.keep_view_of(old);
                         }
                         self.pdf = Some(state);
+                        self.sync = res.sync;
                         self.render_rx = None;
                         self.render_pending = None;
                         self.render_want = None;
@@ -579,8 +793,10 @@ impl App {
                 errs.push(format!("Compilation failed (exit status {}). Open the log for details.", res.status));
             }
             self.errors = errs;
-            self.show_log = true;
-            self.bottom_tab = BottomTab::Problems;
+            if !self.quiet {
+                self.show_log = true;
+                self.bottom_tab = BottomTab::Problems;
+            }
             self.compile_msg = "Compilation failed".into();
         }
     }
@@ -603,8 +819,21 @@ impl App {
                     image,
                     egui::TextureOptions::LINEAR,
                 );
-                pdf.errors.remove(&msg.key.0);
-                pdf.textures.insert(msg.key.0, (msg.key.1, texture));
+                let page = msg.key.0;
+                if msg.key.1 == preview::THUMB_PX {
+                    pdf.thumbs.insert(page, texture);
+                    pdf.thumbs_done.insert(page);
+                    return;
+                }
+                pdf.errors.remove(&page);
+                // Width 0 marks an image from before the last compilation: fade to the new one.
+                if let Some((0, old)) = pdf.textures.insert(page, (msg.key.1, texture)) {
+                    pdf.previous.insert(page, old);
+                    pdf.shown.insert(page, Instant::now());
+                }
+            }
+            Err(_) if msg.key.1 == preview::THUMB_PX => {
+                pdf.thumbs_done.insert(msg.key.0);
             }
             Err(e) => {
                 pdf.errors.insert(msg.key.0, (msg.key.1, e));
@@ -722,6 +951,49 @@ impl App {
             }
             TopAction::ExportPdf => self.export_pdf(),
             TopAction::About => self.show_about = true,
+            TopAction::Compile => {
+                self.recompile = false;
+                self.start_compile(ctx);
+            }
+            TopAction::Palette => self.palette = Some(CommandPalette::new()),
+            TopAction::Find => self.open_find(false, false),
+            TopAction::Replace => self.open_find(true, false),
+            TopAction::FindInProject => self.open_find(self.find.replacing, true),
+            TopAction::ShowInPdf => self.show_in_pdf(true),
+            TopAction::Present => self.start_presentation(ctx),
+            TopAction::Focus => {
+                self.focus = !self.focus;
+                if self.focus {
+                    self.toast("Press F11 or Esc to leave focus mode", false);
+                }
+            }
+            TopAction::ToggleFiles => self.show_files = !self.show_files,
+            TopAction::ToggleOutline => self.show_outline = !self.show_outline,
+            TopAction::TogglePdf => self.show_pdf = !self.show_pdf,
+            TopAction::ToggleThumbs => self.show_thumbs = !self.show_thumbs,
+            TopAction::ToggleLog => self.toggle_log(),
+            TopAction::ToggleLive => {
+                self.cfg.live_preview = !self.cfg.live_preview;
+                save_config(&self.cfg);
+            }
+            TopAction::SwitchTheme => self.switch_theme(),
+            TopAction::FontSize(delta) => self.change_font_size(delta),
+            TopAction::Spelling(language) => {
+                self.cfg.spelling = language;
+                save_config(&self.cfg);
+            }
+            TopAction::OpenFile(rel) => {
+                self.select_file(&rel);
+            }
+            TopAction::GoTo(rel, line) => {
+                if self.select_file(&rel) {
+                    self.goto = Some(editor::Goto::Line(line));
+                }
+            }
+            TopAction::CloseTab => match self.project.as_ref().and_then(|p| p.active.clone()) {
+                Some(rel) => self.close_tab(&rel),
+                None => self.close_project(),
+            },
             TopAction::Quit => {
                 self.save_active();
                 save_config(&self.cfg);
@@ -766,34 +1038,52 @@ impl App {
         if !matches!(self.dialog, Dialog::None) {
             return;
         }
-        let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key));
-        if pressed(egui::Key::S) {
-            self.handle_action(TopAction::Save, ctx);
+        if self.palette.is_some() || self.presentation.is_some() {
+            return;
         }
-        if pressed(egui::Key::O) {
+        use egui::{Key, Modifiers};
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        let (ctrl, shift, none) = (Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT, Modifiers::NONE);
+        if pressed(shift, Key::P) {
+            self.handle_action(TopAction::Palette, ctx);
+        }
+        if pressed(ctrl, Key::O) {
             self.handle_action(TopAction::OpenFolder, ctx);
         }
-        if pressed(egui::Key::N) {
+        if pressed(ctrl, Key::N) {
             self.handle_action(TopAction::NewFile, ctx);
-        }
-        if pressed(egui::Key::W) {
-            self.close_project();
         }
         // The rest needs an open project.
         if self.project.is_none() {
             return;
         }
-        if pressed(egui::Key::E) {
-            self.handle_action(TopAction::ExportPdf, ctx);
+        // Keys with Shift come first, because Ctrl+F would also accept Ctrl+Shift+F.
+        for (modifiers, key, action) in [
+            (shift, Key::F, TopAction::FindInProject),
+            (ctrl, Key::F, TopAction::Find),
+            (ctrl, Key::H, TopAction::Replace),
+            (ctrl, Key::J, TopAction::ShowInPdf),
+            (ctrl, Key::S, TopAction::Save),
+            (ctrl, Key::W, TopAction::CloseTab),
+            (ctrl, Key::E, TopAction::ExportPdf),
+            (ctrl, Key::B, TopAction::ToggleFiles),
+            (ctrl, Key::L, TopAction::ToggleLog),
+            (ctrl, Key::Enter, TopAction::Compile),
+            (none, Key::F5, TopAction::Present),
+            (none, Key::F11, TopAction::Focus),
+        ] {
+            if pressed(modifiers, key) {
+                self.handle_action(action, ctx);
+            }
         }
-        if pressed(egui::Key::B) {
-            self.show_files = !self.show_files;
+        if pressed(shift, Key::Tab) {
+            self.next_tab(-1);
         }
-        if pressed(egui::Key::L) {
-            self.toggle_log();
+        if pressed(ctrl, Key::Tab) {
+            self.next_tab(1);
         }
-        if pressed(egui::Key::Enter) {
-            self.start_compile(ctx);
+        if self.focus && !self.find.open && self.completion.is_none() && pressed(none, Key::Escape) {
+            self.focus = false;
         }
         // Pick up files added or removed by other programs.
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
@@ -803,13 +1093,41 @@ impl App {
         }
     }
 
+    /// Loads the dictionary for the language of the document.
+    fn update_spelling(&mut self, ctx: &egui::Context) {
+        let language = match self.cfg.spelling {
+            _ if self.project.is_none() => return,
+            Language::Auto => {
+                if self.language_for != Some(self.revision) {
+                    self.language_for = Some(self.revision);
+                    let project = self.project.as_ref();
+                    let french = project.is_some_and(|p| {
+                        let document = p.document();
+                        let text = if document == p.active { Some(p.buffer.clone()) } else { document.and_then(|d| fs::read_to_string(p.root.join(d)).ok()) };
+                        text.is_some_and(|t| spell::is_french(&t))
+                    });
+                    self.document_language = if french { Language::French } else { Language::English };
+                }
+                self.document_language
+            }
+            language => language,
+        };
+        let ctx = ctx.clone();
+        self.speller.set_language(language, move || ctx.request_repaint());
+        if self.speller.poll() || language == Language::Off {
+            self.spelled_for = None;
+        }
+    }
+
     fn autosave(&mut self, ctx: &egui::Context) {
         let due = self
             .project
             .as_ref()
             .is_some_and(|p| p.dirty() && p.last_edit.is_some_and(|t| t.elapsed() >= AUTOSAVE_DELAY));
         if due {
-            self.save_active();
+            if self.save_active() && self.cfg.live_preview {
+                self.recompile = true;
+            }
         } else if self.project.as_ref().is_some_and(ProjectState::dirty) {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
@@ -819,6 +1137,26 @@ impl App {
         let mut dlg = std::mem::replace(&mut self.dialog, Dialog::None);
         match &mut dlg {
             Dialog::None => {}
+            Dialog::ReplaceAll => {
+                let files = self.find.hits.iter().map(|h| &h.file).collect::<HashSet<_>>().len();
+                let mut replace = false;
+                let mut keep = true;
+                let response = theme::dialog(ctx, "Replace").show(ctx, |ui| {
+                    theme::dialog_title(ui, "Replace in all files?", 400.0);
+                    let (query, with) = (&self.find.query, &self.find.with);
+                    ui.label(format!("\"{query}\" becomes \"{with}\" in {files} files. This cannot be undone."));
+                    ui.add_space(14.0);
+                    theme::dialog_buttons(ui, |ui| {
+                        replace = theme::primary_button(ui, true, "Replace all").clicked();
+                        keep = !ui.button("Cancel").clicked();
+                    });
+                });
+                if replace {
+                    self.replace_in_project();
+                } else if keep && !response.should_close() {
+                    self.dialog = Dialog::ReplaceAll;
+                }
+            }
             Dialog::NewProject {
                 name,
                 location,
@@ -1008,12 +1346,20 @@ impl App {
             self.open_path(&path, &ctx);
         }
 
+        if self.recompile && self.compile_rx.is_none() && self.project.is_some() {
+            self.start_compile(&ctx);
+        }
         if self.compile_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
+        if let Some(project) = self.project.as_mut().filter(|p| p.stale) {
+            project.update_index();
+        }
+        self.update_spelling(&ctx);
 
         self.animate_theme(&ctx);
         self.show(ui, &ctx);
+        self.command_palette(&ctx);
         self.dialogs(&ctx);
         self.about_window(&ctx);
 

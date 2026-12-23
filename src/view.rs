@@ -1,27 +1,25 @@
 // The main window: menus, file tree, editor, PDF preview, problems and status bar.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
-    Sense, Stroke, StrokeKind,
+    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
+    Sense, Stroke,
 };
 
 use super::*;
-use crate::highlight;
+use crate::spell::Language;
 use crate::theme::{self, icon, icon_button, icon_font, primary_button, semibold, Palette, ACCENT};
 
-const BAR_HEIGHT: f32 = 38.0;
+pub const BAR_HEIGHT: f32 = 38.0;
 const ROW_HEIGHT: f32 = 25.0;
-const GLIDE_TIME: f32 = 0.32;
-const FADE_TIME: f32 = 0.18;
 
-fn ease_out(t: f32) -> f32 {
+pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
+pub fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
     let clicked = ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked();
     if clicked {
         ui.close();
@@ -82,7 +80,7 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, item: &TreeItem, collapsed: bool, se
 }
 
 impl App {
-    fn colors(&self) -> Palette {
+    pub fn colors(&self) -> Palette {
         theme::blend(self.darkness)
     }
 
@@ -96,12 +94,16 @@ impl App {
         }
     }
 
-    fn switch_theme(&mut self) {
+    pub fn switch_theme(&mut self) {
         self.cfg.dark = !self.cfg.dark;
         save_config(&self.cfg);
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.presentation.is_some() {
+            self.present(ui, ctx);
+            return;
+        }
         self.top_bar(ui, ctx);
         self.update_banner(ui);
         if self.project.is_none() {
@@ -122,15 +124,18 @@ impl App {
         let mut action = None;
         let mut compile = false;
         let frame = Frame::new().fill(p.chrome).inner_margin(Margin::symmetric(8, 0));
-        egui::Panel::top("top_bar").exact_size(42.0).frame(frame).show(ui, |ui| {
+        let mut shown = !self.focus;
+        egui::Panel::top("top_bar").exact_size(42.0).frame(frame).show_collapsible(ui, &mut shown, |ui| {
             let title = self.project.as_ref().map(ProjectState::name).unwrap_or_default();
             ui.painter().text(ui.max_rect().center(), Align2::CENTER_CENTER, title, FontId::proportional(13.0), p.muted);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
                 let busy = self.compile_rx.is_some();
-                let text = if busy { "Compiling…" } else { "Recompile" };
+                // Compiling after typing should not make the button flicker.
+                let waiting = busy && !self.quiet;
+                let text = if waiting { "Compiling…" } else { "Recompile" };
                 if self.project.is_some() {
-                    compile = primary_button(ui, !busy, text).on_hover_text("Ctrl+Enter").clicked();
+                    compile = primary_button(ui, !waiting, text).on_hover_text("Ctrl+Enter").clicked();
                 }
                 if theme::theme_switch(ui, self.cfg.dark, self.darkness).clicked() {
                     self.switch_theme();
@@ -181,16 +186,35 @@ impl App {
                         if open {
                             ui.separator();
                         }
-                        if open && menu_item(ui, "Close project", "Ctrl+W") {
+                        if open && menu_item(ui, "Close project", "") {
                             action = Some(TopAction::CloseProject);
                         }
                         if menu_item(ui, "Quit", "") {
                             action = Some(TopAction::Quit);
                         }
                     });
+                    if self.project.is_some() {
+                        ui.menu_button("Edit", |ui| {
+                            ui.set_min_width(230.0);
+                            for (label, key, run) in [
+                                ("Find", "Ctrl+F", TopAction::Find),
+                                ("Find and replace", "Ctrl+H", TopAction::Replace),
+                                ("Find in project", "Ctrl+Shift+F", TopAction::FindInProject),
+                                ("Show in PDF", "Ctrl+J", TopAction::ShowInPdf),
+                            ] {
+                                if menu_item(ui, label, key) {
+                                    action = Some(run);
+                                }
+                            }
+                        });
+                    }
                     ui.menu_button("View", |ui| {
                         ui.set_min_width(210.0);
                         let open = self.project.is_some();
+                        if menu_item(ui, "Command palette…", "Ctrl+Shift+P") {
+                            action = Some(TopAction::Palette);
+                        }
+                        ui.separator();
                         if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+B") {
                             self.show_files = !self.show_files;
                         }
@@ -198,8 +222,31 @@ impl App {
                             self.toggle_log();
                         }
                         if open {
+                            for (label, key, on, run) in [
+                                ("Hide outline", "", self.show_outline, TopAction::ToggleOutline),
+                                ("Hide preview", "", self.show_pdf, TopAction::TogglePdf),
+                                ("Focus mode", "F11", true, TopAction::Focus),
+                                ("Present PDF", "F5", true, TopAction::Present),
+                            ] {
+                                if menu_item(ui, &if on { label.to_owned() } else { label.replace("Hide", "Show") }, key) {
+                                    action = Some(run);
+                                }
+                            }
                             ui.separator();
                         }
+                        let mut live = self.cfg.live_preview;
+                        if ui.checkbox(&mut live, "Live preview").on_hover_text("Compile by itself after typing").changed() {
+                            action = Some(TopAction::ToggleLive);
+                        }
+                        ui.menu_button("Spelling", |ui| {
+                            for language in Language::ALL {
+                                if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
+                                    action = Some(TopAction::Spelling(language));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
                         if menu_item(ui, "Larger editor text", "") {
                             self.change_font_size(1.0);
                         }
@@ -234,7 +281,7 @@ impl App {
         self.bottom_tab = if self.errors.is_empty() { BottomTab::Log } else { BottomTab::Problems };
     }
 
-    fn change_font_size(&mut self, delta: f32) {
+    pub fn change_font_size(&mut self, delta: f32) {
         self.cfg.font_size = (self.cfg.font_size + delta).clamp(10.0, 28.0);
         save_config(&self.cfg);
     }
@@ -329,7 +376,8 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let p = &self.colors();
         let frame = Frame::new().fill(p.chrome).inner_margin(Margin::symmetric(12, 0));
-        egui::Panel::bottom("status_bar").exact_size(26.0).frame(frame).show(ui, |ui| {
+        let mut shown = !self.focus;
+        egui::Panel::bottom("status_bar").exact_size(26.0).frame(frame).show_collapsible(ui, &mut shown, |ui| {
             ui.horizontal_centered(|ui| {
                 let small = |text: String, color| RichText::new(text).size(12.0).color(color);
                 if self.texbin.is_none() {
@@ -358,7 +406,8 @@ impl App {
 
     fn file_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let p = &self.colors();
-        let mut open = self.show_files;
+        let mut open = self.show_files && !self.focus;
+        let mut goto = None;
         let mut clicked: Option<(String, bool)> = None;
         let mut new_file = false;
         egui::Panel::left("files_panel")
@@ -380,6 +429,14 @@ impl App {
                 let Some(project) = self.project.as_ref() else {
                     return;
                 };
+                let mut outline = self.show_outline && !project.outline.is_empty();
+                egui::Panel::bottom("outline")
+                    .resizable(true)
+                    .default_size(230.0)
+                    .min_size(90.0)
+                    .max_size((ui.available_height() - 90.0).max(90.0))
+                    .frame(Frame::new().fill(p.chrome))
+                    .show_collapsible(ui, &mut outline, |ui| goto = outline_list(ui, p, project, self.reading_line));
                 egui::ScrollArea::vertical().id_salt("files_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     for item in &project.items {
                         // A row is as tall as its most closed parent folder allows.
@@ -407,7 +464,12 @@ impl App {
                     }
                 });
             });
-        self.show_files = open;
+        if !self.focus {
+            self.show_files = open;
+        }
+        if let Some((file, line)) = goto {
+            self.handle_action(TopAction::GoTo(file, line), ctx);
+        }
         match clicked {
             Some((rel, true)) => {
                 if let Some(project) = self.project.as_mut() {
@@ -426,97 +488,9 @@ impl App {
         }
     }
 
-    fn pdf_panel(&mut self, ui: &mut egui::Ui) {
-        let p = &self.colors();
-        let mut export = false;
-        let mut want = None;
-        egui::Panel::right("pdf_panel")
-            .resizable(true)
-            .default_size((ui.available_width() * 0.5).max(340.0))
-            .min_size(320.0)
-            .max_size((ui.available_width() - 300.0).max(320.0))
-            .frame(Frame::new().fill(p.canvas))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                Frame::new().fill(p.chrome).inner_margin(Margin::symmetric(8, 0)).show(ui, |ui| {
-                    let size = vec2(ui.available_width(), BAR_HEIGHT);
-                    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                        ui.set_min_size(size);
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let Some(pdf) = self.pdf.as_mut() else {
-                            ui.add_space(6.0);
-                            ui.label(semibold("Preview"));
-                            return;
-                        };
-                        let last = pdf.pages.len() - 1;
-                        if icon_button(ui, icon::UP, "Previous page", pdf.page > 0).clicked() {
-                            pdf.jump = Some(pdf.page - 1);
-                        }
-                        if icon_button(ui, icon::DOWN, "Next page", pdf.page < last).clicked() {
-                            pdf.jump = Some(pdf.page + 1);
-                        }
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} of {}", pdf.page + 1, last + 1)).color(p.muted));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            export = ui.button("Export PDF").clicked();
-                            ui.add_space(8.0);
-                            if icon_button(ui, icon::PLUS, "Zoom in", pdf.last_scale < 4.0).clicked() {
-                                pdf.zoom = Zoom::Custom((pdf.last_scale * 1.15).min(4.0));
-                            }
-                            let label = format!("{:.0}%", pdf.last_scale * 100.0);
-                            ui.menu_button(label, |ui| {
-                                if menu_item(ui, "Fit width", "") {
-                                    pdf.zoom = Zoom::Fit;
-                                }
-                                for percent in [50, 75, 100, 125, 150, 200] {
-                                    if menu_item(ui, &format!("{percent}%"), "") {
-                                        pdf.zoom = Zoom::Custom(percent as f32 / 100.0);
-                                    }
-                                }
-                            });
-                            if icon_button(ui, icon::MINUS, "Zoom out", pdf.last_scale > 0.25).clicked() {
-                                pdf.zoom = Zoom::Custom((pdf.last_scale / 1.15).max(0.25));
-                            }
-                        });
-                    });
-                });
-                let line = ui.cursor().min.y;
-                ui.painter().hline(ui.max_rect().x_range(), line, Stroke::new(1.0, p.border));
-                ui.add_space(1.0);
-
-                if let Some(pdf) = self.pdf.as_mut() {
-                    want = pdf_pages(ui, pdf, p);
-                    return;
-                }
-                let (title, text) = if self.texbin.is_none() {
-                    ("TeX is not installed", NO_TEX_HELP)
-                } else if self.compile_rx.is_some() {
-                    ("Compiling…", "")
-                } else if !self.errors.is_empty() {
-                    ("The document did not compile", "Fix the problems listed under the editor, then recompile.")
-                } else {
-                    ("No preview yet", "Recompile to see the PDF here.")
-                };
-                ui.add_space(ui.available_height() * 0.38);
-                ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.set_max_width(320.0);
-                    ui.label(semibold(title).size(14.0));
-                    ui.label(RichText::new(text).color(p.muted));
-                });
-            });
-        if self.render_want != want {
-            self.render_want = want;
-            self.render_want_since = Instant::now();
-        }
-        if export {
-            self.export_pdf();
-        }
-    }
-
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
         let p = &self.colors();
-        let mut open = self.show_log;
+        let mut open = self.show_log && !self.focus;
         let mut close = false;
         let mut goto = None;
         egui::Panel::bottom("bottom_panel")
@@ -533,7 +507,10 @@ impl App {
                         0 => "Problems".to_string(),
                         n => format!("Problems ({n})"),
                     };
-                    for (tab, label) in [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, "Log")] {
+                    for (tab, label) in [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, "Log"), (BottomTab::Search, "Search results")] {
+                        if tab == BottomTab::Search && !(self.find.open && self.find.project) {
+                            continue;
+                        }
                         let active = self.bottom_tab == tab;
                         let color = if active { p.text } else { p.muted };
                         let response = ui.add(egui::Label::new(RichText::new(label).color(color)).selectable(false).sense(Sense::click()));
@@ -568,6 +545,35 @@ impl App {
                                 }
                             }
                         }
+                        BottomTab::Search => {
+                            let files = self.find.hits.iter().map(|h| &h.file).collect::<HashSet<_>>().len();
+                            let text = match self.find.hits.len() {
+                                0 => "No results".into(),
+                                n => format!("{n} results in {files} files"),
+                            };
+                            ui.label(RichText::new(text).size(12.0).color(p.muted));
+                            ui.add_space(4.0);
+                            let row_height = 24.0;
+                            for hit in &self.find.hits {
+                                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+                                if !ui.is_rect_visible(rect) {
+                                    continue;
+                                }
+                                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &hit.text));
+                                let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered());
+                                ui.painter().rect_filled(rect, CornerRadius::same(4), p.hover.gamma_multiply(hover));
+                                let place = format!("{}:{}", hit.file, hit.line);
+                                let at = pos2(rect.left() + 6.0, rect.center().y);
+                                let used = ui.painter().text(at, Align2::LEFT_CENTER, place, FontId::proportional(12.0), p.muted);
+                                let mut job = LayoutJob::simple_singleline(hit.text.clone(), FontId::monospace(12.0), p.text);
+                                job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - used.right() - 20.0).max(20.0));
+                                let galley = ui.painter().layout_job(job);
+                                ui.painter().galley(pos2(used.right() + 14.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
+                                if response.clicked() {
+                                    goto = Some((hit.file.clone(), hit.line));
+                                }
+                            }
+                        }
                         BottomTab::Log if self.log.trim().is_empty() => {
                             ui.label(RichText::new("The log appears here after compiling").color(p.muted));
                         }
@@ -577,128 +583,14 @@ impl App {
                     });
                 });
             });
-        self.show_log = open && !close;
+        if !self.focus {
+            self.show_log = open && !close;
+        }
         if let Some((file, line)) = goto {
             if self.select_file(&file) {
-                self.goto_line = Some(line);
+                self.goto = Some(editor::Goto::Line(line));
             }
         }
-    }
-
-    fn editor(&mut self, ui: &mut egui::Ui) {
-        let p = &self.colors();
-        egui::CentralPanel::default().frame(Frame::new().fill(p.editor)).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let Some(project) = self.project.as_mut().filter(|project| project.active.is_some()) else {
-                ui.add_space(ui.available_height() * 0.4);
-                ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(semibold("No file open").size(14.0));
-                    ui.label(RichText::new("Choose a file on the left, or create one.").color(p.muted));
-                });
-                return;
-            };
-            let name = project.active.clone().unwrap_or_default();
-            let mut title_id = None;
-            Frame::new().fill(p.chrome).show(ui, |ui| {
-                let size = vec2(ui.available_width(), BAR_HEIGHT);
-                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_size(size);
-                    ui.add_space(14.0);
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    if let Some((folder, _)) = name.rsplit_once('/') {
-                        ui.label(RichText::new(format!("{} / ", folder.replace('/', " / "))).color(p.muted));
-                    }
-                    title_id = Some(ui.label(name.rsplit('/').next().unwrap_or(&name)).id);
-                    let unsaved = ui.ctx().animate_bool_responsive(Id::unique("unsaved"), project.dirty());
-                    let (dot, response) = ui.allocate_exact_size(vec2(22.0, 10.0), Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 3.0, p.muted.gamma_multiply(unsaved));
-                    response.on_hover_text("Changes are saved automatically");
-                });
-            });
-            let line = ui.cursor().min.y;
-            ui.painter().hline(ui.max_rect().x_range(), line, Stroke::new(1.0, p.border));
-            ui.add_space(1.0);
-
-            let font = FontId::monospace(self.cfg.font_size);
-            let digits = project.buffer.lines().count().max(1).to_string().len().max(3);
-            let gutter = (digits as f32 * self.cfg.font_size * 0.6 + 30.0).min(120.0);
-            let latex = [".tex", ".sty", ".cls", ".bib", ".ltx", ".def"].iter().any(|e| name.to_ascii_lowercase().ends_with(e));
-            let goto = self.goto_line.take();
-            let mut cursor = None;
-            let mut changed = false;
-            egui::ScrollArea::vertical().id_salt(("editor", &name)).auto_shrink([false, false]).show(ui, |ui| {
-                let current_line = ui.painter().add(egui::Shape::Noop);
-                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
-                    let job = highlight::layout(text.as_str(), latex, font.clone(), p, width);
-                    ui.fonts_mut(|fonts| fonts.layout_job(job))
-                };
-                let min_height = ui.available_height();
-                let output = egui::TextEdit::multiline(&mut project.buffer)
-                    .id_salt(("source", &name))
-                    .frame(Frame::NONE.inner_margin(Margin { left: gutter as i8, right: 16, top: 10, bottom: 40 }))
-                    .desired_width(f32::INFINITY)
-                    .min_size(vec2(0.0, min_height))
-                    .lock_focus(true)
-                    .layouter(&mut layouter)
-                    .show(ui);
-                changed = output.response.changed();
-                if let Some(id) = title_id {
-                    output.response.response.clone().labelled_by(id);
-                }
-                let galley = &output.galley;
-                let left = ui.max_rect().left();
-
-                let mut active_y = None;
-                if let Some(range) = output.cursor_range {
-                    let caret = galley.pos_from_cursor(range.primary).translate(output.galley_pos.to_vec2());
-                    active_y = Some(caret.center().y);
-                    let band = Rect::from_x_y_ranges(ui.max_rect().x_range(), caret.y_range());
-                    if range.is_empty() {
-                        ui.painter().set(current_line, egui::epaint::RectShape::filled(band, 0.0, p.line));
-                    }
-                    cursor = Some(range.primary.index.0);
-                }
-
-                // Line numbers, only for the rows in view.
-                let clip = ui.clip_rect();
-                let mut number = 1;
-                let mut starts_line = true;
-                for row in &galley.rows {
-                    let y = output.galley_pos.y + row.pos.y;
-                    let height = row.row.size.y;
-                    if starts_line {
-                        if y + height >= clip.top() && y <= clip.bottom() {
-                            let current = active_y.is_some_and(|a| a >= y && a <= y + height);
-                            let color = if current { p.text } else { p.faint };
-                            let at = pos2(left + gutter - 16.0, y + height / 2.0);
-                            let size = FontId::monospace(self.cfg.font_size - 1.5);
-                            ui.painter().text(at, Align2::RIGHT_CENTER, number, size, color);
-                        }
-                        number += 1;
-                    }
-                    starts_line = row.ends_with_newline;
-                }
-
-                if let Some(line) = goto {
-                    let start = galley.job.text.split_inclusive('\n').take(line.saturating_sub(1)).map(|l| l.chars().count()).sum::<usize>();
-                    let target = CCursor::new(start);
-                    let mut state = output.state.clone();
-                    state.cursor.set_char_range(Some(CCursorRange::one(target)));
-                    state.store(ui.ctx(), output.response.id);
-                    output.response.request_focus();
-                    let rect = galley.pos_from_cursor(target).translate(output.galley_pos.to_vec2());
-                    ui.scroll_to_rect(rect, Some(Align::Center));
-                }
-            });
-            if changed {
-                project.last_edit = Some(Instant::now());
-            }
-            if let Some(index) = cursor {
-                let before = project.buffer.chars().take(index);
-                self.cursor = before.fold((1, 1), |(line, column), c| if c == '\n' { (line + 1, 1) } else { (line, column + 1) });
-            }
-        });
     }
 
     fn show_toast(&mut self, ctx: &egui::Context) {
@@ -733,7 +625,6 @@ impl App {
     }
 }
 
-/// One problem. Returns its file and line when clicked.
 fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>) {
     ui.label(semibold("Start"));
     ui.add_space(8.0);
@@ -798,6 +689,50 @@ fn welcome_row(ui: &mut egui::Ui, p: &Palette, icon: &str, title: &str, detail: 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The headings of the document. Returns the file and line of a clicked one.
+fn outline_list(ui: &mut egui::Ui, p: &Palette, project: &ProjectState, line: usize) -> Option<(String, usize)> {
+    let mut clicked = None;
+    ui.painter().hline(ui.max_rect().x_range(), ui.max_rect().top(), Stroke::new(1.0, p.border));
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), BAR_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(14.0);
+        ui.label(semibold("Outline"));
+    });
+    // The section being read is the last one that starts before the current line.
+    let here = |h: &latex::Heading| Some(&h.file) == project.active.as_ref() && h.line <= line;
+    let current = project.outline.iter().rposition(here);
+    egui::ScrollArea::vertical().id_salt("outline_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let marker = ui.painter().add(egui::Shape::Noop);
+        for (i, heading) in project.outline.iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TreeItem, true, &heading.title));
+            let back = rect.shrink2(vec2(6.0, 1.0));
+            let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered());
+            ui.painter().rect_filled(back, CornerRadius::same(4), p.hover.gamma_multiply(hover * 0.7));
+            if Some(i) == current {
+                // The marker slides between sections, independent of scrolling.
+                let top = ui.min_rect().top();
+                let y = ui.ctx().animate_value_with_time(Id::unique("outline_marker"), back.top() - top, 0.18) + top;
+                let mark = Rect::from_min_size(pos2(back.left(), y), vec2(2.0, back.height()));
+                ui.painter().set(marker, egui::epaint::RectShape::filled(mark, 1.0, ACCENT));
+            }
+            let x = rect.left() + 16.0 + heading.level as f32 * 13.0;
+            let color = if Some(i) == current { p.text } else { p.muted };
+            let title = if heading.title.is_empty() { "Untitled" } else { &heading.title };
+            let mut job = LayoutJob::simple_singleline(title.to_owned(), FontId::proportional(13.0), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - x - 8.0).max(10.0));
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
+            if response.clicked() {
+                clicked = Some((heading.file.clone(), heading.line));
+            }
+        }
+        ui.add_space(8.0);
+    });
+    clicked
+}
+
+/// One problem. Returns its file and line when clicked.
 fn problem_row(ui: &mut egui::Ui, p: &Palette, entry: &str) -> Option<(String, usize)> {
     let (location, message) = problem_location(entry);
     // TeX prints the unknown command on a separate line.
@@ -821,92 +756,12 @@ fn problem_row(ui: &mut egui::Ui, p: &Palette, entry: &str) -> Option<(String, u
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked().then(|| (file.to_string(), line))
 }
 
-/// Shows all pages in one scrollable column. Only pages near the visible area are kept as
-/// images. Returns the next page that needs rendering.
-fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Option<RenderKey> {
-    let (tops, column_height) = page_column(&pdf.pages);
-    let widest = pdf.pages.iter().fold(1.0f32, |w, p| w.max(p.width));
-    let view = ui.available_size();
-    let scale = match pdf.zoom {
-        Zoom::Fit => (view.x - 40.0).max(100.0) / widest,
-        Zoom::Custom(z) => z,
-    };
-    // Everything scales together, so scaling the offset keeps the same text in view.
-    let mut offset = pdf.offset_y * scale / pdf.last_scale;
-    if scale != pdf.last_scale {
-        pdf.glide = None;
-    }
-    pdf.last_scale = scale;
-    if let Some(page) = pdf.jump.take() {
-        let target = (tops[page.min(tops.len() - 1)] - PAGE_GAP) * scale;
-        let end = (column_height * scale - view.y).max(0.0);
-        pdf.glide = Some((offset, target.min(end), Instant::now()));
-    }
-    if ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.pointer.any_down()) {
-        pdf.glide = None;
-    }
-    if let Some((from, to, since)) = pdf.glide {
-        let t = since.elapsed().as_secs_f32() / GLIDE_TIME;
-        offset = from + (to - from) * ease_out(t);
-        if t >= 1.0 {
-            pdf.glide = None;
-        }
-        ui.ctx().request_repaint();
-    }
-    let ppp = ui.ctx().pixels_per_point();
-    let content = vec2((widest * scale + 40.0).max(view.x), column_height * scale);
-
-    let mut area = egui::ScrollArea::both().id_salt("pdf_scroll").auto_shrink([false, false]);
-    if (offset - pdf.offset_y).abs() > 0.01 || pdf.textures.is_empty() {
-        area = area.vertical_scroll_offset(offset);
-    }
-    let output = area.show_viewport(ui, |ui, viewport| {
-        ui.set_min_size(content);
-        let origin = ui.min_rect().min;
-        // The page a third of the way down the view is the one being read.
-        let reading = (viewport.min.y + viewport.height() / 3.0) / scale;
-        pdf.page = tops.partition_point(|top| *top <= reading).saturating_sub(1);
-
-        let near = viewport.expand2(vec2(0.0, viewport.height()));
-        let mut wanted: Vec<(f32, RenderKey)> = Vec::new();
-        for (i, info) in pdf.pages.iter().enumerate() {
-            let size = vec2(info.width, info.height) * scale;
-            let top = tops[i] * scale;
-            if top + size.y < near.min.y || top > near.max.y {
-                pdf.textures.remove(&i);
-                pdf.shown.remove(&i);
-                continue;
-            }
-            let rect = Rect::from_min_size(origin + vec2((content.x - size.x) / 2.0, top), size);
-            let key = (i, render_width(*info, scale, ppp));
-            if !pdf.is_current(key) {
-                let distance = (top + size.y / 2.0 - viewport.center().y).abs();
-                wanted.push((distance, key));
-            }
-            ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
-            if let Some((_, texture)) = pdf.textures.get(&i) {
-                let since = *pdf.shown.entry(i).or_insert_with(Instant::now);
-                let shown = ease_out(since.elapsed().as_secs_f32() / FADE_TIME);
-                if shown < 1.0 {
-                    ui.ctx().request_repaint();
-                }
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                ui.painter().image(texture.id(), rect, uv, Color32::WHITE.gamma_multiply(shown));
-            } else if let Some((_, error)) = pdf.errors.get(&i) {
-                let text = format!("Page {} cannot be shown: {error}", i + 1);
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette(false).error);
-            }
-            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, p.border), StrokeKind::Outside);
-        }
-        wanted.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, key)| key)
-    });
-    pdf.offset_y = output.state.clamped_offset().y;
-    output.inner
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preview::GLIDE_TIME;
+    use eframe::egui::{Event, Key, Modifiers, Role};
+    use std::time::Instant;
 
     #[test]
     fn finds_problem_locations() {
@@ -924,7 +779,7 @@ mod tests {
         fs::write(dir.join("main.tex"), "one\ntwo\nthree\nfour\n").unwrap();
         fs::write(dir.join("parts/intro.tex"), "Hello\n").unwrap();
         let ctx = egui::Context::default();
-        let cfg = Config { check_updates: false, ..Default::default() };
+        let cfg = Config { check_updates: false, live_preview: false, spelling: Language::Off, ..Default::default() };
         let mut app = App::new(&ctx, cfg, Some(dir.clone()));
         // These tests are about the window, not about compiling.
         app.compile_rx = None;
@@ -950,7 +805,7 @@ mod tests {
     #[test]
     fn files_and_folders_open_by_clicking() {
         let (dir, mut ui) = open_app("files");
-        ui.get_by_label("intro.tex").click();
+        ui.get_by_role_and_label(Role::ListItem, "intro.tex").click();
         ui.run_steps(5);
         assert_eq!(ui.state().project.as_ref().unwrap().active.as_deref(), Some("parts/intro.tex"));
         ui.get_by_label("parts").click();
@@ -1027,8 +882,10 @@ mod tests {
     fn welcome_page_lists_and_opens_recent_projects() {
         let (dir, mut ui) = open_app("welcome");
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
-        ui.run_steps(5);
+        for _ in 0..2 {
+            ui.key_press_modifiers(Modifiers::COMMAND, Key::W);
+            ui.run_steps(5);
+        }
         assert!(ui.state().project.is_none(), "closing should show the welcome page");
         for label in ["New project", "Open folder", "Import ZIP"] {
             assert!(ui.query_by_label(label).is_some(), "{label}");
@@ -1036,6 +893,306 @@ mod tests {
         ui.get_by_label(&name).click();
         ui.run_steps(5);
         assert_eq!(ui.state().project.as_ref().unwrap().root, dir);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn buffer(ui: &Harness<App>) -> String {
+        ui.state().project.as_ref().unwrap().buffer.clone()
+    }
+
+    /// Puts the cursor in the open file, after `text`.
+    fn write(ui: &mut Harness<App>, text: &str) {
+        let end = text.chars().count();
+        ui.state_mut().project.as_mut().unwrap().buffer = text.into();
+        ui.state_mut().text_changed();
+        ui.state_mut().goto = Some(editor::Goto::Range(end..end, true));
+        ui.run_steps(4);
+    }
+
+    fn type_text(ui: &mut Harness<App>, text: &str) {
+        ui.event(Event::Text(text.into()));
+        ui.run_steps(4);
+    }
+
+    #[test]
+    fn tabs_open_switch_and_close() {
+        let (dir, mut ui) = open_app("tabs");
+        let tabs = |ui: &Harness<App>| -> Vec<String> {
+            ui.state().project.as_ref().unwrap().tabs.iter().map(|t| t.rel.clone()).collect()
+        };
+        let active = |ui: &Harness<App>| ui.state().project.as_ref().unwrap().active.clone();
+        ui.get_by_role_and_label(Role::ListItem, "intro.tex").click();
+        ui.run_steps(5);
+        std::thread::sleep(Duration::from_millis(220));
+        ui.run_steps(20);
+        assert_eq!(tabs(&ui), ["main.tex", "parts/intro.tex"]);
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::Tab);
+        ui.run_steps(3);
+        assert_eq!(active(&ui).as_deref(), Some("main.tex"));
+        ui.get_by_role_and_label(Role::Tab, "intro.tex").click();
+        ui.run_steps(3);
+        assert_eq!(active(&ui).as_deref(), Some("parts/intro.tex"));
+
+        // Dragging a tab past its neighbor swaps them.
+        let from = ui.get_by_role_and_label(Role::Tab, "intro.tex").rect().center();
+        ui.event(Event::PointerMoved(from));
+        ui.event(Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        for step in 0..12 {
+            ui.event(Event::PointerMoved(from - vec2(step as f32 * 10.0, 0.0)));
+            ui.run_steps(1);
+        }
+        let end = from - vec2(110.0, 0.0);
+        ui.event(Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        ui.run_steps(20);
+        assert_eq!(tabs(&ui), ["parts/intro.tex", "main.tex"]);
+
+        ui.get_by_label("Close intro.tex").click();
+        ui.run_steps(3);
+        assert_eq!(active(&ui).as_deref(), Some("main.tex"));
+        assert_eq!(tabs(&ui), ["main.tex"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unsaved_text_survives_switching_tabs() {
+        let (dir, mut ui) = open_app("switch");
+        write(&mut ui, "changed text");
+        ui.get_by_role_and_label(Role::ListItem, "intro.tex").click();
+        ui.run_steps(5);
+        assert_eq!(fs::read_to_string(dir.join("main.tex")).unwrap(), "changed text");
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::Tab);
+        ui.run_steps(3);
+        assert_eq!(buffer(&ui), "changed text");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn completion_inserts_commands_and_environments() {
+        let (dir, mut ui) = open_app("complete");
+        write(&mut ui, "\\label{sec:first}\n");
+        type_text(&mut ui, "\\beg");
+        assert!(ui.query_by_label("\\begin").is_some(), "the list should be open");
+        ui.key_press(Key::Enter);
+        ui.run_steps(4);
+        type_text(&mut ui, "itemi");
+        assert_eq!(buffer(&ui), "\\label{sec:first}\n\\begin{itemi}");
+        ui.key_press(Key::Tab);
+        ui.run_steps(4);
+        assert_eq!(buffer(&ui), "\\label{sec:first}\n\\begin{itemize}\n  \\item \n\\end{itemize}");
+        type_text(&mut ui, "see \\ref");
+        ui.key_press(Key::Enter);
+        ui.run_steps(4);
+        // The labels of the project are offered right away.
+        ui.key_press(Key::Enter);
+        ui.run_steps(4);
+        assert!(buffer(&ui).contains("\\item see \\ref{sec:first}\n"), "{}", buffer(&ui));
+        ui.key_press(Key::Enter);
+        ui.run_steps(4);
+        assert!(buffer(&ui).contains("{sec:first\n}") || buffer(&ui).contains("{sec:first}\n\n"), "Enter should work normally again");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn finds_and_replaces_in_the_file() {
+        let (dir, mut ui) = open_app("find");
+        write(&mut ui, "One two one two one");
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::H);
+        ui.run_steps(20);
+        type_text(&mut ui, "one");
+        ui.run_steps(5);
+        assert!(ui.query_by_label("1 of 3").is_some());
+        ui.key_press(Key::Enter);
+        ui.run_steps(5);
+        assert!(ui.query_by_label("2 of 3").is_some());
+        ui.state_mut().find.with = "1".into();
+        ui.get_by_label("Replace").click();
+        ui.run_steps(5);
+        assert_eq!(buffer(&ui), "One two 1 two one");
+        ui.get_by_label("Replace all").click();
+        ui.run_steps(5);
+        assert_eq!(buffer(&ui), "1 two 1 two 1");
+        ui.key_press(Key::Escape);
+        ui.run_steps(30);
+        assert!(!ui.state().find.open);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn replaces_in_the_whole_project_after_asking() {
+        let (dir, mut ui) = open_app("project-find");
+        write(&mut ui, "Hello there");
+        ui.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+        ui.run_steps(20);
+        type_text(&mut ui, "hello");
+        ui.run_steps(30);
+        assert!(ui.query_by_label("2 results in 2 files").is_some());
+        ui.state_mut().find.replacing = true;
+        ui.state_mut().find.with = "Bye".into();
+        ui.run_steps(30);
+        ui.get_by_label("Replace all").click();
+        ui.run_steps(5);
+        assert_eq!(fs::read_to_string(dir.join("parts/intro.tex")).unwrap(), "Hello\n", "must ask first");
+        ui.get_all_by_label("Replace all").last().unwrap().click();
+        ui.run_steps(5);
+        assert_eq!(fs::read_to_string(dir.join("parts/intro.tex")).unwrap(), "Bye\n");
+        assert_eq!(buffer(&ui), "Bye there");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn outline_and_palette_go_to_headings() {
+        let (dir, mut ui) = open_app("outline");
+        fs::write(dir.join("parts/intro.tex"), "text\n\\subsection{Details}\n").unwrap();
+        ui.state_mut().project.as_mut().unwrap().refresh();
+        write(&mut ui, "\\section{Start}\n\\input{parts/intro}\n");
+        ui.run_steps(30);
+        ui.get_by_label("Details").click();
+        ui.run_steps(5);
+        assert_eq!(ui.state().project.as_ref().unwrap().active.as_deref(), Some("parts/intro.tex"));
+        assert_eq!(ui.state().cursor, (2, 1));
+
+        ui.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+        ui.run_steps(5);
+        type_text(&mut ui, "start");
+        ui.key_press(Key::Enter);
+        ui.run_steps(5);
+        assert!(ui.state().palette.is_none());
+        assert_eq!(ui.state().project.as_ref().unwrap().active.as_deref(), Some("main.tex"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn focus_mode_hides_the_panels() {
+        let (dir, mut ui) = open_app("focus");
+        ui.key_press(Key::F11);
+        ui.run_steps(60);
+        assert!(ui.query_by_label("Files").is_none() && ui.query_by_label("Recompile").is_none());
+        ui.key_press(Key::Escape);
+        ui.run_steps(60);
+        assert!(ui.query_by_label("Files").is_some() && ui.query_by_label("Recompile").is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn presentation_turns_pages_and_returns() {
+        let (dir, mut ui) = open_app("present");
+        let pages = vec![PageInfo { width: 400.0, height: 300.0 }; 3];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.run_steps(3);
+        ui.key_press(Key::F5);
+        ui.run_steps(3);
+        assert!(ui.query_by_label("Presentation").is_some() && ui.query_by_label("Files").is_none());
+        for _ in 0..5 {
+            ui.key_press(Key::Space);
+            ui.run_steps(2);
+        }
+        ui.key_press(Key::Escape);
+        ui.run_steps(3);
+        std::thread::sleep(Duration::from_secs_f32(GLIDE_TIME));
+        ui.run_steps(5);
+        assert!(ui.query_by_label("Files").is_some());
+        assert_eq!(ui.state().pdf.as_ref().unwrap().page, 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pinch_zoom_keeps_the_point_under_the_pointer() {
+        let (dir, mut ui) = open_app("zoom");
+        let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 5];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.run_steps(5);
+        ui.state_mut().pdf.as_mut().unwrap().go_to_page(2);
+        ui.run_steps(2);
+        std::thread::sleep(Duration::from_secs_f32(GLIDE_TIME));
+        ui.run_steps(5);
+        let at = pos2(1000.0, 400.0);
+        let point = |ui: &Harness<App>| {
+            let pdf = ui.state().pdf.as_ref().unwrap();
+            let page = ui.get_by_label("Page 3").rect();
+            ((at - page.min) / pdf.last_scale, pdf.last_scale)
+        };
+        let (before, old_scale) = point(&ui);
+        ui.event(Event::PointerMoved(at));
+        ui.event(Event::Zoom(1.5));
+        ui.run_steps(60);
+        let (after, scale) = point(&ui);
+        assert!((scale / old_scale - 1.5).abs() < 0.02, "{old_scale} -> {scale}");
+        assert!((after - before).length() < 2.0, "{before:?} -> {after:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn spelling_marks_mistakes_and_corrects_them() {
+        let (dir, mut ui) = open_app("spelling");
+        ui.state_mut().cfg.spelling = Language::English;
+        write(&mut ui, "The browwn fox. ");
+        let start = Instant::now();
+        while ui.state().misspelled.is_empty() && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+            ui.run_steps(1);
+        }
+        assert_eq!(ui.state().misspelled.first(), Some(&(4..10)));
+        let word = ui.get_by_role(Role::MultilineTextInput).rect();
+        let at = pos2(word.left() + 54.0 + 6.0 * 8.4, word.top() + 20.0);
+        for pressed in [true, false] {
+            ui.event(Event::PointerMoved(at));
+            ui.event(Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+            ui.run_steps(3);
+        }
+        ui.get_by_label("brown").click();
+        ui.run_steps(5);
+        assert_eq!(buffer(&ui), "The brown fox. ");
+        assert!(ui.state().misspelled.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn live_preview_compiles_and_links_code_with_pdf() {
+        if find_texbin().is_none() {
+            return;
+        }
+        let (dir, mut ui) = open_app("live");
+        let wait = |ui: &mut Harness<App>, done: &dyn Fn(&App) -> bool| {
+            let start = Instant::now();
+            while !done(ui.state()) && start.elapsed() < Duration::from_secs(90) {
+                std::thread::sleep(Duration::from_millis(20));
+                ui.run_steps(1);
+            }
+            assert!(done(ui.state()), "timed out: {:?}", ui.state().errors);
+        };
+        fs::write(dir.join("parts/intro.tex"), "\n\nText from the other file.\n").unwrap();
+        ui.state_mut().cfg.live_preview = true;
+        let source = "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\input{parts/intro}\n\\newpage\nLast page.\n\\end{document}\n";
+        write(&mut ui, source);
+        wait(&mut ui, &|app| app.pdf.is_some());
+        assert_eq!(ui.state().pdf.as_ref().unwrap().pages.len(), 2);
+
+        // From the code to the PDF.
+        ui.state_mut().goto = Some(editor::Goto::Line(7));
+        ui.run_steps(3);
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::J);
+        ui.run_steps(2);
+        let (page, area, _) = ui.state().pdf.as_ref().unwrap().flash.unwrap();
+        assert_eq!(page, 1);
+
+        // And back, by double-clicking the same place.
+        ui.state_mut().goto = Some(editor::Goto::Line(1));
+        std::thread::sleep(Duration::from_secs_f32(GLIDE_TIME));
+        ui.run_steps(5);
+        let scale = ui.state().pdf.as_ref().unwrap().last_scale;
+        let at = ui.get_by_label("Page 2").rect().min + vec2(area.left + 30.0, (area.top + area.bottom) / 2.0) * scale;
+        ui.event(Event::PointerMoved(at));
+        for pressed in [true, false, true, false] {
+            ui.event(Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            ui.run_steps(1);
+        }
+        ui.run_steps(4);
+        assert_eq!(ui.state().cursor.0, 7);
+
+        // A mistake keeps the last good PDF and does not open the problem list.
+        write(&mut ui, &source.replace("First", "\\firrst"));
+        wait(&mut ui, &|app| !app.errors.is_empty());
+        assert!(ui.state().pdf.is_some() && !ui.state().show_log);
         let _ = fs::remove_dir_all(dir);
     }
 

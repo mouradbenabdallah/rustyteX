@@ -1,0 +1,504 @@
+// The PDF preview: continuous pages, zoom, page thumbnails and full-screen presentation.
+
+use std::time::Instant;
+
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect,
+    RichText, Sense, Stroke, StrokeKind, Vec2,
+};
+
+use super::*;
+use crate::theme::{self, icon, icon_button, semibold, Palette, ACCENT};
+use crate::view::{ease_out, menu_item, BAR_HEIGHT};
+
+pub const GLIDE_TIME: f32 = 0.32;
+const FADE_TIME: f32 = 0.22;
+const MIN_ZOOM: f32 = 0.25;
+const MAX_ZOOM: f32 = 5.0;
+/// Pixel width of thumbnails. Pages are rendered in multiples of 16, so this never clashes.
+pub const THUMB_PX: u32 = 200;
+const THUMB_WIDTH: f32 = 78.0;
+/// Space beside the pages, on both sides together.
+const SIDE: f32 = 40.0;
+const SLIDE_TIME: f32 = 0.35;
+
+pub struct Presentation {
+    page: usize,
+    /// The page that slides out.
+    from: usize,
+    since: Instant,
+    moved: Instant,
+}
+
+/// What the user did in the preview.
+#[derive(Default)]
+struct PreviewResult {
+    want: Option<RenderKey>,
+    /// Page and position of a double click, in PDF points.
+    source: Option<(usize, f32, f32)>,
+}
+
+impl App {
+    pub fn pdf_panel(&mut self, ui: &mut egui::Ui) {
+        let p = &self.colors();
+        let mut export = false;
+        let mut present = false;
+        let mut result = PreviewResult::default();
+        let mut open = self.show_pdf && !self.focus;
+        egui::Panel::right("pdf_panel")
+            .resizable(true)
+            .default_size((ui.available_width() * 0.5).max(340.0))
+            .min_size(320.0)
+            .max_size((ui.available_width() - 300.0).max(320.0))
+            .frame(Frame::new().fill(p.canvas))
+            .show_collapsible(ui, &mut open, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                Frame::new().fill(p.chrome).inner_margin(Margin::symmetric(8, 0)).show(ui, |ui| {
+                    let size = vec2(ui.available_width(), BAR_HEIGHT);
+                    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_size(size);
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let Some(pdf) = self.pdf.as_mut() else {
+                            ui.add_space(6.0);
+                            ui.label(semibold("Preview"));
+                            return;
+                        };
+                        let last = pdf.pages.len() - 1;
+                        if icon_button(ui, icon::SIDEBAR, "Page thumbnails", true).clicked() {
+                            self.show_thumbs = !self.show_thumbs;
+                        }
+                        if icon_button(ui, icon::UP, "Previous page", pdf.page > 0).clicked() {
+                            pdf.go_to_page(pdf.page - 1);
+                        }
+                        if icon_button(ui, icon::DOWN, "Next page", pdf.page < last).clicked() {
+                            pdf.go_to_page(pdf.page + 1);
+                        }
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("{} of {}", pdf.page + 1, last + 1)).color(p.muted));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            export = ui.button("Export PDF").clicked();
+                            present = icon_button(ui, icon::PRESENT, "Present (F5)", true).clicked();
+                            ui.add_space(4.0);
+                            if icon_button(ui, icon::PLUS, "Zoom in", pdf.target_scale() < MAX_ZOOM).clicked() {
+                                pdf.zoom_to(pdf.target_scale() * 1.2);
+                            }
+                            let label = format!("{:.0}%", pdf.last_scale * 100.0);
+                            ui.menu_button(label, |ui| {
+                                if menu_item(ui, "Fit width", "") {
+                                    pdf.zoom = Zoom::Fit;
+                                    pdf.zooming = true;
+                                }
+                                for percent in [50, 75, 100, 125, 150, 200] {
+                                    if menu_item(ui, &format!("{percent}%"), "") {
+                                        pdf.zoom_to(percent as f32 / 100.0);
+                                    }
+                                }
+                            });
+                            if icon_button(ui, icon::MINUS, "Zoom out", pdf.target_scale() > MIN_ZOOM).clicked() {
+                                pdf.zoom_to(pdf.target_scale() / 1.2);
+                            }
+                        });
+                    });
+                });
+                let line = ui.cursor().min.y;
+                ui.painter().hline(ui.max_rect().x_range(), line, Stroke::new(1.0, p.border));
+                ui.add_space(1.0);
+
+                if let Some(pdf) = self.pdf.as_mut() {
+                    let mut thumbs = self.show_thumbs;
+                    let mut thumb = None;
+                    egui::Panel::left("thumbnails")
+                        .resizable(false)
+                        .exact_size(THUMB_WIDTH + 34.0)
+                        .frame(Frame::new().fill(p.chrome))
+                        .show_collapsible(ui, &mut thumbs, |ui| thumb = thumbnails(ui, pdf, p));
+                    result = pdf_pages(ui, pdf, p);
+                    // The pages being read come first.
+                    result.want = result.want.or(thumb);
+                    return;
+                }
+                let (title, text) = if self.texbin.is_none() {
+                    ("TeX is not installed", NO_TEX_HELP)
+                } else if self.compile_rx.is_some() {
+                    ("Compiling…", "")
+                } else if !self.errors.is_empty() {
+                    ("The document did not compile", "Fix the problems listed under the editor, then recompile.")
+                } else {
+                    ("No preview yet", "Recompile to see the PDF here.")
+                };
+                ui.add_space(ui.available_height() * 0.38);
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.set_max_width(320.0);
+                    ui.label(semibold(title).size(14.0));
+                    ui.label(RichText::new(text).color(p.muted));
+                });
+            });
+        self.want_render(result.want);
+        if let Some((page, x, y)) = result.source {
+            self.show_in_source(page, x, y);
+        }
+        if export {
+            self.export_pdf();
+        }
+        if present {
+            self.start_presentation(ui.ctx());
+        }
+    }
+
+    fn want_render(&mut self, want: Option<RenderKey>) {
+        if self.render_want != want {
+            self.render_want = want;
+            self.render_want_since = Instant::now();
+        }
+    }
+
+    /// Opens the source line that printed a place in the PDF.
+    fn show_in_source(&mut self, page: usize, x: f32, y: f32) {
+        let found = self.sync.as_ref().and_then(|s| s.source_at(page, x, y)).map(|(file, line)| (file.to_owned(), line));
+        let Some((file, line)) = found else {
+            self.toast("This place has no matching source line.", false);
+            return;
+        };
+        if self.select_file(&file) {
+            self.goto = Some(editor::Goto::Line(line));
+        }
+    }
+
+    /// Scrolls the PDF to the line with the cursor. `explain` tells the user when that is impossible.
+    pub fn show_in_pdf(&mut self, explain: bool) {
+        let place = self
+            .project
+            .as_ref()
+            .and_then(|p| p.active.as_deref())
+            .and_then(|file| self.sync.as_ref()?.place_of(file, self.cursor.0));
+        match (place, self.pdf.as_mut()) {
+            (Some((page, area)), Some(pdf)) if page < pdf.pages.len() => {
+                self.show_pdf = true;
+                pdf.reveal(page, area);
+            }
+            _ if explain => self.toast("This line is not in the PDF yet. Recompile first.", false),
+            _ => {}
+        }
+    }
+
+    pub fn start_presentation(&mut self, ctx: &egui::Context) {
+        let Some(pdf) = self.pdf.as_ref() else {
+            self.toast("Compile first to produce a PDF.", true);
+            return;
+        };
+        let now = Instant::now();
+        self.presentation = Some(Presentation { page: pdf.page, from: pdf.page, since: now, moved: now });
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+
+    /// Shows one page at a time on the whole screen.
+    pub fn present(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (Some(show), Some(pdf)) = (self.presentation.as_mut(), self.pdf.as_mut()) else {
+            self.presentation = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            return;
+        };
+        let last = pdf.pages.len() - 1;
+        let pressed = |keys: &[Key]| ctx.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
+        let mut target = show.page.min(last);
+        if pressed(&[Key::ArrowRight, Key::ArrowDown, Key::PageDown, Key::Space, Key::Enter]) {
+            target += 1;
+        }
+        if pressed(&[Key::ArrowLeft, Key::ArrowUp, Key::PageUp, Key::Backspace]) {
+            target = target.saturating_sub(1);
+        }
+        if pressed(&[Key::Home]) {
+            target = 0;
+        }
+        if pressed(&[Key::End]) {
+            target = last;
+        }
+        let end = pressed(&[Key::Escape, Key::F5]);
+        let mut want = None;
+        egui::CentralPanel::default().frame(Frame::new().fill(Color32::BLACK)).show(ui, |ui| {
+            let screen = ui.max_rect();
+            let response = ui.interact(screen, Id::unique("presentation"), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Presentation"));
+            if response.clicked() {
+                target += 1;
+            }
+            if response.secondary_clicked() {
+                target = target.saturating_sub(1);
+            }
+            let target = target.min(last);
+            if target != show.page {
+                show.from = show.page;
+                show.page = target;
+                show.since = Instant::now();
+            }
+            let ppp = ctx.pixels_per_point();
+            let place = |page: usize| {
+                let info = pdf.pages[page];
+                let scale = (screen.width() / info.width).min(screen.height() / info.height);
+                let size = vec2(info.width, info.height) * scale;
+                (Rect::from_center_size(screen.center(), size), (page, render_width(info, scale, ppp)))
+            };
+            let t = ease_out(show.since.elapsed().as_secs_f32() / SLIDE_TIME);
+            let direction = if show.page >= show.from { 1.0 } else { -1.0 };
+            let draw = |page: usize, shift: f32| {
+                let rect = place(page).0.translate(vec2(shift, 0.0));
+                ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+                if let Some((_, texture)) = pdf.textures.get(&page) {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+                }
+            };
+            if t < 1.0 && show.from != show.page {
+                draw(show.from.min(last), -direction * t * screen.width());
+                draw(show.page, direction * (1.0 - t) * screen.width());
+                ctx.request_repaint();
+            } else {
+                draw(show.page, 0.0);
+            }
+            // Prepare the neighbors so that turning the page never waits.
+            let near = [Some(show.page), Some(show.page + 1), show.page.checked_sub(1)];
+            want = near.into_iter().flatten().filter(|n| *n <= last).map(|n| place(n).1).find(|key| !pdf.is_current(*key));
+        });
+        let (now, from) = (show.page, show.from);
+        pdf.textures.retain(|page, _| page.abs_diff(now) <= 2 || *page == from);
+        if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
+            show.moved = Instant::now();
+        }
+        if show.moved.elapsed() > Duration::from_secs(2) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if end {
+            pdf.go_to_page(now);
+            self.presentation = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+        self.want_render(want);
+    }
+}
+
+impl PdfState {
+    fn target_scale(&self) -> f32 {
+        match self.zoom {
+            Zoom::Fit => self.last_scale,
+            Zoom::Custom(z) => z,
+        }
+    }
+
+    fn zoom_to(&mut self, scale: f32) {
+        self.zoom = Zoom::Custom(scale.clamp(MIN_ZOOM, MAX_ZOOM));
+        self.zooming = true;
+        self.anchor = None;
+    }
+
+    pub fn go_to_page(&mut self, page: usize) {
+        let (tops, _) = page_column(&self.pages);
+        self.jump = Some((tops[page.min(tops.len() - 1)] - PAGE_GAP, 0.0));
+    }
+
+    /// Scrolls to an area and highlights it for a moment.
+    fn reveal(&mut self, page: usize, area: synctex::Area) {
+        let (tops, _) = page_column(&self.pages);
+        self.jump = Some((tops[page] + area.top, 0.35));
+        self.flash = Some((page, area, Instant::now()));
+    }
+}
+
+/// A column of small pages with a marker that slides to the page being read.
+fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Option<RenderKey> {
+    let mut want = None;
+    let mut go = None;
+    egui::ScrollArea::vertical().id_salt("thumbs").auto_shrink([false, false]).show(ui, |ui| {
+        let left = ui.max_rect().left() + (ui.max_rect().width() - THUMB_WIDTH) / 2.0;
+        let marker = ui.painter().add(egui::Shape::Noop);
+        ui.add_space(10.0);
+        for (i, info) in pdf.pages.iter().enumerate() {
+            let height = THUMB_WIDTH * info.height / info.width;
+            let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), height + 28.0), Sense::click());
+            let rect = Rect::from_min_size(pos2(left, slot.top() + 4.0), vec2(THUMB_WIDTH, height));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Go to page {}", i + 1)));
+            if i == pdf.page {
+                // Follow the reading position, but only when it changes.
+                if pdf.thumb_page != Some(i) {
+                    pdf.thumb_page = Some(i);
+                    ui.scroll_to_rect(slot, None);
+                }
+                let top = ui.min_rect().top();
+                let y = ui.ctx().animate_value_with_time(Id::unique("thumb_marker"), rect.top() - top, 0.2) + top;
+                let around = Rect::from_min_size(pos2(rect.left(), y), rect.size()).expand(4.0);
+                let shape = egui::epaint::RectShape::new(around, CornerRadius::same(4), p.selected, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+                ui.painter().set(marker, shape);
+            }
+            if response.clicked() {
+                go = Some(i);
+            }
+            if !ui.is_rect_visible(slot) {
+                continue;
+            }
+            ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+            if let Some(texture) = pdf.thumbs.get(&i) {
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+            }
+            if want.is_none() && !pdf.thumbs_done.contains(&i) {
+                want = Some((i, THUMB_PX));
+            }
+            let color = if i == pdf.page { p.text } else { p.muted };
+            let at = pos2(rect.center().x, rect.bottom() + 12.0);
+            ui.painter().text(at, Align2::CENTER_CENTER, i + 1, FontId::proportional(11.0), color);
+        }
+    });
+    if let Some(page) = go {
+        pdf.go_to_page(page);
+    }
+    want
+}
+
+/// Draws the pages as one continuous column.
+fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResult {
+    let (tops, column_height) = page_column(&pdf.pages);
+    let widest = pdf.pages.iter().fold(1.0f32, |w, p| w.max(p.width));
+    let view_rect = ui.available_rect_before_wrap();
+    let view = view_rect.size();
+    let fit = (view.x - SIDE).max(100.0) / widest;
+
+    // Ctrl+wheel and pinching zoom towards the pointer.
+    let pinch = ui.input(|i| i.zoom_delta());
+    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|pos| view_rect.contains(*pos));
+    if let (Some(pointer), true) = (pointer, pinch != 1.0) {
+        pdf.zoom_to(pdf.target_scale() * pinch);
+        pdf.anchor = Some(pointer - view_rect.min);
+    }
+    let target = match pdf.zoom {
+        Zoom::Fit => fit,
+        Zoom::Custom(z) => z,
+    };
+    let old = pdf.last_scale;
+    let mut scale = target;
+    if pdf.zooming {
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        scale = old * (target / old).powf(1.0 - (-dt * 18.0).exp());
+        if (scale / target - 1.0).abs() < 0.003 {
+            scale = target;
+            pdf.zooming = false;
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+    let margin = |scale: f32| ((view.x - widest * scale) / 2.0).max(SIDE / 2.0);
+    let mut offset = pdf.offset;
+    if scale != old {
+        // Keep the point under the pointer still, or the middle when using the buttons.
+        let middle = if pdf.zooming || scale == target && pdf.zoom != Zoom::Fit { view / 2.0 } else { vec2(view.x / 2.0, 0.0) };
+        let anchor = pdf.anchor.unwrap_or(middle);
+        offset.y = (offset.y + anchor.y) * scale / old - anchor.y;
+        offset.x = (offset.x + anchor.x - margin(old)) * scale / old + margin(scale) - anchor.x;
+        pdf.glide = None;
+    }
+    pdf.last_scale = scale;
+    if !pdf.zooming {
+        pdf.anchor = None;
+    }
+    let content = vec2((widest * scale + SIDE).max(view.x), column_height * scale);
+    let end = (content - view).max(Vec2::ZERO);
+    offset = offset.clamp(Vec2::ZERO, end);
+    if let Some((y, from_top)) = pdf.jump.take() {
+        let target = (y * scale - from_top * view.y).clamp(0.0, end.y);
+        pdf.glide = Some((offset.y, target, Instant::now()));
+    }
+    if ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.pointer.any_down()) {
+        pdf.glide = None;
+    }
+    if let Some((from, to, since)) = pdf.glide {
+        let t = since.elapsed().as_secs_f32() / GLIDE_TIME;
+        offset.y = from + (to - from) * ease_out(t);
+        if t >= 1.0 {
+            pdf.glide = None;
+        }
+        ui.ctx().request_repaint();
+    }
+    let ppp = ui.ctx().pixels_per_point();
+
+    let mut area = egui::ScrollArea::both().id_salt("pdf_scroll").auto_shrink([false, false]);
+    if (offset - pdf.offset).length() > 0.01 || pdf.textures.is_empty() {
+        area = area.scroll_offset(offset);
+    }
+    let output = area.show_viewport(ui, |ui, viewport| {
+        ui.set_min_size(content);
+        let origin = ui.min_rect().min;
+        // The page a third of the way down the view is the one being read.
+        let reading = (viewport.min.y + viewport.height() / 3.0) / scale;
+        pdf.page = tops.partition_point(|top| *top <= reading).saturating_sub(1);
+        // Short last pages never reach that height, so the end of the document counts as well.
+        if end.y > 0.0 && viewport.min.y >= end.y - 1.0 {
+            pdf.page = tops.len() - 1;
+        }
+
+        let near = viewport.expand2(vec2(0.0, viewport.height()));
+        let mut wanted: Vec<(f32, RenderKey)> = Vec::new();
+        let mut source = None;
+        for (i, info) in pdf.pages.iter().enumerate() {
+            let size = vec2(info.width, info.height) * scale;
+            let top = tops[i] * scale;
+            if top + size.y < near.min.y || top > near.max.y {
+                pdf.textures.remove(&i);
+                pdf.previous.remove(&i);
+                pdf.shown.remove(&i);
+                continue;
+            }
+            let rect = Rect::from_min_size(origin + vec2((content.x - size.x) / 2.0, top), size);
+            let key = (i, render_width(*info, scale, ppp));
+            if !pdf.is_current(key) {
+                let distance = (top + size.y / 2.0 - viewport.center().y).abs();
+                wanted.push((distance, key));
+            }
+            ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            if let Some((_, texture)) = pdf.textures.get(&i) {
+                // A new version of a page fades in over the old one.
+                if let Some(previous) = pdf.previous.get(&i) {
+                    ui.painter().image(previous.id(), rect, uv, Color32::WHITE);
+                }
+                let since = *pdf.shown.entry(i).or_insert_with(Instant::now);
+                let shown = ease_out(since.elapsed().as_secs_f32() / FADE_TIME);
+                if shown < 1.0 {
+                    ui.ctx().request_repaint();
+                } else {
+                    pdf.previous.remove(&i);
+                }
+                ui.painter().image(texture.id(), rect, uv, Color32::WHITE.gamma_multiply(shown));
+            } else if let Some((_, error)) = pdf.errors.get(&i) {
+                let text = format!("Page {} cannot be shown: {error}", i + 1);
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette(false).error);
+            }
+            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, p.border), StrokeKind::Outside);
+
+            if let Some((page, place, since)) = pdf.flash.filter(|(page, ..)| *page == i) {
+                let age = since.elapsed().as_secs_f32();
+                let strength = (age / 0.2).min(1.0).min((1.6 - age) / 0.5);
+                if strength > 0.0 {
+                    let min = rect.min + vec2(place.left, place.top) * scale;
+                    let max = rect.min + vec2(place.right, place.bottom) * scale;
+                    let mark = Rect::from_min_max(min, max).expand2(vec2(6.0, 3.0));
+                    ui.painter().rect_filled(mark, CornerRadius::same(3), ACCENT.gamma_multiply(0.25 * strength));
+                    ui.ctx().request_repaint();
+                } else if age > 1.6 {
+                    pdf.flash = None;
+                }
+                debug_assert_eq!(page, i);
+            }
+            let response = ui.interact(rect, Id::unique(("pdf_page", i)), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Page {}", i + 1)));
+            if let (true, Some(at)) = (response.double_clicked(), response.interact_pointer_pos()) {
+                let at = (at - rect.min) / scale;
+                source = Some((i, at.x, at.y));
+            }
+        }
+        let want = wanted.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, key)| key);
+        PreviewResult { want, source }
+    });
+    pdf.offset = output.state.clamped_offset();
+    output.inner
+}
