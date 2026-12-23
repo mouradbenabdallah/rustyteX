@@ -975,6 +975,32 @@ mod tests {
     }
 
     #[test]
+    fn mouse_wheel_scrolls_through_all_pages() {
+        let (dir, mut ui) = open_app("wheel");
+        let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 5];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.run_steps(5);
+        let mut seen = vec![0];
+        for _ in 0..200 {
+            ui.event(egui::Event::PointerMoved(pos2(1000.0, 400.0)));
+            ui.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, -1.0),
+                source: egui::MouseWheelSource::Unknown,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+            ui.run_steps(3);
+            let page = ui.state().pdf.as_ref().unwrap().page;
+            if seen.last() != Some(&page) {
+                seen.push(page);
+            }
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn page_buttons_glide_through_the_document() {
         let (dir, mut ui) = open_app("pages");
         let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 5];
