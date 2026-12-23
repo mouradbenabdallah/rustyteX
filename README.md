@@ -1,43 +1,78 @@
+<div align="center">
+
+<img src="packaging/rustytex.svg" width="96" alt="">
+
 # rustyteX
 
-A desktop LaTeX reader and editor for Windows and Fedora, written in Rust.
-Open a `.tex` file, see the PDF next to the source, edit and recompile. Your files stay on
-your computer.
+**An offline LaTeX reader and editor for Windows and Fedora, written in Rust.**
 
-- Open a `.tex` file or project folder: from the menu, by drag and drop, or with `rustytex paper.tex`
-- PDF preview with page navigation and zoom, and PDF export
-- Compiles with XeTeX, with automatic reruns and BibTeX/Biber
-- Project tree, autosave, error list and full log
-- Templates (report, article, homework, letter, resume) and ZIP import/export
-- Light and dark themes
+[![Build](https://github.com/mouradbenabdallah/rustyteX/actions/workflows/build.yml/badge.svg)](https://github.com/mouradbenabdallah/rustyteX/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/mouradbenabdallah/rustyteX)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![MIT license](https://img.shields.io/github/license/mouradbenabdallah/rustyteX)](LICENSE)
+
+[Download](https://github.com/mouradbenabdallah/rustyteX/releases/latest) · [Install](#install) · [Build from source](#build-from-source)
+
+![rustyteX with LaTeX source on the left and the PDF on the right](docs/screenshot-main.png)
+
+</div>
+
+Open a `.tex` file, see the PDF next to the source, edit, and press Ctrl+Enter to rebuild.
+There is no account and no upload: your documents are ordinary files on your computer.
+
+## Features
+
+- **Opens what you have:** a single `.tex` file or a whole project folder, from the menu, by drag and drop, or from the command line
+- **PDF preview** with page navigation, zoom and export
+- **Citations and references** resolved automatically with BibTeX or Biber and repeated XeTeX runs
+- **Clear errors:** the file and line are shown above the editor, with the full log one click away
+- **Autosave** while you type
+- **Templates** for reports, articles, homework, letters and resumes
+- **ZIP import and export** to move projects between computers
+- **Light and dark themes**
+
+| Light theme | Errors |
+| --- | --- |
+| ![The light theme](docs/screenshot-light.png) | ![A LaTeX error shown with its file and line](docs/screenshot-error.png) |
 
 ## Install
 
-Download from the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
+rustyteX comes in two parts: the app, and a TeX installation that does the typesetting.
+Get the app from the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
 
 ### Windows 10 and 11
 
-1. Run `rustyteX-…-windows-x64-setup.exe`. The installer is not code-signed, so Windows may
-   show a warning: choose *More info*, then *Run anyway*.
-2. Install TeX, for example [MiKTeX](https://miktex.org/download): `winget install MiKTeX.MiKTeX`
+1. Download and run the file ending in `windows-x64-setup.exe`. It is not code-signed, so
+   Windows may show a warning: choose *More info*, then *Run anyway*.
+2. Install TeX, for example [MiKTeX](https://miktex.org/download):
+
+   ```
+   winget install MiKTeX.MiKTeX
+   ```
 
 To open files by double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
-There is also a portable ZIP that needs no installation.
+If you prefer not to install anything, use the `portable.zip` instead.
 
 ### Fedora
+
+Download the `.rpm` file, then:
 
 ```
 sudo dnf install ./rustytex-*.x86_64.rpm
 ```
 
-This also installs a basic TeX Live. For more LaTeX packages: `sudo dnf install texlive-scheme-medium`.
+This also installs a basic TeX Live. If a document needs more LaTeX packages:
 
-### TeX
+```
+sudo dnf install texlive-scheme-medium
+```
 
-rustyteX uses your TeX installation and finds `xelatex` automatically.
-If `xelatex` is somewhere unusual, set the `TEXBIN` environment variable to its folder.
+## Use
 
-## Shortcuts
+```
+rustytex                 # reopen the last project
+rustytex paper.tex       # open and compile one document
+rustytex my-thesis/      # open a project folder
+```
 
 | Key | Action |
 | --- | --- |
@@ -45,21 +80,23 @@ If `xelatex` is somewhere unusual, set the `TEXBIN` environment variable to its 
 | Ctrl+S | Save |
 | Ctrl+O | Open project folder |
 
-## Which file is compiled
+If you open a `.tex` file directly, that file is compiled. If you open a folder, rustyteX compiles
+its `main.tex`, or the file you are editing if there is no `main.tex`.
 
-The `.tex` file you opened directly. If you opened a folder: its `main.tex`, otherwise the
-file you are editing.
+**"No TeX engine" in the status bar?** Install TeX as shown above and restart rustyteX. If `xelatex`
+is in an unusual place, set the `TEXBIN` environment variable to its folder.
 
 ## Build from source
 
 With [Rust](https://rustup.rs) installed (on Fedora also `gcc`):
 
 ```
+git clone https://github.com/mouradbenabdallah/rustyteX
+cd rustyteX
 cargo run --release
-cargo test
 ```
 
-Tests that need `xelatex` are skipped if it is not installed.
+`cargo test` runs the tests. Those that need `xelatex` are skipped if it is not installed.
 
 ## Contributing
 
@@ -71,3 +108,4 @@ matching tag such as `v2.0.0`. GitHub Actions builds and uploads the packages.
 ## License
 
 [MIT](LICENSE). Release packages include the licenses of the bundled libraries.
+Built with [egui](https://github.com/emilk/egui) and [hayro](https://github.com/LaurenzV/hayro).

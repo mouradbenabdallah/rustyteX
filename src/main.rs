@@ -1675,7 +1675,8 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
         v.widgets.active.bg_fill = ACCENT;
         v.widgets.active.weak_bg_fill = ACCENT;
-        v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        // egui also uses this color for all bold text, so it must be readable on white.
+        v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::from_rgb(28, 30, 36));
         v.selection.bg_fill = Color32::from_rgba_unmultiplied(236, 112, 52, 70);
         v.hyperlink_color = ACCENT;
         v.window_stroke = Stroke::new(1.0, Color32::from_rgb(210, 212, 218));
@@ -1773,6 +1774,17 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use crate::project::unique_dir;
+
+    #[test]
+    fn bold_text_is_readable_in_both_themes() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let v = ctx.global_style().visuals.clone();
+            let contrast = v.strong_text_color().intensity() - v.panel_fill.intensity();
+            assert!(contrast.abs() > 0.5, "dark={dark}, contrast {contrast}");
+        }
+    }
 
     #[test]
     fn extracts_tex_errors() {
