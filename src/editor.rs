@@ -76,13 +76,15 @@ pub enum Goto {
     Line(usize),
     /// Characters to select, and whether to move the keyboard focus to the editor.
     Range(Range<usize>, bool),
+    /// Characters to select after a change, scrolling only if they are out of view.
+    Select(Range<usize>),
 }
 
 pub fn editor_id(file: &str) -> Id {
     Id::unique(("source", file))
 }
 
-fn byte_at(text: &str, chars: usize) -> usize {
+pub fn byte_at(text: &str, chars: usize) -> usize {
     text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i)
 }
 
@@ -641,7 +643,9 @@ impl App {
                 });
                 return;
             };
+            self.toolbar(ui, p);
             self.find_bar(ui, p);
+            self.symbol_panel(ui, p);
             self.update_matches();
             self.source(ui, p, &name, title_id);
         });
@@ -659,6 +663,8 @@ impl App {
             self.misspelled = to_chars(text, &wrong);
             self.spelled_for = Some(self.revision);
         }
+        let formula = self.formula_at_cursor();
+        let mut formula_place = None;
         let Some(project) = self.project.as_mut() else {
             return;
         };
@@ -843,6 +849,7 @@ impl App {
             });
 
             if let Some(goto) = goto {
+                let align = if matches!(goto, Goto::Select(_)) { None } else { Some(Align::Center) };
                 let (range, focus) = match goto {
                     Goto::Line(line) => {
                         let lines = project.buffer.split_inclusive('\n').take(line.saturating_sub(1));
@@ -850,20 +857,27 @@ impl App {
                         (start..start, true)
                     }
                     Goto::Range(range, focus) => (range, focus),
+                    Goto::Select(range) => (range, true),
                 };
                 let mut state = output.state.clone();
                 let ends = CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
                 state.cursor.set_char_range(Some(ends));
                 state.store(ui.ctx(), id);
                 self.caret = range.end;
+                self.selection = Some(range.clone());
                 if focus {
                     response.request_focus();
                 }
                 let rect = galley.pos_from_cursor(CCursor::new(range.start)).translate(origin.to_vec2());
-                ui.scroll_to_rect(rect, Some(Align::Center));
+                ui.scroll_to_rect(rect, align);
             }
             if typed {
                 word = Some(());
+            }
+            if let Some(formula) = formula.as_ref().filter(|f| response.has_focus() && f.range.end <= project.buffer.len()) {
+                let ends = to_chars(&project.buffer, &[formula.range.clone()]);
+                let rects = range_rects(galley, origin, &ends[0]);
+                formula_place = Some((rects[0], rects[rects.len() - 1].bottom()));
             }
             // The list hangs under the start of the word being typed.
             if let Some(completion) = &mut self.completion {
@@ -903,6 +917,9 @@ impl App {
         }
         if show_in_pdf {
             self.show_in_pdf(false);
+        }
+        if let Some((formula, (place, bottom))) = formula.zip(formula_place) {
+            self.formula_preview(ui, p, &formula, place, bottom);
         }
         self.completion_list(ui, p, id);
     }

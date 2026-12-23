@@ -476,9 +476,20 @@ mod tests {
             .into_iter()
             .map(|t| {
                 std::thread::spawn(move || {
-                    let files = t.files("R&D 100% test_1");
+                    // Set RUSTYTEX_PREVIEWS to a folder to draw the pictures for the template gallery.
+                    let previews = std::env::var_os("RUSTYTEX_PREVIEWS").map(PathBuf::from);
+                    let title = if previews.is_some() { t.label() } else { "R&D 100% test_1" };
+                    let files = t.files(title);
                     let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-                    (t.label(), compile_files(&t.label().replace('/', "-"), &refs, "main.tex"))
+                    let result = compile_files(t.label(), &refs, "main.tex");
+                    if let (Some(folder), Some(pdf)) = (previews, result.as_ref().and_then(|r| r.pdf.clone())) {
+                        let page = crate::pdf::render_page(std::sync::Arc::new(pdf), 0, 280).unwrap();
+                        let [width, height] = page.size.map(|n| n as u32);
+                        let colors: Vec<u8> = page.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+                        let path = folder.join(format!("{t:?}.png"));
+                        image::save_buffer(path, &colors, width, height, image::ExtendedColorType::Rgb8).unwrap();
+                    }
+                    (t.label(), result)
                 })
             })
             .collect();

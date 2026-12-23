@@ -1,0 +1,69 @@
+\documentclass[10pt,a4paper,landscape]{article}
+\usepackage[margin=1cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{multicol}
+\usepackage{enumitem}
+\usepackage{titlesec}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\columnsep}{0.7cm}
+\setlength{\columnseprule}{0.2pt}
+\setlist{nosep,leftmargin=1.1em}
+\titleformat{\section}{\normalfont\normalsize\bfseries}{}{0pt}{}[\vspace{-0.6em}\rule{\linewidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{0.7em}{0.2em}
+
+\begin{document}
+\footnotesize
+\begin{multicols}{3}
+
+{\Large\bfseries @TITLE@}
+
+\section*{Derivatives}
+\begin{align*}
+  (uv)' &= u'v + uv' & (u/v)' &= \tfrac{u'v - uv'}{v^2} \\
+  (e^x)' &= e^x & (\ln x)' &= 1/x \\
+  (\sin x)' &= \cos x & (\cos x)' &= -\sin x \\
+  (\tan x)' &= 1 + \tan^2 x & (\arctan x)' &= \tfrac{1}{1+x^2}
+\end{align*}
+
+\section*{Integrals}
+\[ \int u\,v' = uv - \int u'\,v \]
+\[ \int_a^b f(g(x))\,g'(x)\,\mathrm{d}x = \int_{g(a)}^{g(b)} f(u)\,\mathrm{d}u \]
+
+\section*{Series}
+\begin{align*}
+  e^x &= \sum_{n=0}^{\infty} \frac{x^n}{n!} \\
+  \sin x &= \sum_{n=0}^{\infty} \frac{(-1)^n x^{2n+1}}{(2n+1)!} \\
+  \frac{1}{1-x} &= \sum_{n=0}^{\infty} x^n, \quad |x| < 1
+\end{align*}
+
+\section*{Trigonometry}
+\begin{align*}
+  \sin^2 x + \cos^2 x &= 1 \\
+  \sin 2x &= 2 \sin x \cos x \\
+  \cos 2x &= 2\cos^2 x - 1
+\end{align*}
+
+\section*{Linear algebra}
+\begin{itemize}
+  \item $\det(AB) = \det A \, \det B$
+  \item $(AB)^{-1} = B^{-1}A^{-1}$
+  \item $\lambda$ is an eigenvalue iff $\det(A - \lambda I) = 0$
+\end{itemize}
+
+\section*{Probability}
+\begin{align*}
+  P(A \mid B) &= \frac{P(B \mid A)\,P(A)}{P(B)} \\
+  \operatorname{Var} X &= E[X^2] - (E[X])^2
+\end{align*}
+
+\section*{Checklist}
+\begin{itemize}
+  \item Is the function continuous?
+  \item Did you check the endpoints?
+  \item Do the units agree?
+\end{itemize}
+
+\end{multicols}
+\end{document}

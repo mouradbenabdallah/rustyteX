@@ -106,7 +106,9 @@ rustytex my-thesis/      # open a project folder
 | F5 | Present the PDF |
 | F11 | Focus mode |
 | Ctrl+E | Export PDF |
-| Ctrl+B | Show or hide files |
+| Ctrl+Shift+E | Show or hide files |
+| Ctrl+B, Ctrl+I | Bold, italic |
+| Ctrl+M, Ctrl+Shift+M | Formula in the text, on its own line |
 | Ctrl+L | Show or hide the log |
 
 If you open a `.tex` file directly, that file is compiled. If you open a folder, rustyteX compiles

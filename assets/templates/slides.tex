@@ -1,0 +1,61 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{booktabs}
+
+\definecolor{main}{RGB}{31,58,86}
+\setbeamercolor{structure}{fg=main}
+\setbeamercolor{frametitle}{fg=main}
+\setbeamercolor{title}{fg=main}
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{%
+  \hfill\usebeamercolor[fg]{structure}\footnotesize\insertframenumber\hspace{1em}\vspace{0.8em}}
+\setbeamersize{text margin left=1.1cm,text margin right=1.1cm}
+
+\title{@TITLE@}
+\author{Your Name}
+\institute{University or company}
+\date{\today}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \titlepage
+\end{frame}
+
+\begin{frame}{The question}
+  \begin{itemize}
+    \item What do we want to know?
+    \item Why is it hard?
+    \item<2-> What did others try?
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The idea}
+  Say it in one sentence, then show it:
+  \[
+    \nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}
+  \]
+\end{frame}
+
+\begin{frame}{The result}
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    & Before & After \\
+    \midrule
+    Time & 40 min & 6 min \\
+    Errors & 12 & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{What to remember}
+  \begin{enumerate}
+    \item The most important point
+    \item What it means in practice
+    \item What comes next
+  \end{enumerate}
+\end{frame}
+
+\end{document}

@@ -51,13 +51,19 @@ impl App {
             add("Show cursor position in PDF", "Ctrl+J", TopAction::ShowInPdf);
             add("Present PDF", "F5", TopAction::Present);
             add(if self.focus { "Leave focus mode" } else { "Focus mode" }, "F11", TopAction::Focus);
-            add(&on_off(self.show_files, "files"), "Ctrl+B", TopAction::ToggleFiles);
+            add(&on_off(self.show_files, "files"), "Ctrl+Shift+E", TopAction::ToggleFiles);
             add(&on_off(self.show_outline, "outline"), "", TopAction::ToggleOutline);
             add(&on_off(self.show_pdf, "preview"), "", TopAction::TogglePdf);
             add(&on_off(self.show_thumbs, "page thumbnails"), "", TopAction::ToggleThumbs);
             add(&on_off(self.show_log, "log"), "Ctrl+L", TopAction::ToggleLog);
+            for (name, shortcut, _, tool) in tools::TOOLS.iter().copied().flatten() {
+                let verb = if matches!(tool, Tool::Style(_) | Tool::Symbols) { "" } else { "Insert " };
+                let name = if verb.is_empty() { name.to_string() } else { name.to_lowercase() };
+                add(&format!("{verb}{name}"), shortcut, TopAction::Tool(*tool));
+            }
             add("Export PDF", "Ctrl+E", TopAction::ExportPdf);
             add("Export project as ZIP", "", TopAction::ExportZip);
+            add("Sync with GitHub", "", TopAction::Git);
             add("New file", "Ctrl+N", TopAction::NewFile);
             add("Save", "Ctrl+S", TopAction::Save);
             add("Close tab", "Ctrl+W", TopAction::CloseTab);
@@ -74,6 +80,7 @@ impl App {
         add("New project", "", TopAction::NewProject);
         add("Open folder", "Ctrl+O", TopAction::OpenFolder);
         add("Import ZIP", "", TopAction::ImportZip);
+        add("Clone from GitHub", "", TopAction::Clone);
         add("About rustyteX", "", TopAction::About);
         if let Some(project) = &self.project {
             for item in project.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)) {

@@ -6,6 +6,8 @@
 mod commands;
 mod compile;
 mod editor;
+mod format;
+mod git;
 mod highlight;
 mod latex;
 mod math;
@@ -16,8 +18,10 @@ mod search;
 mod spell;
 mod symbols;
 mod synctex;
+mod sync;
 mod table;
 mod theme;
+mod tools;
 mod update;
 mod view;
 
@@ -36,6 +40,7 @@ use latex::{FileInfo, Heading};
 use pdf::{PageInfo, RenderedPage};
 use spell::{Language, Speller};
 use synctex::SyncTex;
+use tools::Tool;
 use project::{
     create_project, ensure_welcome, export_zip, import_zip, is_text, is_tex,
     list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
@@ -274,6 +279,9 @@ enum Dialog {
         error: Option<String>,
         first: bool,
     },
+    Table(tools::TableEditor),
+    Git,
+    Clone(sync::CloneForm),
     /// Confirms replacing in all files.
     ReplaceAll,
 }
@@ -318,6 +326,9 @@ enum TopAction {
     OpenFile(String),
     GoTo(String, usize),
     CloseTab,
+    Tool(tools::Tool),
+    Git,
+    Clone,
 }
 
 /// Asks TeX for its version without making the window wait. Starting TeX once in the background
@@ -392,6 +403,10 @@ struct App {
     show_pdf: bool,
     show_outline: bool,
     show_thumbs: bool,
+    tools: tools::Tools,
+    git: sync::GitPanel,
+    /// Previews in the template gallery.
+    template_images: HashMap<Template, egui::TextureHandle>,
     sync: Option<SyncTex>,
     /// Compile as soon as possible, without disturbing the user about errors.
     recompile: bool,
@@ -459,6 +474,9 @@ impl App {
             show_pdf: true,
             show_outline: true,
             show_thumbs: false,
+            tools: Default::default(),
+            git: Default::default(),
+            template_images: HashMap::new(),
             sync: None,
             recompile: false,
             quiet: false,
@@ -534,6 +552,7 @@ impl App {
                 Ok(()) => {
                     p.saved = p.buffer.clone();
                     p.last_edit = None;
+                    self.git.refresh = true;
                 }
                 Err(e) => {
                     let msg = format!("Could not save {}: {e}", path.display());
@@ -607,6 +626,7 @@ impl App {
     /// Forgets everything that belongs to the project that was open.
     fn reset_document(&mut self) {
         self.sync = None;
+        self.git = Default::default();
         self.recompile = false;
         self.quiet = false;
         self.goto = None;
@@ -883,7 +903,7 @@ impl App {
                 self.dialog = Dialog::NewProject {
                     name: String::new(),
                     location: ws.display().to_string(),
-                    template: Template::Report,
+                    template: Template::Article,
                     error: None,
                     first: true,
                 };
@@ -1009,6 +1029,9 @@ impl App {
                 Some(rel) => self.close_tab(&rel),
                 None => self.close_project(),
             },
+            TopAction::Tool(tool) => self.run_tool(tool),
+            TopAction::Git => self.open_git(ctx),
+            TopAction::Clone => self.dialog = Dialog::Clone(sync::CloneForm::new()),
             TopAction::Quit => {
                 self.save_active();
                 save_config(&self.cfg);
@@ -1080,8 +1103,12 @@ impl App {
             (ctrl, Key::J, TopAction::ShowInPdf),
             (ctrl, Key::S, TopAction::Save),
             (ctrl, Key::W, TopAction::CloseTab),
+            (shift, Key::E, TopAction::ToggleFiles),
             (ctrl, Key::E, TopAction::ExportPdf),
-            (ctrl, Key::B, TopAction::ToggleFiles),
+            (ctrl, Key::B, TopAction::Tool(Tool::Style("textbf"))),
+            (ctrl, Key::I, TopAction::Tool(Tool::Style("emph"))),
+            (shift, Key::M, TopAction::Tool(Tool::Formula { display: true })),
+            (ctrl, Key::M, TopAction::Tool(Tool::Formula { display: false })),
             (ctrl, Key::L, TopAction::ToggleLog),
             (ctrl, Key::Enter, TopAction::Compile),
             (none, Key::F5, TopAction::Present),
@@ -1102,9 +1129,8 @@ impl App {
         }
         // Pick up files added or removed by other programs.
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
-            if let Some(p) = self.project.as_mut() {
-                p.refresh();
-            }
+            self.reload_from_disk();
+            self.git.refresh = true;
         }
     }
 
@@ -1152,6 +1178,21 @@ impl App {
         let mut dlg = std::mem::replace(&mut self.dialog, Dialog::None);
         match &mut dlg {
             Dialog::None => {}
+            Dialog::Table(editor) => {
+                if self.table_dialog(ctx, editor) {
+                    self.dialog = dlg;
+                }
+            }
+            Dialog::Git => {
+                if self.git_dialog(ctx) {
+                    self.dialog = Dialog::Git;
+                }
+            }
+            Dialog::Clone(form) => {
+                if self.clone_dialog(ctx, form) {
+                    self.dialog = dlg;
+                }
+            }
             Dialog::ReplaceAll => {
                 let files = self.find.hits.iter().map(|h| &h.file).collect::<HashSet<_>>().len();
                 let mut replace = false;
@@ -1182,7 +1223,10 @@ impl App {
                 let mut keep = true;
                 let mut create = false;
                 theme::dialog(ctx, "New project").show(ctx, |ui| {
-                        theme::dialog_title(ui, "New project", 420.0);
+                        let screen = ctx.content_rect().size();
+                        theme::dialog_title(ui, "New project", (screen.x - 80.0).min(700.0));
+                        view::template_gallery(ui, &mut self.template_images, template, (screen.y - 380.0).clamp(150.0, 380.0));
+                        ui.add_space(10.0);
                         let label = ui.label(RichText::new("Project name").weak()).id;
                         let resp = ui.add(egui::TextEdit::singleline(name).hint_text("My thesis").desired_width(f32::INFINITY)).labelled_by(label);
                         if *first {
@@ -1192,7 +1236,7 @@ impl App {
                         ui.add_space(8.0);
                         let label = ui.label(RichText::new("Location").weak()).id;
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(location).desired_width(320.0)).labelled_by(label);
+                            ui.add(egui::TextEdit::singleline(location).desired_width(ui.available_width() - 90.0)).labelled_by(label);
                             if ui.button("Browse…").clicked() {
                                 let start = PathBuf::from(location.trim());
                                 if let Some(dir) = rfd::FileDialog::new()
@@ -1204,16 +1248,6 @@ impl App {
                                 }
                             }
                         });
-                        ui.add_space(8.0);
-                        let label = ui.label(RichText::new("Template").weak()).id;
-                        egui::ComboBox::from_id_salt("template_combo")
-                            .selected_text(template.label())
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for t in Template::ALL {
-                                    ui.selectable_value(template, t, t.label());
-                                }
-                            }).response.labelled_by(label);
                         if let Some(err) = error {
                             ui.add_space(8.0);
                             ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
@@ -1357,7 +1391,8 @@ impl App {
         self.poll_render(&ctx);
         self.autosave(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
-        if let Some(path) = dropped {
+        let images = self.take_images(&ctx);
+        if let Some(path) = dropped.filter(|_| !images) {
             self.open_path(&path, &ctx);
         }
 
@@ -1371,6 +1406,8 @@ impl App {
             project.update_index();
         }
         self.update_spelling(&ctx);
+        self.update_formulas(&ctx);
+        self.update_git(&ctx);
 
         self.animate_theme(&ctx);
         self.show(ui, &ctx);

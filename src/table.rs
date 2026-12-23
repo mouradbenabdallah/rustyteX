@@ -178,6 +178,12 @@ impl Table {
     }
 }
 
+/// Whether a position is inside any table.
+pub fn inside(text: &str, position: usize) -> bool {
+    let before = &text[..position];
+    before.rfind("\\begin{tabular").is_some_and(|i| !before[i..].contains("\\end{tabular"))
+}
+
 /// Escapes characters that would break a table, but keeps LaTeX and formulas.
 fn escape(text: &str) -> String {
     let formulas = text.matches('$').count() % 2 == 0;

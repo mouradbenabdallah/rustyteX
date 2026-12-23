@@ -127,14 +127,44 @@ pub mod icon {
     pub const PRESENT: &str = "\u{e654}";
     pub const SIDEBAR: &str = "\u{ec24}";
     pub const ERROR: &str = "\u{e4e2}";
+    pub const BOLD: &str = "\u{e5be}";
+    pub const ITALIC: &str = "\u{e5c0}";
+    pub const NUMBERS: &str = "\u{e2f6}";
+    pub const LINK: &str = "\u{e2e2}";
+    pub const QUOTE: &str = "\u{e660}";
+    pub const TAG: &str = "\u{e478}";
+    pub const TABLE: &str = "\u{e476}";
+    pub const SIGMA: &str = "\u{eab8}";
+    pub const FUNCTION: &str = "\u{ebe4}";
+    pub const RADICAL: &str = "\u{e3ea}";
+    pub const EYE: &str = "\u{e220}";
+    pub const CODE: &str = "\u{e1bc}";
+    pub const BRANCH: &str = "\u{e278}";
+    pub const PEOPLE: &str = "\u{e68e}";
+    pub const ARROW_UP: &str = "\u{e08e}";
+    pub const ARROW_DOWN: &str = "\u{e03e}";
+    pub const SYNC: &str = "\u{e094}";
+    pub const TRASH: &str = "\u{e4a6}";
+    pub const ALIGN_LEFT: &str = "\u{e484}";
+    pub const ALIGN_CENTER: &str = "\u{e480}";
+    pub const ALIGN_RIGHT: &str = "\u{e486}";
+    pub const CHECK: &str = "\u{e182}";
+    pub const COPY: &str = "\u{e1ca}";
+    pub const DRAW: &str = "\u{e806}";
+    pub const SEARCH: &str = "\u{e30c}";
+    pub const LAYOUT: &str = "\u{e6d6}";
 }
 
-fn semibold_family() -> FontFamily {
+pub fn semibold_family() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+pub fn symbol_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("symbols".into()))
 }
 
 pub fn semibold(text: impl Into<String>) -> RichText {
@@ -148,6 +178,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         ("inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice()),
         ("jetbrains-mono", include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
         ("icons", include_bytes!("../assets/fonts/Icons.ttf").as_slice()),
+        ("symbols", include_bytes!("../assets/fonts/Symbols.otf").as_slice()),
     ] {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
@@ -157,6 +188,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Proportional, with_fallback("inter"));
     fonts.families.insert(semibold_family(), with_fallback("inter-semibold"));
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["icons".into()]);
+    fonts.families.insert(FontFamily::Name("symbols".into()), vec!["symbols".into()]);
     if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
         mono.insert(0, "jetbrains-mono".into());
     }

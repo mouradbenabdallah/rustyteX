@@ -1,0 +1,60 @@
+\documentclass[12pt,a4paper,oneside]{book}
+\usepackage[left=3.2cm,right=2.5cm,top=2.8cm,bottom=2.8cm]{geometry}
+\usepackage{setspace}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\onehalfspacing
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\nouppercase{\leftmark}}
+\fancyhead[R]{\thepage}
+
+\newtheorem{theorem}{Theorem}[chapter]
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+
+\begin{document}
+\frontmatter
+
+\begin{titlepage}
+  \centering
+  {\large University Name\par}
+  \vspace{0.3cm}
+  {Faculty of Science, Department of Mathematics\par}
+  \vfill
+  {\Huge\bfseries @TITLE@\par}
+  \vspace{1.2cm}
+  {\large A thesis submitted for the degree of\\Master of Science\par}
+  \vfill
+  {\Large Your Name\par}
+  \vspace{0.8cm}
+  {Supervisor: Prof.\ First Last\par}
+  \vfill
+  {\large \today\par}
+\end{titlepage}
+
+\chapter{Abstract}
+Summarize the question, the method and the main result in about 200 words.
+
+\chapter{Acknowledgements}
+Thank the people and institutions that helped you.
+
+\tableofcontents
+
+\mainmatter
+\include{chapters/introduction}
+\include{chapters/background}
+\include{chapters/results}
+\include{chapters/conclusion}
+
+\backmatter
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

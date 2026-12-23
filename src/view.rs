@@ -140,6 +140,9 @@ impl App {
                 if theme::theme_switch(ui, self.cfg.dark, self.darkness).clicked() {
                     self.switch_theme();
                 }
+                if self.project.is_some() && self.git_button(ui) {
+                    action = Some(TopAction::Git);
+                }
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(p.muted));
                 }
@@ -173,12 +176,18 @@ impl App {
                         if menu_item(ui, "Import ZIP…", "") {
                             action = Some(TopAction::ImportZip);
                         }
+                        if menu_item(ui, "Clone from GitHub…", "") {
+                            action = Some(TopAction::Clone);
+                        }
                         ui.separator();
                         if open && menu_item(ui, "Save", "Ctrl+S") {
                             action = Some(TopAction::Save);
                         }
                         if open && menu_item(ui, "Export PDF…", "Ctrl+E") {
                             action = Some(TopAction::ExportPdf);
+                        }
+                        if open && menu_item(ui, "Sync with GitHub…", "") {
+                            action = Some(TopAction::Git);
                         }
                         if open && menu_item(ui, "Export project as ZIP…", "") {
                             action = Some(TopAction::ExportZip);
@@ -208,6 +217,21 @@ impl App {
                             }
                         });
                     }
+                    if self.project.is_some() {
+                        ui.menu_button("Insert", |ui| {
+                            ui.set_min_width(240.0);
+                            for (i, group) in tools::TOOLS.iter().enumerate() {
+                                if i > 0 {
+                                    ui.separator();
+                                }
+                                for (name, shortcut, _, tool) in *group {
+                                    if menu_item(ui, name, shortcut) {
+                                        action = Some(TopAction::Tool(*tool));
+                                    }
+                                }
+                            }
+                        });
+                    }
                     ui.menu_button("View", |ui| {
                         ui.set_min_width(210.0);
                         let open = self.project.is_some();
@@ -215,7 +239,7 @@ impl App {
                             action = Some(TopAction::Palette);
                         }
                         ui.separator();
-                        if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+B") {
+                        if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+Shift+E") {
                             self.show_files = !self.show_files;
                         }
                         if open && menu_item(ui, if self.show_log { "Hide log" } else { "Show log" }, "Ctrl+L") {
@@ -625,6 +649,60 @@ impl App {
     }
 }
 
+/// Pictures of all templates to choose from.
+pub fn template_gallery(
+    ui: &mut egui::Ui,
+    images: &mut HashMap<Template, egui::TextureHandle>,
+    chosen: &mut Template,
+    height: f32,
+) {
+    const COLUMNS: usize = 5;
+    egui::ScrollArea::vertical().id_salt("templates").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+        let gap = 10.0;
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        let width = (ui.available_width() - 14.0 - gap * (COLUMNS - 1) as f32) / COLUMNS as f32;
+        let picture = vec2(width, width * 1.18);
+        for row in Template::ALL.chunks(COLUMNS) {
+            ui.horizontal(|ui| {
+                for template in row {
+                    let (rect, response) = ui.allocate_exact_size(picture + vec2(0.0, 24.0), Sense::click());
+                    let selected = chosen == template;
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, template.label()));
+                    if response.clicked() {
+                        *chosen = *template;
+                    }
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let image = images.entry(*template).or_insert_with(|| {
+                        let decoded = image::load_from_memory(template.preview()).map(|i| i.to_rgba8()).unwrap_or_default();
+                        let size = [decoded.width() as usize, decoded.height() as usize];
+                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &decoded);
+                        ui.ctx().load_texture("template", image, egui::TextureOptions::LINEAR)
+                    });
+                    let v = ui.visuals();
+                    let on = ui.ctx().animate_bool_responsive(response.id.with("on"), selected);
+                    let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
+                    let card = Rect::from_min_size(rect.min, picture);
+                    ui.painter().rect_filled(card, CornerRadius::same(6), v.widgets.hovered.weak_bg_fill);
+                    // The page keeps its shape and is lifted a little under the pointer.
+                    let room = card.shrink(12.0 - 3.0 * hover);
+                    let size = image.size_vec2();
+                    let page = Rect::from_center_size(card.center(), size * (room.width() / size.x).min(room.height() / size.y));
+                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(image.id(), page, whole, egui::Color32::WHITE);
+                    let border = v.widgets.noninteractive.bg_stroke.color.lerp_to_gamma(ACCENT, on);
+                    let stroke = Stroke::new(1.0 + on, border);
+                    ui.painter().rect_stroke(card, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
+                    let at = pos2(rect.center().x, rect.bottom() - 8.0);
+                    let color = if selected { v.text_color() } else { v.weak_text_color() };
+                    ui.painter().text(at, Align2::CENTER_CENTER, template.label(), FontId::proportional(12.0), color);
+                }
+            });
+        }
+    });
+}
+
 fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>) {
     ui.label(semibold("Start"));
     ui.add_space(8.0);
@@ -636,6 +714,9 @@ fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>)
     }
     if welcome_row(ui, p, icon::ZIP, "Import ZIP", None).clicked() {
         *action = Some(TopAction::ImportZip);
+    }
+    if welcome_row(ui, p, icon::BRANCH, "Clone from GitHub", None).clicked() {
+        *action = Some(TopAction::Clone);
     }
 }
 
@@ -1222,6 +1303,190 @@ mod tests {
         settle(&mut ui);
         assert_eq!(ui.state().pdf.as_ref().unwrap().page, 2, "it should start and end on the page being read");
         assert!(delay(&ui) > Duration::from_millis(50), "{:?}", ui.ctx.repaint_causes());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    const DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\nHello world\n\\end{document}\n";
+
+    /// Opens the test project with a small document and the cursor in its text.
+    fn open_document(name: &str, select: &str) -> (PathBuf, Harness<'static, App>) {
+        let (dir, mut ui) = open_app(name);
+        let project = ui.state_mut().project.as_mut().unwrap();
+        project.buffer = DOCUMENT.into();
+        ui.state_mut().text_changed();
+        let start = DOCUMENT.find(select).unwrap();
+        ui.state_mut().goto = Some(editor::Goto::Range(start..start + select.len(), true));
+        ui.run_steps(5);
+        (dir, ui)
+    }
+
+    fn source(ui: &Harness<App>) -> String {
+        ui.state().project.as_ref().unwrap().buffer.clone()
+    }
+
+    #[test]
+    fn toolbar_formats_the_selection() {
+        let (dir, mut ui) = open_document("toolbar", "world");
+        ui.get_by_label("Bold (Ctrl+B)").click();
+        ui.run_steps(5);
+        assert!(source(&ui).contains("Hello \\textbf{world}\n"), "{}", source(&ui));
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::B);
+        ui.run_steps(5);
+        assert_eq!(source(&ui), DOCUMENT, "the second time removes it");
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::I);
+        ui.run_steps(5);
+        ui.event(Event::Text("moon".into()));
+        ui.run_steps(5);
+        assert!(source(&ui).contains("Hello \\emph{moon}\n"), "typing replaces the selected word");
+        ui.get_by_label("Text style").click();
+        ui.run_steps(10);
+        ui.get_by_label("Section").click();
+        ui.run_steps(5);
+        assert!(source(&ui).contains("\n\\section{Hello \\emph{moon}}\n"), "{}", source(&ui));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn symbols_are_searched_drawn_and_inserted() {
+        let (dir, mut ui) = open_document("symbols", "Hello");
+        ui.get_by_label("Symbols").click();
+        ui.run_steps(40);
+        ui.get_by_label("Search symbols").focus();
+        ui.run_steps(3);
+        ui.event(Event::Text("quaternions".into()));
+        ui.run_steps(5);
+        ui.get_by_label("\\mathbb{H}").click();
+        ui.run_steps(5);
+        assert!(source(&ui).contains("\\usepackage{amssymb}\n\\begin{document}\n$\\mathbb{H}$ world"), "{}", source(&ui));
+
+        // Draw an arrow with the mouse.
+        let pad = ui.get_by_label("Draw a symbol").rect();
+        let at = |x: f32, y: f32| pad.min + vec2(x, y);
+        for line in [[at(20.0, 70.0), at(75.0, 70.0), at(130.0, 71.0)], [at(108.0, 50.0), at(130.0, 70.0), at(108.0, 92.0)]] {
+            let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            ui.event(Event::PointerMoved(line[0]));
+            ui.event(button(line[0], true));
+            ui.run_steps(2);
+            for pos in line {
+                ui.event(Event::PointerMoved(pos));
+                ui.run_steps(2);
+            }
+            ui.event(button(line[2], false));
+            ui.run_steps(2);
+        }
+        assert!(ui.query_by_label("\\rightarrow").is_some(), "the drawing should look like an arrow");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn spreadsheet_cells_are_pasted_into_a_table() {
+        let (dir, mut ui) = open_document("table", "world");
+        ui.get_by_label("Table").click();
+        ui.run_steps(5);
+        ui.event(Event::Paste("Name\tAge\nAda\t36\nLinus\t21\nGrace\t85\n".into()));
+        ui.run_steps(5);
+        ui.get_by_label("Caption").focus();
+        ui.run_steps(3);
+        ui.event(Event::Text("People".into()));
+        ui.run_steps(3);
+        ui.get_by_label("Add to document").click();
+        ui.run_steps(5);
+        let text = source(&ui);
+        assert!(text.contains("\\usepackage{booktabs}") && text.contains("\\caption{People}"), "{text}");
+        assert!(text.contains("Name & Age &  \\\\\n    \\midrule") && text.contains("Grace & 85 &"), "{text}");
+        // The cursor is still in the table, so the button edits it now.
+        let inside = text.find("Linus").unwrap();
+        ui.state_mut().goto = Some(editor::Goto::Range(inside..inside, true));
+        ui.run_steps(5);
+        ui.get_by_label("Table").click();
+        ui.run_steps(5);
+        ui.get_by_label("Delete column 3").click();
+        ui.run_steps(5);
+        ui.get_by_label("Save").click();
+        ui.run_steps(5);
+        let text = source(&ui);
+        assert!(text.contains("Grace & 85 \\\\") && text.matches("\\begin{table}").count() == 1, "{text}");
+        assert_eq!(text.matches("booktabs").count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pasted_images_are_saved_in_the_project() {
+        let (dir, mut ui) = open_document("image", "world");
+        let image = egui::ColorImage::filled([8, 6], egui::Color32::RED);
+        ui.event(Event::PasteImage(std::sync::Arc::new(image)));
+        ui.run_steps(5);
+        let text = source(&ui);
+        assert!(text.contains("\\usepackage{graphicx}") && text.contains("{images/image-1.png}"), "{text}");
+        let saved = fs::read(dir.join("images/image-1.png")).unwrap();
+        assert!(saved.starts_with(b"\x89PNG"));
+        ui.event(Event::Text("A plot".into()));
+        ui.run_steps(5);
+        assert!(source(&ui).contains("\\caption{A plot}"), "the caption should be selected");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn formula_preview_follows_the_cursor() {
+        if find_texbin().is_none() {
+            return;
+        }
+        let (dir, mut ui) = open_document("formula", "world");
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::M);
+        ui.run_steps(3);
+        assert!(source(&ui).contains("$world$"));
+        ui.state_mut().project.as_mut().unwrap().last_edit = None;
+        let picture = |ui: &Harness<App>| ui.state().tools.has_picture();
+        for _ in 0..200 {
+            ui.run_steps(2);
+            if picture(&ui) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(picture(&ui), "the formula should be rendered");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn project_is_committed_and_conflicts_are_reloaded() {
+        let (dir, mut ui) = open_document("git", "world");
+        let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&dir).output();
+        if git(&["init", "-b", "main"]).is_err() {
+            return;
+        }
+        git(&["config", "user.name", "Test"]).unwrap();
+        git(&["config", "user.email", "test@example.com"]).unwrap();
+        ui.state_mut().look_at_git();
+        ui.run_steps(3);
+        ui.get_by_label("GitHub: 2 files not committed").click();
+        ui.run_steps(5);
+        ui.get_by_role_and_label(Role::TextInput, "What did you change?").focus();
+        ui.run_steps(3);
+        ui.event(Event::Text("First version".into()));
+        ui.run_steps(3);
+        ui.get_by_label("Commit").click();
+        for _ in 0..100 {
+            ui.run_steps(2);
+            std::thread::sleep(Duration::from_millis(30));
+            if git(&["log", "--format=%s"]).unwrap().stdout == b"First version\n" {
+                break;
+            }
+        }
+        ui.run_steps(5);
+        ui.state_mut().look_at_git();
+        ui.run_steps(5);
+        assert!(ui.query_by_label("No changes since the last commit.").is_some());
+        assert_eq!(fs::read_to_string(dir.join("main.tex")).unwrap(), DOCUMENT, "the open file is saved first");
+        // Another program changes the open file.
+        fs::write(dir.join("main.tex"), "changed outside").unwrap();
+        ui.state_mut().reload_from_disk();
+        assert_eq!(source(&ui), "changed outside");
+        // Text that is not saved yet is never replaced.
+        ui.state_mut().project.as_mut().unwrap().buffer = "typing".into();
+        fs::write(dir.join("main.tex"), "again").unwrap();
+        ui.state_mut().reload_from_disk();
+        assert_eq!(source(&ui), "typing");
         let _ = fs::remove_dir_all(dir);
     }
 

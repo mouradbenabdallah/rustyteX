@@ -1,0 +1,91 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[margin=1.9cm,columnsep=0.7cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\itshape}{\thesubsection}{0.6em}{}
+
+\title{\bfseries @TITLE@}
+\author{%
+  First Author\textsuperscript{1} \and Second Author\textsuperscript{2}\\[4pt]
+  \small \textsuperscript{1}\,University One \quad \textsuperscript{2}\,University Two
+}
+\date{}
+
+\begin{document}
+
+\twocolumn[
+  \maketitle
+  \begin{center}
+    \begin{minipage}{0.82\textwidth}
+      \small\textbf{Abstract.} State the problem, the approach and the result in a few
+      sentences. Readers decide here whether to continue, so name the most important
+      number or finding.
+    \end{minipage}
+  \end{center}
+  \vspace{1.2em}
+]
+
+\section{Introduction}
+Describe the problem and what is already known. Say what is new in this paper.
+
+\section{Related work}
+Group earlier work by idea rather than by author, and say how each group differs
+from this paper. The classic reference for \LaTeX{} is the book by
+Lamport~\cite{lamport}.
+
+\section{Method}
+Describe what you did in enough detail that others can repeat it. For a sample
+$x_1, \dots, x_n$, the variance is estimated by
+\begin{equation}
+  s^2 = \frac{1}{n-1} \sum_{i=1}^{n} (x_i - \bar{x})^2 .
+  \label{eq:variance}
+\end{equation}
+
+\subsection{Data}
+Say where the data comes from and how it was cleaned.
+
+\section{Results}
+Table~\ref{tab:results} compares the two methods.
+
+\begin{table}[ht]
+  \centering
+  \caption{Mean error and time of each method.}
+  \label{tab:results}
+  \begin{tabular}{lrr}
+    \toprule
+    Method & Error & Time (s) \\
+    \midrule
+    Baseline & 0.142 & 8.2 \\
+    Proposed & 0.087 & 2.9 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  % Replace the box with \includegraphics[width=\linewidth]{plot.pdf}
+  \framebox{\rule{0pt}{4cm}\rule{0.9\linewidth}{0pt}}
+  \caption{Say what the reader should see in the figure.}
+  \label{fig:results}
+\end{figure}
+
+\section{Discussion}
+Explain what the results mean and where the method fails. Compare
+Figure~\ref{fig:results} with what you expected.
+
+\section{Conclusion}
+Answer the question from the introduction in two or three sentences.
+
+\begin{thebibliography}{9}
+  \small
+  \bibitem{lamport} L.~Lamport. \emph{\LaTeX: A Document Preparation System}.
+  Addison-Wesley, 1994.
+\end{thebibliography}
+
+\end{document}

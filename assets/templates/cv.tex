@@ -1,0 +1,73 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[left=1.6cm,right=1.6cm,top=1.6cm,bottom=1.4cm]{geometry}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{main}{RGB}{31,58,86}
+\definecolor{soft}{RGB}{100,100,100}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlist[itemize]{nosep,leftmargin=1.1em,topsep=2pt}
+\titleformat{\section}{\normalfont\large\bfseries\color{main}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{1em}{0.35em}
+
+% \job{Title}{Place}{Years}
+\newcommand{\job}[3]{\textbf{#1}\hfill{\color{soft}#3}\\{\color{soft}#2}\par}
+
+\begin{document}
+
+{\Huge\bfseries\color{main} Your Name}\\[0.4em]
+{\large @TITLE@}
+
+\vspace{0.6em}
+{\color{main}\rule{\textwidth}{0.8pt}}
+\vspace{0.4em}
+
+\begin{minipage}[t]{0.29\textwidth}
+  \raggedright
+  \section*{Contact}
+  City, Country\\
+  +00 000 000 000\\
+  \href{mailto:you@example.com}{you@example.com}\\
+  \href{https://example.com}{example.com}
+
+  \section*{Skills}
+  Python, R, SQL\\
+  Data visualization\\
+  Statistical modeling\\
+  Technical writing
+
+  \section*{Languages}
+  English, fluent\\
+  French, fluent\\
+  Arabic, native
+
+  \section*{Interests}
+  Photography, hiking, open source
+\end{minipage}\hfill
+\begin{minipage}[t]{0.66\textwidth}
+  \section*{Experience}
+  \job{Data Analyst}{Company, City}{2023 -- today}
+  \begin{itemize}
+    \item Describe a result, with a number if you have one.
+    \item Describe what you were responsible for.
+  \end{itemize}
+  \vspace{0.7em}
+  \job{Junior Analyst}{Company, City}{2020 -- 2023}
+  \begin{itemize}
+    \item Describe a project and what changed because of it.
+    \item Describe the tools you used.
+  \end{itemize}
+
+  \section*{Education}
+  \job{Master of Science, Statistics}{University, City}{2018 -- 2020}
+  \vspace{0.5em}
+  \job{Bachelor of Science, Mathematics}{University, City}{2015 -- 2018}
+
+  \section*{Projects}
+  \textbf{Project name.} One or two sentences about what it does and your part in it.
+\end{minipage}
+
+\end{document}

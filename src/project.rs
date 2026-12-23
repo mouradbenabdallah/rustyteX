@@ -8,40 +8,107 @@ use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Template {
-    Report,
-    Article,
-    Homework,
-    Letter,
-    Resume,
     Blank,
+    Article,
+    Report,
+    Thesis,
+    Paper,
+    Slides,
+    LabReport,
+    Homework,
+    Exam,
+    Cv,
+    Resume,
+    Letter,
+    CheatSheet,
+    Book,
 }
 
 impl Template {
-    pub const ALL: [Template; 6] = [
-        Template::Report,
-        Template::Article,
-        Template::Homework,
-        Template::Letter,
-        Template::Resume,
+    pub const ALL: [Template; 14] = [
         Template::Blank,
+        Template::Article,
+        Template::Report,
+        Template::Thesis,
+        Template::Paper,
+        Template::Slides,
+        Template::LabReport,
+        Template::Homework,
+        Template::Exam,
+        Template::Cv,
+        Template::Resume,
+        Template::Letter,
+        Template::CheatSheet,
+        Template::Book,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Template::Report => "Report / Thesis",
-            Template::Article => "Academic Article",
-            Template::Homework => "Homework",
-            Template::Letter => "Formal Letter",
-            Template::Resume => "Resume",
             Template::Blank => "Blank",
+            Template::Article => "Article",
+            Template::Report => "Report",
+            Template::Thesis => "Thesis",
+            Template::Paper => "Two-column paper",
+            Template::Slides => "Slides",
+            Template::LabReport => "Lab report",
+            Template::Homework => "Homework",
+            Template::Exam => "Exam",
+            Template::Cv => "Modern CV",
+            Template::Resume => "Simple resume",
+            Template::Letter => "Letter",
+            Template::CheatSheet => "Cheat sheet",
+            Template::Book => "Book",
+        }
+    }
+
+    /// A small PNG picture of the first page.
+    pub fn preview(self) -> &'static [u8] {
+        macro_rules! preview {
+            ($name:literal) => {
+                include_bytes!(concat!("../assets/templates/previews/", $name, ".png"))
+            };
+        }
+        match self {
+            Template::Blank => preview!("Blank"),
+            Template::Article => preview!("Article"),
+            Template::Report => preview!("Report"),
+            Template::Thesis => preview!("Thesis"),
+            Template::Paper => preview!("Paper"),
+            Template::Slides => preview!("Slides"),
+            Template::LabReport => preview!("LabReport"),
+            Template::Homework => preview!("Homework"),
+            Template::Exam => preview!("Exam"),
+            Template::Cv => preview!("Cv"),
+            Template::Resume => preview!("Resume"),
+            Template::Letter => preview!("Letter"),
+            Template::CheatSheet => preview!("CheatSheet"),
+            Template::Book => preview!("Book"),
         }
     }
 
     pub fn files(self, title: &str) -> Vec<(String, String)> {
         let title = latex_escape(title);
+        let one = |text: &str| vec![("main.tex".to_owned(), text.replace("@TITLE@", &title))];
         match self {
+            Template::Thesis => [
+                ("main.tex", include_str!("../assets/templates/thesis/main.tex")),
+                ("chapters/introduction.tex", include_str!("../assets/templates/thesis/chapters/introduction.tex")),
+                ("chapters/background.tex", include_str!("../assets/templates/thesis/chapters/background.tex")),
+                ("chapters/results.tex", include_str!("../assets/templates/thesis/chapters/results.tex")),
+                ("chapters/conclusion.tex", include_str!("../assets/templates/thesis/chapters/conclusion.tex")),
+                ("references.bib", include_str!("../assets/templates/thesis/references.bib")),
+            ]
+            .map(|(name, text)| (name.to_owned(), text.replace("@TITLE@", &title)))
+            .into(),
+            Template::Paper => one(include_str!("../assets/templates/paper.tex")),
+            Template::Slides => one(include_str!("../assets/templates/slides.tex")),
+            Template::LabReport => one(include_str!("../assets/templates/lab.tex")),
+            Template::Exam => one(include_str!("../assets/templates/exam.tex")),
+            Template::CheatSheet => one(include_str!("../assets/templates/cheatsheet.tex")),
+            Template::Cv => one(include_str!("../assets/templates/cv.tex")),
+            Template::Book => one(include_str!("../assets/templates/book.tex")),
             Template::Report => vec![("main.tex".into(), report_template(&title))],
             Template::Article => vec![("main.tex".into(), article_template(&title))],
             Template::Homework => vec![("main.tex".into(), homework_template(&title))],
@@ -713,6 +780,7 @@ mod tests {
             let files = t.files("My Project");
             assert_eq!(files[0].0, "main.tex");
             let src = &files[0].1;
+            assert!(files.iter().all(|(_, text)| !text.contains("@TITLE@")));
             assert!(src.contains("\\documentclass"));
             assert!(src.contains("\\begin{document}"));
             assert!(src.contains("\\end{document}"));
