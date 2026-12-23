@@ -465,8 +465,13 @@ impl App {
                 if icon_button(ui, icon::DOWN, "Next match", count > 0).clicked() {
                     step = Some(true);
                 }
-                ui.toggle_value(&mut self.find.match_case, "Aa").on_hover_text("Match case");
-                ui.toggle_value(&mut self.find.project, "Project").on_hover_text("Search all files (Ctrl+Shift+F)");
+                ui.scope(|ui| {
+                    let selection = &mut ui.visuals_mut().selection;
+                    selection.bg_fill = p.selected;
+                    selection.stroke.color = p.text;
+                    ui.toggle_value(&mut self.find.match_case, "Aa").on_hover_text("Match case");
+                    ui.toggle_value(&mut self.find.project, "Project").on_hover_text("Search all files (Ctrl+Shift+F)");
+                });
                 close = icon_button(ui, icon::CLOSE, "Close search", true).clicked();
             });
             if self.find.replacing {

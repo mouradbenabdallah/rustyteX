@@ -10,6 +10,8 @@ use crate::theme::Palette;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Text,
+    /// Settings in square brackets, such as `[width=3cm]`.
+    Setting,
     Command,
     Argument,
     Math,
@@ -36,6 +38,7 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
     let mut math = false;
     // Some(true): inside the braces of a NAMED command. Some(false): such braces may follow.
     let mut named: Option<bool> = None;
+    let mut setting = false;
     while i < bytes.len() {
         let start = i;
         let kind = match bytes[i] {
@@ -65,9 +68,13 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                 Kind::Math
             }
             b'{' | b'}' | b'[' | b']' => {
+                // More arguments may follow directly, as in \begin{tabular}[t]{rcc}.
+                let more = matches!(bytes.get(i + 1), Some(b'{' | b'['));
+                setting = bytes[i] == b'[' && named == Some(false);
                 named = match (bytes[i], named) {
                     (b'{', Some(_)) => Some(true),
-                    (b'}', _) => None,
+                    (b'}' | b']', Some(_)) if more => Some(false),
+                    (b'}' | b']', _) => None,
                     (_, state) => state,
                 };
                 i += 1;
@@ -81,10 +88,12 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                     if bytes.get(i) == Some(&b'\n') {
                         math = false;
                         named = None;
+                        setting = false;
                     }
                 }
                 match (named, math) {
                     (Some(true), _) => Kind::Argument,
+                    _ if setting => Kind::Setting,
                     (_, true) => Kind::Math,
                     _ => Kind::Text,
                 }
@@ -116,7 +125,7 @@ pub fn layout(text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f3
     let mut start = 0;
     for (len, kind) in runs {
         let color = match kind {
-            Kind::Text => p.text,
+            Kind::Text | Kind::Setting => p.text,
             Kind::Command => p.command,
             Kind::Argument => p.argument,
             Kind::Math => p.math,

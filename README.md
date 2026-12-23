@@ -16,7 +16,7 @@
 
 </div>
 
-Open a `.tex` file, see the PDF next to the source, edit, and press Ctrl+Enter to rebuild.
+Open a `.tex` file, see the PDF next to the source, and edit: the preview updates by itself.
 There is no account and no upload: your documents are ordinary files on your computer.
 TeX is included on Windows and installed automatically on Fedora.
 
@@ -25,7 +25,13 @@ TeX is included on Windows and installed automatically on Fedora.
 - **Opens what you have:** a single `.tex` file or a whole project folder, from the menu, by drag and drop, or from the command line
 - **Continuous PDF preview:** scroll through the whole document, zoom, and keep your place when you recompile
 - **Citations and references** resolved automatically with BibTeX or Biber and repeated XeTeX runs
-- **Syntax colors and line numbers** in the editor
+- **Live preview** that updates shortly after you stop typing
+- **Jump between code and PDF** by double-clicking either one
+- **Suggestions while you type:** commands, environments, labels, citations and files
+- **Find and replace** in one file or the whole project
+- **Outline, tabs and a command palette** to move around large documents
+- **Spell checking** in English and French
+- **Focus mode** for writing and **full-screen presentation** for slides
 - **Clear errors:** problems are listed under the editor; click one to jump to its line
 - **Autosave** while you type
 - **Templates** for reports, articles, homework, letters and resumes
@@ -33,6 +39,10 @@ TeX is included on Windows and installed automatically on Fedora.
 - **ZIP import and export** to move projects between computers
 - **Light and dark themes** with an animated switch
 - **Update notifications** when a new version is released
+
+| Suggestions while typing | Search in the project |
+| --- | --- |
+| ![A list of commands under the word being typed](docs/screenshot-complete.png) | ![Search results from all files](docs/screenshot-find.png) |
 
 | Welcome page | Light theme | Errors |
 | --- | --- | --- |
@@ -86,7 +96,15 @@ rustytex my-thesis/      # open a project folder
 | Ctrl+S | Save |
 | Ctrl+N | New file |
 | Ctrl+O | Open folder |
-| Ctrl+W | Close project |
+| Ctrl+W | Close tab |
+| Ctrl+Tab | Next tab |
+| Ctrl+Shift+P | Command palette |
+| Ctrl+F | Find |
+| Ctrl+H | Find and replace |
+| Ctrl+Shift+F | Find in project |
+| Ctrl+J | Show the current line in the PDF |
+| F5 | Present the PDF |
+| F11 | Focus mode |
 | Ctrl+E | Export PDF |
 | Ctrl+B | Show or hide files |
 | Ctrl+L | Show or hide the log |

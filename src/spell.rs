@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn checks_english_text_but_not_latex() {
         let mut s = speller(Language::English);
-        let text = "\\usepackage{amsmth} The quick browwn fox doesn't \\emph{jmup} $abcx$ % commnt\n\\label{fgi} NASA x86 日本";
+        let text = "\\usepackage[utf8x, margn=1cm]{amsmth}\\begin{tabular}[tb]{rcc} The quick browwn fox doesn't \\emph{jmup} $abcx$ % commnt\n\\label{fgi} NASA x86 日本";
         assert_eq!(wrong(&mut s, text), ["browwn", "jmup"]);
         assert!(s.suggest("browwn").contains(&"brown".to_owned()));
         s.learn("Browwn");

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0
+
+- Jump between code and PDF: double-click either one, or press Ctrl+J
+- Suggestions for commands, environments, labels, citations and files while you type
+- Find and replace in a file or in the whole project
+- Document outline that follows included files
+- Tabs for open files; drag to reorder them
+- Spell checking in English and French, with corrections on right-click
+- Command palette with Ctrl+Shift+P
+- Live preview: the PDF updates shortly after you stop typing, and only changed pages fade
+- Smooth zoom with Ctrl+wheel or pinching, and page thumbnails
+- Focus mode and full-screen presentation
+- Ctrl+W now closes the current tab
+
 ## 2.1.0
 
 - The Windows installer and portable version now include TeX, so documents compile right after installation
