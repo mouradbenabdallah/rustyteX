@@ -3,3 +3,5 @@
 *.ico binary
 *.ttf binary
 assets/dict/* -text
+*.otf binary
+*.bin binary

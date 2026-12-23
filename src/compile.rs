@@ -227,7 +227,7 @@ fn read_lossy(path: &Path) -> String {
 }
 
 /// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it timed out.
-fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
+pub fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
     let start = Instant::now();
     loop {
         match child.try_wait() {

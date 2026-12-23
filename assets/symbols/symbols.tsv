@@ -1,0 +1,219 @@
+Greek	\alpha	α		
+Greek	\beta	β		
+Greek	\gamma	γ		
+Greek	\delta	δ		
+Greek	\epsilon	ϵ		
+Greek	\varepsilon	ε		
+Greek	\zeta	ζ		
+Greek	\eta	η		
+Greek	\theta	θ		
+Greek	\vartheta	ϑ		
+Greek	\iota	ι		
+Greek	\kappa	κ		
+Greek	\lambda	λ		
+Greek	\mu	μ		
+Greek	\nu	ν		
+Greek	\xi	ξ		
+Greek	\pi	π		
+Greek	\varpi	ϖ		
+Greek	\rho	ρ		
+Greek	\varrho	ϱ		
+Greek	\sigma	σ		
+Greek	\varsigma	ς		
+Greek	\tau	τ		
+Greek	\upsilon	υ		
+Greek	\phi	ϕ		
+Greek	\varphi	φ		
+Greek	\chi	χ		
+Greek	\psi	ψ		
+Greek	\omega	ω		
+Greek	\Gamma	Γ		
+Greek	\Delta	Δ		
+Greek	\Theta	Θ		
+Greek	\Lambda	Λ		
+Greek	\Xi	Ξ		
+Greek	\Pi	Π		
+Greek	\Sigma	Σ		
+Greek	\Upsilon	Υ		
+Greek	\Phi	Φ		
+Greek	\Psi	Ψ		
+Greek	\Omega	Ω		
+Operators	\pm	±	plus minus	
+Operators	\mp	∓	minus plus	
+Operators	\times	×	multiply cross	
+Operators	\div	÷	divide	
+Operators	\cdot	⋅	dot multiply	
+Operators	\ast	∗	star	
+Operators	\star	⋆		
+Operators	\circ	∘	compose circle	
+Operators	\bullet	∙		
+Operators	\oplus	⊕	direct sum circle plus	
+Operators	\ominus	⊖		
+Operators	\otimes	⊗	tensor circle times	
+Operators	\oslash	⊘		
+Operators	\odot	⊙	circle dot	
+Operators	\cup	∪	union	
+Operators	\cap	∩	intersection	
+Operators	\sqcup	⊔		
+Operators	\sqcap	⊓		
+Operators	\uplus	⊎		
+Operators	\vee	∨	or	
+Operators	\wedge	∧	and	
+Operators	\setminus	∖	difference	
+Operators	\wr	≀		
+Operators	\dagger	†		
+Operators	\ddagger	‡		
+Operators	\amalg	⨿		
+Operators	\diamond	⋄		
+Operators	\sum	∑	sigma	
+Operators	\prod	∏	product	
+Operators	\coprod	∐		
+Operators	\int	∫	integral	
+Operators	\iint	∬	double integral	ams
+Operators	\iiint	∭	triple integral	ams
+Operators	\oint	∮	contour integral	
+Operators	\bigcup	⋃	union	
+Operators	\bigcap	⋂	intersection	
+Operators	\bigoplus	⨁		
+Operators	\bigotimes	⨂		
+Operators	\bigvee	⋁		
+Operators	\bigwedge	⋀		
+Operators	\partial	∂	derivative	
+Operators	\nabla	∇	gradient del	
+Operators	\surd	√	root	
+Relations	\leq	≤	less equal	
+Relations	\geq	≥	greater equal	
+Relations	\neq	≠	not equal	
+Relations	\equiv	≡	identical congruent	
+Relations	\sim	∼	similar tilde	
+Relations	\simeq	≃		
+Relations	\approx	≈	almost approximately	
+Relations	\cong	≅	congruent isomorphic	
+Relations	\propto	∝	proportional	
+Relations	\ll	≪	much less	
+Relations	\gg	≫	much greater	
+Relations	\prec	≺	precedes	
+Relations	\succ	≻	succeeds	
+Relations	\preceq	⪯		
+Relations	\succeq	⪰		
+Relations	\subset	⊂		
+Relations	\supset	⊃		
+Relations	\subseteq	⊆	subset equal	
+Relations	\supseteq	⊇		
+Relations	\nsubseteq	⊈	not subset	ams
+Relations	\subsetneq	⊊	proper subset	ams
+Relations	\sqsubseteq	⊑		
+Relations	\sqsupseteq	⊒		
+Relations	\in	∈	element member	
+Relations	\ni	∋	contains	
+Relations	\notin	∉	not element	
+Relations	\mid	∣	divides	
+Relations	\nmid	∤	not divides	ams
+Relations	\parallel	∥		
+Relations	\nparallel	∦		ams
+Relations	\perp	⊥	perpendicular orthogonal	
+Relations	\vdash	⊢	proves	
+Relations	\dashv	⊣		
+Relations	\models	⊨	satisfies	
+Relations	\asymp	≍		
+Relations	\doteq	≐		
+Relations	\bowtie	⋈	join	
+Relations	\smile	⌣		
+Relations	\frown	⌢		
+Relations	\triangleq	≜	defined	ams
+Relations	\lesssim	≲		ams
+Relations	\gtrsim	≳		ams
+Arrows	\leftarrow	←		
+Arrows	\rightarrow	→	to	
+Arrows	\uparrow	↑		
+Arrows	\downarrow	↓		
+Arrows	\leftrightarrow	↔		
+Arrows	\updownarrow	↕		
+Arrows	\Leftarrow	⇐	implied	
+Arrows	\Rightarrow	⇒	implies	
+Arrows	\Uparrow	⇑		
+Arrows	\Downarrow	⇓		
+Arrows	\Leftrightarrow	⇔	iff equivalent	
+Arrows	\mapsto	↦	maps	
+Arrows	\longleftarrow	⟵		
+Arrows	\longrightarrow	⟶		
+Arrows	\Longrightarrow	⟹	implies	
+Arrows	\Longleftrightarrow	⟺	iff	
+Arrows	\longmapsto	⟼		
+Arrows	\hookleftarrow	↩		
+Arrows	\hookrightarrow	↪	injection	
+Arrows	\nearrow	↗		
+Arrows	\searrow	↘		
+Arrows	\swarrow	↙		
+Arrows	\nwarrow	↖		
+Arrows	\leftharpoonup	↼		
+Arrows	\rightharpoonup	⇀		
+Arrows	\rightleftharpoons	⇌	equilibrium	
+Arrows	\leadsto	⇝		
+Arrows	\twoheadrightarrow	↠	surjection	ams
+Arrows	\rightrightarrows	⇉		ams
+Arrows	\circlearrowleft	↺		ams
+Arrows	\circlearrowright	↻		ams
+Arrows	\nrightarrow	↛		ams
+Arrows	\nRightarrow	⇏		ams
+Letters	\mathbb{N}	ℕ	natural numbers	ams
+Letters	\mathbb{Z}	ℤ	integers	ams
+Letters	\mathbb{Q}	ℚ	rational	ams
+Letters	\mathbb{R}	ℝ	real numbers	ams
+Letters	\mathbb{C}	ℂ	complex	ams
+Letters	\mathbb{P}	ℙ	primes probability	ams
+Letters	\mathbb{H}	ℍ	quaternions	ams
+Letters	\mathcal{L}	ℒ	lagrangian laplace	
+Letters	\mathcal{H}	ℋ	hilbert	
+Letters	\mathcal{F}	ℱ	fourier	
+Letters	\hbar	ℏ	planck	
+Letters	\ell	ℓ		
+Letters	\Re	ℜ	real part	
+Letters	\Im	ℑ	imaginary part	
+Letters	\aleph	ℵ	cardinal	
+Letters	\beth	ℶ		ams
+Letters	\wp	℘	weierstrass	
+Letters	\imath	ı		
+Letters	\jmath	ȷ		
+Letters	\eth	ð		ams
+Other	\infty	∞	infinity	
+Other	\forall	∀	for all	
+Other	\exists	∃	there exists	
+Other	\nexists	∄	not exists	ams
+Other	\neg	¬	not	
+Other	\emptyset	∅	empty set	
+Other	\varnothing	⌀		ams
+Other	\angle	∠		
+Other	\measuredangle	∡		ams
+Other	\triangle	△		
+Other	\square	□	box	ams
+Other	\blacksquare	■	qed	ams
+Other	\lozenge	◊		ams
+Other	\therefore	∴		ams
+Other	\because	∵		ams
+Other	\ldots	…	dots	
+Other	\cdots	⋯	dots	
+Other	\vdots	⋮	dots	
+Other	\ddots	⋱	dots	
+Other	\prime	′		
+Other	\top	⊤	true	
+Other	\bot	⊥	false bottom	
+Other	\flat	♭		
+Other	\natural	♮		
+Other	\sharp	♯		
+Other	\clubsuit	♣		
+Other	\diamondsuit	♢		
+Other	\heartsuit	♡		
+Other	\spadesuit	♠		
+Other	\checkmark	✓		ams
+Other	\langle	⟨	bracket	
+Other	\rangle	⟩	bracket	
+Other	\lceil	⌈	ceiling	
+Other	\rceil	⌉	ceiling	
+Other	\lfloor	⌊	floor	
+Other	\rfloor	⌋	floor	
+Other	\|	‖	norm	
+Other	\S	§	section	
+Other	\P	¶	paragraph	
+Other	\copyright	©		
+Other	\pounds	£		
