@@ -1,0 +1,481 @@
+// Native XeTeX compilation for a project folder on disk.
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const MAX_PASSES: u32 = 4;
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+pub struct CompileResult {
+    pub ok: bool,
+    pub status: i32,
+    pub passes: u32,
+    pub log: String,
+    pub pdf: Option<Vec<u8>>,
+    pub elapsed_ms: u128,
+}
+
+pub fn xelatex_name() -> &'static str {
+    if cfg!(windows) {
+        "xelatex.exe"
+    } else {
+        "xelatex"
+    }
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+/// Prepares a command that does not flash a console window on Windows.
+fn quiet_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Finds a directory containing the xelatex executable.
+/// Order: TEXBIN, resources next to the app, TinyTeX, PATH, common install folders.
+pub fn find_texbin() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(dir) = std::env::var("TEXBIN") {
+        candidates.push(PathBuf::from(dir));
+    }
+    const REL: [&str; 4] = [
+        "resources/TeX/bin/windows",
+        "resources/TeX/bin/x86_64-linux",
+        "resources/TinyTeX/bin/windows",
+        "resources/TinyTeX/bin/x86_64-linux",
+    ];
+    if let Some(exe) = exe_dir() {
+        for r in REL {
+            candidates.push(exe.join(r));
+        }
+    }
+    for (var, sub) in [
+        ("HOME", ".TinyTeX/bin/x86_64-linux"),
+        ("HOME", ".TinyTeX/bin/aarch64-linux"),
+        ("APPDATA", "TinyTeX/bin/windows"),
+        ("LOCALAPPDATA", "TinyTeX/bin/windows"),
+    ] {
+        if let Ok(base) = std::env::var(var) {
+            candidates.push(PathBuf::from(base).join(sub));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path).filter(|p| p.is_absolute()));
+    }
+    // Installers often change PATH only for new sessions, so look in the usual places too.
+    if cfg!(windows) {
+        for (var, sub) in [
+            ("LOCALAPPDATA", "Programs/MiKTeX/miktex/bin/x64"),
+            ("ProgramFiles", "MiKTeX/miktex/bin/x64"),
+        ] {
+            if let Some(base) = std::env::var_os(var) {
+                candidates.push(PathBuf::from(base).join(sub));
+            }
+        }
+        candidates.extend(texlive_bins(Path::new("C:/texlive"), "windows"));
+    } else {
+        candidates.push(PathBuf::from("/usr/bin"));
+        let platform = format!("{}-linux", std::env::consts::ARCH);
+        candidates.extend(texlive_bins(Path::new("/usr/local/texlive"), &platform));
+    }
+    candidates.into_iter().find(|c| c.join(xelatex_name()).exists())
+}
+
+/// `<base>/<year>/bin/<platform>` for every installed TeX Live year, newest first.
+fn texlive_bins(base: &Path, platform: &str) -> Vec<PathBuf> {
+    let mut years: Vec<PathBuf> = fs::read_dir(base)
+        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    years.sort();
+    years.into_iter().rev().map(|y| y.join("bin").join(platform)).collect()
+}
+
+pub fn tex_version(bin: &Path) -> String {
+    quiet_command(&bin.join(xelatex_name()))
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string())
+        .unwrap_or_default()
+}
+
+fn needs_rerun(log: &str) -> bool {
+    let l = log.to_lowercase();
+    if l.contains("no file ") && (l.contains(".toc") || l.contains(".out") || l.contains(".bbl")) {
+        return true;
+    }
+    const NEEDLES: [&str; 6] = [
+        "rerun to get",
+        "label(s) may have changed",
+        "there were undefined references",
+        "undefined references",
+        "undefined citations",
+        "rerunfilecheck warning",
+    ];
+    NEEDLES.iter().any(|n| l.contains(n))
+}
+
+fn first_tex(dir: &Path, depth: usize) -> Option<PathBuf> {
+    if depth > 4 {
+        return None;
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for p in &entries {
+        if p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex")) {
+            return Some(p.clone());
+        }
+    }
+    for p in entries {
+        if p.is_dir() {
+            if let Some(found) = first_tex(&p, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Root document: main.tex at the project root if present, else the active .tex file, else the first .tex file.
+pub fn pick_root(project: &Path, active: Option<&Path>) -> Option<PathBuf> {
+    let main = project.join("main.tex");
+    if main.is_file() {
+        return Some(main);
+    }
+    if let Some(a) = active {
+        if a.is_file() && a.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex")) {
+            return Some(a.to_path_buf());
+        }
+    }
+    first_tex(project, 0)
+}
+
+/// The PATH for TeX tools, with the engine's own folder first.
+fn tex_path(texbin: &Path) -> std::ffi::OsString {
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(texbin.to_path_buf()).chain(std::env::split_paths(&old)))
+        .unwrap_or_else(|_| texbin.as_os_str().to_owned())
+}
+
+/// Runs BibTeX or Biber when the first pass shows that the document needs it.
+/// Returns the tool's output, or None if the document has no bibliography.
+fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Option<String> {
+    let tool = if out_dir.join(format!("{job}.bcf")).is_file() {
+        "biber"
+    } else {
+        let aux = fs::read(out_dir.join(format!("{job}.aux"))).ok()?;
+        if !String::from_utf8_lossy(&aux).contains("\\bibdata{") {
+            return None;
+        }
+        "bibtex"
+    };
+    // The tools run in the output folder, so point them back at the project. A trailing
+    // separator keeps the default search path.
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut search = project.as_os_str().to_owned();
+    search.push(sep);
+    let program = texbin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+    let log_path = out_dir.join("__bib.log");
+    let outcome = File::create(&log_path).and_then(|out| {
+        let err = out.try_clone()?;
+        let mut child = quiet_command(&program)
+            .arg(job)
+            .current_dir(out_dir)
+            .env("PATH", tex_path(texbin))
+            .env("BIBINPUTS", &search)
+            .env("BSTINPUTS", &search)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .spawn()?;
+        Ok(wait_with_timeout(&mut child))
+    });
+    let mut log = format!("\n--- {tool} ---\n");
+    log.push_str(&read_lossy(&log_path));
+    match outcome {
+        Ok((_, true)) => log.push_str(&format!("\n{tool} timed out.\n")),
+        Ok(_) => {}
+        Err(e) => log.push_str(&format!("Could not run {tool}: {e}\n")),
+    }
+    Some(log)
+}
+
+/// TeX logs may contain bytes that are not valid UTF-8; never drop the log because of them.
+fn read_lossy(path: &Path) -> String {
+    fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it timed out.
+fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return (status.code(), false),
+            Ok(None) if start.elapsed() > TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (None, true);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => return (None, false),
+        }
+    }
+}
+
+fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path) -> (Option<i32>, String, bool) {
+    let out_file = match File::create(log_path) {
+        Ok(f) => f,
+        Err(e) => return (None, format!("Could not create log file: {e}"), false),
+    };
+    let err_file = match out_file.try_clone() {
+        Ok(f) => f,
+        Err(e) => return (None, format!("Could not open log file: {e}"), false),
+    };
+    let output_arg = format!("-output-directory={}", out_dir.display());
+    let mut child = match quiet_command(&texbin.join(xelatex_name()))
+        .args([
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-file-line-error",
+            &output_arg,
+        ])
+        .arg(root_rel)
+        .current_dir(project)
+        .env("PATH", tex_path(texbin))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out_file))
+        .stderr(Stdio::from(err_file))
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return (None, format!("Failed to start xelatex: {e}"), false),
+    };
+    let (code, timed_out) = wait_with_timeout(&mut child);
+    let mut log = read_lossy(log_path);
+    if timed_out {
+        log.push_str("\nCompilation timed out.\n");
+    }
+    (code, log, timed_out)
+}
+
+
+fn mirror_dirs(project: &Path, out_dir: &Path, rel: &Path, depth: usize) {
+    if depth > 12 {
+        return;
+    }
+    let dir = if rel.as_os_str().is_empty() { project.to_path_buf() } else { project.join(rel) };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in rd.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if !is_dir || name_str.starts_with('.') || matches!(name_str.as_ref(), "node_modules" | "target" | "__pycache__") {
+            continue;
+        }
+        let child_rel = rel.join(&name);
+        let _ = fs::create_dir_all(out_dir.join(&child_rel));
+        mirror_dirs(project, out_dir, &child_rel, depth + 1);
+    }
+}
+
+/// Compiles the project in `project` with `root` as the main file. Output goes to a temp dir
+/// so the user's project folder stays clean.
+pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+    let started = Instant::now();
+    let fail = |status: i32, log: String, passes: u32| CompileResult {
+        ok: false,
+        status,
+        passes,
+        log,
+        pdf: None,
+        elapsed_ms: started.elapsed().as_millis(),
+    };
+    let Ok(root_rel) = root.strip_prefix(project) else {
+        return fail(-2, "Root file is not inside the project folder.".into(), 0);
+    };
+    let raw_rel = root_rel.to_string_lossy().replace('\\', "/");
+    let root_rel = PathBuf::from(&raw_rel);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let out_dir = std::env::temp_dir().join(format!("texlocal-build-{}-{stamp}", std::process::id()));
+    if let Err(e) = fs::create_dir_all(&out_dir) {
+        return fail(-1, format!("Could not create temp directory: {e}"), 0);
+    }
+    // Mirror the project folder structure in the output directory so \include and
+    // \includegraphics subfolders can write their auxiliary files.
+    mirror_dirs(project, &out_dir, Path::new(""), 0);
+    let log_path = out_dir.join("__run.log");
+    let mut passes = 0;
+    let mut last_log = String::new();
+    let mut last_status = -1;
+    let mut success = false;
+    let mut bib_log = None;
+    let job = root_rel.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    for pass in 1..=MAX_PASSES {
+        passes = pass;
+        let (code, log, timed_out) = run_xelatex(texbin, project, &out_dir, &root_rel, &log_path);
+        last_log = log;
+        last_status = code.unwrap_or(-1);
+        success = code == Some(0) && !timed_out;
+        if !success {
+            break;
+        }
+        if pass == 1 {
+            bib_log = run_bibliography(texbin, project, &out_dir, &job);
+            if bib_log.is_some() {
+                continue;
+            }
+        }
+        // A new bibliography needs two more passes: one to read it, one to resolve citations.
+        if !(needs_rerun(&last_log) || bib_log.is_some() && pass == 2) {
+            break;
+        }
+    }
+    if let Some(bib) = bib_log {
+        last_log.push_str(&bib);
+    }
+    // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
+    let pdf_path = out_dir.join(format!("{job}.pdf"));
+    let result = if success {
+        match fs::read(&pdf_path) {
+            Ok(bytes) => CompileResult {
+                ok: true,
+                status: 0,
+                passes,
+                log: last_log,
+                pdf: Some(bytes),
+                elapsed_ms: started.elapsed().as_millis(),
+            },
+            Err(e) => fail(last_status, format!("{last_log}\nCould not read PDF output: {e}"), passes),
+        }
+    } else {
+        fail(last_status, last_log, passes)
+    };
+    let _ = fs::remove_dir_all(&out_dir);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_rerun_needs() {
+        assert!(needs_rerun("LaTeX Warning: There were undefined references."));
+        assert!(needs_rerun("Package rerunfilecheck Warning: File `main.out' has changed."));
+        assert!(needs_rerun("No file main.toc."));
+        assert!(needs_rerun("Label(s) may have changed. Rerun to get cross-references right."));
+        assert!(!needs_rerun("Output written on main.pdf (1 page)."));
+    }
+
+    #[test]
+    fn compiles_real_document_when_tex_is_available() {
+        let Some(texbin) = find_texbin() else {
+            eprintln!("skipping: no xelatex found");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("texlocal-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("chapitre")).unwrap();
+        fs::write(
+            dir.join("main.tex"),
+            r"\documentclass[12pt]{report}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{pifont}
+\begin{document}
+\textsc{Test} \ding{42} \textbf{\textit{bold italic}}
+\tableofcontents
+\include{chapitre/part}
+\end{document}
+",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("chapitre/part.tex"),
+            r"\chapter{Part}\section*{Section}Hello \label{x} Part \ref{x}.",
+        )
+        .unwrap();
+        let root = pick_root(&dir, None).unwrap();
+        let res = compile_project(&dir, &root, &texbin);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(res.ok, "compile failed (status {}):\n{}", res.status, res.log);
+        assert!(res.pdf.as_ref().is_some_and(|p| p.starts_with(b"%PDF")));
+        assert!(res.passes >= 2, "expected rerun for toc/refs, got {} passes", res.passes);
+    }
+
+    fn compile_files(tag: &str, files: &[(&str, &str)], root: &str) -> Option<CompileResult> {
+        let Some(texbin) = find_texbin() else {
+            eprintln!("skipping: no xelatex found");
+            return None;
+        };
+        let dir = std::env::temp_dir().join(format!("texlocal test {tag} {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, text) in files {
+            let path = dir.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let res = compile_project(&dir, &dir.join(root), &texbin);
+        let _ = fs::remove_dir_all(&dir);
+        Some(res)
+    }
+
+    #[test]
+    fn compiles_root_in_subfolder() {
+        let tex = r"\documentclass{article}\begin{document}Hi\end{document}";
+        let Some(res) = compile_files("sub", &[("paper/doc.tex", tex)], "paper/doc.tex") else { return };
+        assert!(res.ok, "{}", res.log);
+    }
+
+    #[test]
+    fn resolves_bibtex_citations() {
+        let tex = r"\documentclass{article}\begin{document}See \cite{knuth}.
+\bibliographystyle{plain}\bibliography{refs}\end{document}";
+        let bib = "@book{knuth, author={Donald Knuth}, title={The TeXbook}, publisher={AW}, year={1984}}";
+        let Some(res) = compile_files("bib", &[("main.tex", tex), ("refs.bib", bib)], "main.tex") else { return };
+        assert!(res.ok, "{}", res.log);
+        assert!(res.log.contains("--- bibtex ---"), "{}", res.log);
+        assert!(!res.log.to_lowercase().contains("undefined"), "{}", res.log);
+    }
+
+    #[test]
+    fn every_template_compiles() {
+        let threads: Vec<_> = crate::project::Template::ALL
+            .into_iter()
+            .map(|t| {
+                std::thread::spawn(move || {
+                    let files = t.files("R&D 100% test_1");
+                    let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+                    (t.label(), compile_files(&t.label().replace('/', "-"), &refs, "main.tex"))
+                })
+            })
+            .collect();
+        for t in threads {
+            let (label, res) = t.join().unwrap();
+            if let Some(res) = res {
+                assert!(res.ok, "{label}:\n{}", res.log);
+            }
+        }
+    }
+}

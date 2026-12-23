@@ -1,0 +1,46 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: texlocal-windows-x64
+          path: target/release/texlocal.exe
+          if-no-files-found: error
+
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: >
+          dnf install -y git rust cargo gcc rpm-build desktop-file-utils
+          texlive-xetex texlive-bibtex texlive-collection-latexrecommended texlive-collection-fontsrecommended
+          texlive-enumitem texlive-titlesec
+      - uses: actions/checkout@v4
+      - run: desktop-file-validate packaging/texlocal.desktop
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - run: cargo install cargo-generate-rpm --locked
+      - run: ~/.cargo/bin/cargo-generate-rpm
+      - name: Install the package and run it
+        run: |
+          dnf install -y target/generate-rpm/*.rpm
+          texlocal --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: texlocal-fedora-x86_64
+          path: target/generate-rpm/*.rpm
+          if-no-files-found: error

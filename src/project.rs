@@ -1,0 +1,726 @@
+// Project files, templates, configuration and ZIP import/export on the local disk.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Template {
+    Report,
+    Article,
+    Homework,
+    Letter,
+    Resume,
+    Blank,
+}
+
+impl Template {
+    pub const ALL: [Template; 6] = [
+        Template::Report,
+        Template::Article,
+        Template::Homework,
+        Template::Letter,
+        Template::Resume,
+        Template::Blank,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Template::Report => "Report / Thesis",
+            Template::Article => "Academic Article",
+            Template::Homework => "Homework",
+            Template::Letter => "Formal Letter",
+            Template::Resume => "Resume",
+            Template::Blank => "Blank",
+        }
+    }
+
+    pub fn files(self, title: &str) -> Vec<(String, String)> {
+        let title = latex_escape(title);
+        match self {
+            Template::Report => vec![("main.tex".into(), report_template(&title))],
+            Template::Article => vec![("main.tex".into(), article_template(&title))],
+            Template::Homework => vec![("main.tex".into(), homework_template(&title))],
+            Template::Letter => vec![("main.tex".into(), letter_template(&title))],
+            Template::Resume => vec![("main.tex".into(), resume_template(&title))],
+            Template::Blank => vec![(
+                "main.tex".into(),
+                format!(
+                    "\\documentclass[11pt,a4paper]{{article}}\n\\usepackage[T1]{{fontenc}}\n\\title{{{title}}}\n\\author{{}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\nHello, world!\n\n\\end{{document}}\n"
+                ),
+            )],
+        }
+    }
+}
+
+pub fn latex_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '&' | '%' | '$' | '#' | '_' | '{' | '}' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn report_template(title: &str) -> String {
+    format!(
+        r#"\documentclass[12pt,a4paper]{{report}}
+\usepackage[T1]{{fontenc}}
+\usepackage[utf8]{{inputenc}}
+\usepackage[margin=2.4cm]{{geometry}}
+\usepackage{{times}}
+\usepackage{{microtype}}
+\usepackage{{amsmath,amssymb}}
+\usepackage{{booktabs}}
+\usepackage{{graphicx}}
+\usepackage{{xcolor}}
+\usepackage{{hyperref}}
+\hypersetup{{colorlinks=true,linkcolor=blue,urlcolor=blue}}
+
+\title{{{title}}}
+\author{{Your Name}}
+\date{{\today}}
+
+\begin{{document}}
+\maketitle
+
+\begin{{abstract}}
+This document was created with TeXLocal. Edit the source on the left, then press
+\textbf{{Compile}} (or Ctrl+Enter) to rebuild the PDF preview on the right.
+\end{{abstract}}
+
+\tableofcontents
+\listoftables
+
+\chapter{{Introduction}}
+\section{{Overview}}
+Write your text here. Use \verb|\section{{...}}| and \verb|\subsection{{...}}| to structure the document.
+The document is typeset by the XeTeX engine installed on your computer.
+
+\begin{{itemize}}
+  \item Edit any \texttt{{.tex}} file in the project tree on the left.
+  \item Press \textbf{{Compile}} to update the preview.
+  \item Export the PDF or save a project archive from the \textbf{{File}} menu.
+\end{{itemize}}
+
+\section{{Mathematics}}
+Inline math such as $e^{{i\pi}} + 1 = 0$ works, and so do displayed equations:
+\begin{{equation}}
+  \int_{{-\infty}}^{{\infty}} e^{{-x^2}}\,\mathrm{{d}}x = \sqrt{{\pi}}.
+\end{{equation}}
+
+\chapter{{Results}}
+\section{{A table}}
+\begin{{table}}[h]
+  \centering
+  \begin{{tabular}}{{lrr}}
+    \toprule
+    Item & Quantity & Value \\
+    \midrule
+    Alpha & 12 & 3.4 \\
+    Beta  & 7  & 8.1 \\
+    Gamma & 21 & 1.9 \\
+    \bottomrule
+  \end{{tabular}}
+  \caption{{A sample table built with booktabs.}}
+  \label{{tab:sample}}
+\end{{table}}
+
+Table~\ref{{tab:sample}} shows how cross-references are resolved automatically by rerunning XeTeX.
+
+\chapter{{Conclusion}}
+The project lives as plain files in a folder on your computer. Nothing is uploaded anywhere.
+
+\end{{document}}
+"#
+    )
+}
+
+fn article_template(title: &str) -> String {
+    format!(
+        r#"\documentclass[11pt,a4paper]{{article}}
+\usepackage[T1]{{fontenc}}
+\usepackage[utf8]{{inputenc}}
+\usepackage[margin=2.5cm]{{geometry}}
+\usepackage{{amsmath,amssymb,amsthm}}
+\usepackage{{graphicx}}
+\usepackage{{booktabs}}
+\usepackage{{hyperref}}
+\hypersetup{{colorlinks=true,linkcolor=blue,urlcolor=blue}}
+
+\newtheorem{{theorem}}{{Theorem}}
+
+\title{{{title}}}
+\author{{Your Name}}
+\date{{\today}}
+
+\begin{{document}}
+\maketitle
+
+\begin{{abstract}}
+A short abstract for your article. Replace this text with a summary of your work.
+\end{{abstract}}
+
+\section{{Introduction}}
+Start writing here.
+
+\section{{Main result}}
+\begin{{theorem}}
+For every $n \ge 1$, the sum $1 + 2 + \dots + n$ equals $\frac{{n(n+1)}}{{2}}$.
+\end{{theorem}}
+
+\section{{Conclusion}}
+Summarize the contributions of the paper.
+
+\bibliographystyle{{plain}}
+% \bibliography{{references}}
+
+\end{{document}}
+"#
+    )
+}
+
+fn homework_template(title: &str) -> String {
+    format!(
+        r#"\documentclass[11pt,a4paper]{{article}}
+\usepackage[T1]{{fontenc}}
+\usepackage[utf8]{{inputenc}}
+\usepackage[margin=2.2cm]{{geometry}}
+\usepackage{{amsmath,amssymb}}
+\usepackage{{enumitem}}
+\usepackage{{fancyhdr}}
+\pagestyle{{fancy}}
+\fancyhf{{}}
+\fancyhead[L]{{{title}}}
+\fancyhead[R]{{\today}}
+\fancyfoot[C]{{\thepage}}
+
+\title{{{title}}}
+\author{{Your Name}}
+\date{{}}
+
+\begin{{document}}
+\maketitle
+\thispagestyle{{fancy}}
+
+\section*{{Exercise 1}}
+Compute the derivative of $f(x) = x^2 \sin x$.
+
+\section*{{Solution}}
+By the product rule,
+\[
+  f'(x) = 2x \sin x + x^2 \cos x.
+\]
+
+\section*{{Exercise 2}}
+Prove that $\sqrt{{2}}$ is irrational.
+
+\section*{{Solution}}
+Suppose $\sqrt{{2}} = p/q$ with $\gcd(p,q)=1$. Then $p^2 = 2q^2$, so $p$ is even\dots
+
+\end{{document}}
+"#
+    )
+}
+
+fn letter_template(title: &str) -> String {
+    format!(
+        r#"\documentclass[11pt,a4paper]{{article}}
+\usepackage[T1]{{fontenc}}
+\usepackage[utf8]{{inputenc}}
+\usepackage[margin=2.5cm]{{geometry}}
+\pagestyle{{empty}}
+\setlength{{\parindent}}{{0pt}}
+\setlength{{\parskip}}{{1em}}
+
+\begin{{document}}
+\begin{{flushright}}
+Your Name\\
+Your Street\\
+City, Country\\
+\today
+\end{{flushright}}
+
+\vspace{{1cm}}
+Dear Sir or Madam,
+
+\vspace{{0.5cm}}
+I am writing to you regarding {title}.
+
+Please do not hesitate to contact me if you need any further information.
+
+\vspace{{1cm}}
+Yours faithfully,\\[2em]
+Your Name
+\end{{document}}
+"#
+    )
+}
+
+fn resume_template(title: &str) -> String {
+    format!(
+        r#"\documentclass[11pt,a4paper]{{article}}
+\usepackage[T1]{{fontenc}}
+\usepackage[utf8]{{inputenc}}
+\usepackage[margin=1.8cm]{{geometry}}
+\usepackage{{enumitem}}
+\usepackage{{titlesec}}
+\usepackage{{hyperref}}
+\hypersetup{{hidelinks}}
+\pagestyle{{empty}}
+\setlength{{\parindent}}{{0pt}}
+\titleformat{{\section}}{{\large\bfseries}}{{}}{{0em}}{{}}[\titlerule]
+\titlespacing*{{\section}}{{0pt}}{{10pt}}{{4pt}}
+
+\begin{{document}}
+\begin{{center}}
+{{\LARGE\bfseries Your Name}}\\[4pt]
+email@example.com \textbullet{{}} +00 000 000 000 \textbullet{{}} City, Country
+\end{{center}}
+
+\section*{{{title}}}
+A short profile describing your experience, interests and goals.
+
+\section*{{Experience}}
+\begin{{itemize}}[leftmargin=1.2em]
+  \item \textbf{{Job title}}, Company \hfill 2024--Present\\
+        Short description of your responsibilities and achievements.
+  \item \textbf{{Job title}}, Company \hfill 2021--2024\\
+        Short description of your responsibilities and achievements.
+\end{{itemize}}
+
+\section*{{Education}}
+\begin{{itemize}}[leftmargin=1.2em]
+  \item \textbf{{Degree}}, University \hfill 2018--2021
+\end{{itemize}}
+
+\section*{{Skills}}
+LaTeX, Rust, technical writing, data analysis.
+\end{{document}}
+"#
+    )
+}
+
+// ---------- Configuration ----------
+
+#[derive(Clone)]
+pub struct Config {
+    pub last_project: Option<PathBuf>,
+    pub recent: Vec<PathBuf>,
+    pub dark: bool,
+    pub font_size: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            last_project: None,
+            recent: Vec::new(),
+            dark: true,
+            font_size: 14.0,
+        }
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("TeXLocal").join("config.txt"))
+    } else {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("texlocal").join("config.txt"))
+    }
+}
+
+pub fn load_config() -> Config {
+    let mut cfg = Config::default();
+    let Some(path) = config_path() else {
+        return cfg;
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return cfg;
+    };
+    let mut lines = text.lines();
+    if let Some(v) = lines.next() {
+        cfg.dark = v.trim() != "0";
+    }
+    if let Some(v) = lines.next() {
+        if let Ok(size) = v.trim().parse::<f32>() {
+            cfg.font_size = size.clamp(10.0, 28.0);
+        }
+    }
+    let mut projs: Vec<PathBuf> = lines
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "-")
+        .map(PathBuf::from)
+        .collect();
+    cfg.last_project = projs.first().cloned();
+    projs.retain(|p| p.is_dir());
+    cfg.recent = projs;
+    cfg
+}
+
+pub fn save_config(cfg: &Config) {
+    let Some(path) = config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut out = String::new();
+    out.push_str(if cfg.dark { "1" } else { "0" });
+    out.push('\n');
+    out.push_str(&format!("{:.1}\n", cfg.font_size));
+    let mut paths: Vec<String> = Vec::new();
+    if let Some(last) = &cfg.last_project {
+        paths.push(last.to_string_lossy().into_owned());
+    }
+    for p in &cfg.recent {
+        let s = p.to_string_lossy().into_owned();
+        if !paths.contains(&s) {
+            paths.push(s);
+        }
+    }
+    if paths.is_empty() {
+        paths.push("-".into());
+    }
+    for p in paths.into_iter().take(9) {
+        out.push_str(&p);
+        out.push('\n');
+    }
+    let _ = fs::write(path, out);
+}
+
+pub fn default_workspace() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(docs) = std::env::var_os("USERPROFILE") {
+            let docs = PathBuf::from(docs).join("Documents");
+            if docs.is_dir() {
+                return docs.join("TeXLocal");
+            }
+        }
+    } else if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        let docs = home.join("Documents");
+        if docs.is_dir() {
+            return docs.join("TeXLocal");
+        }
+        return home.join("TeXLocal");
+    }
+    std::env::temp_dir().join("TeXLocal")
+}
+
+/// Creates the welcome project on first launch and returns its folder.
+pub fn ensure_welcome(workspace: &Path) -> PathBuf {
+    let dir = unique_dir(workspace, "Welcome");
+    let _ = fs::create_dir_all(&dir);
+    for (rel, content) in Template::Report.files("Welcome to TeXLocal") {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, content);
+    }
+    dir
+}
+
+pub fn unique_dir(parent: &Path, name: &str) -> PathBuf {
+    let mut candidate = parent.join(name);
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = parent.join(format!("{name}-{n}"));
+        n += 1;
+    }
+    candidate
+}
+
+pub fn sanitize_project_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Enter a project name.".into());
+    }
+    if name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) {
+        return Err("The project name cannot contain / \\ : or NUL.".into());
+    }
+    if name.chars().count() > 80 {
+        return Err("The project name is too long.".into());
+    }
+    Ok(name.to_string())
+}
+
+pub fn create_project(parent: &Path, name: &str, template: Template) -> Result<PathBuf, String> {
+    let name = sanitize_project_name(name)?;
+    let dir = parent.join(&name);
+    if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false) {
+        return Err(format!("Folder already exists and is not empty: {}", dir.display()));
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create folder: {e}"))?;
+    for (rel, content) in template.files(&name) {
+        let path = dir.join(&rel);
+        if let Some(p) = path.parent() {
+            fs::create_dir_all(p).map_err(|e| format!("Could not create folder: {e}"))?;
+        }
+        fs::write(&path, content).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    }
+    Ok(dir)
+}
+
+// ---------- File tree ----------
+
+#[derive(Clone)]
+pub struct TreeItem {
+    pub rel: String,
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
+}
+
+const JUNK_DIRS: [&str; 5] = [".git", "node_modules", "target", "__pycache__", ".svn"];
+const JUNK_EXTS: [&str; 11] = [
+    "aux", "log", "out", "toc", "lof", "lot", "fls", "fdb_latexmk", "synctex", "gz", "bbl",
+];
+
+pub fn is_ignored(name: &str, is_dir: bool) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    if is_dir {
+        return JUNK_DIRS.contains(&name);
+    }
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    JUNK_EXTS.contains(&ext.as_str())
+}
+
+pub fn is_text(name: &str) -> bool {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "tex" | "bib" | "sty" | "cls" | "def" | "cfg" | "clo" | "fd" | "ldf" | "bst" | "txt" | "md"
+    )
+}
+
+pub fn is_tex(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex"))
+}
+
+pub fn list_tree(root: &Path) -> Vec<TreeItem> {
+    let mut out = Vec::new();
+    walk(root, "", 0, &mut out, 0);
+    out
+}
+
+fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<TreeItem>, level: usize) {
+    if level > 12 {
+        return;
+    }
+    let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return;
+    };
+    let mut entries: Vec<(String, bool)> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().ok()?.is_dir();
+            if is_ignored(&name, is_dir) {
+                return None;
+            }
+            Some((name, is_dir))
+        })
+        .collect();
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    for (name, is_dir) in entries {
+        let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        out.push(TreeItem {
+            rel: child_rel.clone(),
+            name,
+            depth,
+            is_dir,
+        });
+        if is_dir {
+            walk(root, &child_rel, depth + 1, out, level + 1);
+        }
+    }
+}
+
+// ---------- ZIP ----------
+
+const MAX_ZIP_BYTES: u64 = 600 * 1024 * 1024;
+const MAX_ZIP_FILES: usize = 5000;
+
+pub fn import_zip(zip_path: &Path, workspace: &Path) -> Result<PathBuf, String> {
+    let file = File::open(zip_path).map_err(|e| format!("Could not open ZIP: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let stem = zip_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported");
+    let stem = if sanitize_project_name(stem).is_ok() { stem.to_string() } else { "Imported".into() };
+    fs::create_dir_all(workspace).map_err(|e| format!("Could not create workspace: {e}"))?;
+    let dest = unique_dir(workspace, &stem);
+    fs::create_dir_all(&dest).map_err(|e| format!("Could not create folder: {e}"))?;
+
+    let mut total: u64 = 0;
+    let mut count = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("Could not read ZIP entry: {e}"))?;
+        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
+        if first.as_deref() == Some("__MACOSX") {
+            continue;
+        }
+        count += 1;
+        if count > MAX_ZIP_FILES {
+            let _ = fs::remove_dir_all(&dest);
+            return Err("ZIP archive has too many files (limit 5000).".into());
+        }
+        total = total.saturating_add(entry.size());
+        if total > MAX_ZIP_BYTES {
+            let _ = fs::remove_dir_all(&dest);
+            return Err("ZIP archive is too large (limit 600 MB uncompressed).".into());
+        }
+        let out_path = dest.join(&rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("Could not create folder: {e}"))?;
+        } else {
+            if let Some(p) = out_path.parent() {
+                fs::create_dir_all(p).map_err(|e| format!("Could not create folder: {e}"))?;
+            }
+            let mut out = File::create(&out_path).map_err(|e| format!("Could not write {}: {e}", out_path.display()))?;
+            io::copy(&mut entry, &mut out).map_err(|e| format!("Could not extract {}: {e}", out_path.display()))?;
+        }
+    }
+
+    // If everything was inside a single top-level folder, open that folder instead.
+    if !dest.join("main.tex").is_file() {
+        let children: Vec<PathBuf> = fs::read_dir(&dest)
+            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
+            .unwrap_or_default();
+        if children.len() == 1 && children[0].is_dir() {
+            return Ok(children[0].clone());
+        }
+    }
+    Ok(dest)
+}
+
+pub fn export_zip(root: &Path, zip_path: &Path) -> Result<(), String> {
+    let file = File::create(zip_path).map_err(|e| format!("Could not create ZIP: {e}"))?;
+    let mut writer = ZipWriter::new(file);
+    let options: SimpleFileOptions = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut files = Vec::new();
+    collect_export_files(root, "", &mut files, 0);
+    for rel in files {
+        let full = root.join(&rel);
+        let data = fs::read(&full).map_err(|e| format!("Could not read {}: {e}", full.display()))?;
+        writer.start_file(rel.replace('\\', "/"), options).map_err(|e| format!("ZIP error: {e}"))?;
+        use std::io::Write;
+        writer.write_all(&data).map_err(|e| format!("ZIP error: {e}"))?;
+    }
+    writer.finish().map_err(|e| format!("Could not finish ZIP: {e}"))?;
+    Ok(())
+}
+
+fn collect_export_files(root: &Path, rel: &str, out: &mut Vec<String>, level: usize) {
+    if level > 12 {
+        return;
+    }
+    let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(ft) = e.file_type() else {
+            continue;
+        };
+        if is_ignored(&name, ft.is_dir()) {
+            continue;
+        }
+        let child_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        if ft.is_dir() {
+            collect_export_files(root, &child_rel, out, level + 1);
+        } else if ft.is_file() {
+            out.push(child_rel);
+        }
+    }
+}
+
+pub fn recent_add(recent: &mut Vec<PathBuf>, path: &Path) {
+    recent.retain(|p| p != path && p.is_dir());
+    recent.insert(0, path.to_path_buf());
+    recent.truncate(8);
+}
+
+pub fn collapse_ancestors(rel: &str, collapsed: &HashSet<String>) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    let mut prefix = String::new();
+    for (i, part) in parts.iter().enumerate().take(parts.len() - 1) {
+        if i > 0 {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        if collapsed.contains(&prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_are_non_empty_latex() {
+        for t in Template::ALL {
+            let files = t.files("My Project");
+            assert_eq!(files[0].0, "main.tex");
+            let src = &files[0].1;
+            assert!(src.contains("\\documentclass"));
+            assert!(src.contains("\\begin{document}"));
+            assert!(src.contains("\\end{document}"));
+        }
+    }
+
+    #[test]
+    fn rejects_bad_project_names() {
+        assert!(sanitize_project_name("").is_err());
+        assert!(sanitize_project_name("../evil").is_err());
+        assert!(sanitize_project_name("a/b").is_err());
+        assert_eq!(sanitize_project_name("  Thesis  ").unwrap(), "Thesis");
+    }
+
+    #[test]
+    fn ignores_build_artifacts() {
+        assert!(is_ignored(".git", true));
+        assert!(is_ignored("main.aux", false));
+        assert!(!is_ignored("main.tex", false));
+        assert!(is_text("chapter1.tex"));
+        assert!(!is_text("figure.png"));
+    }
+
+    #[test]
+    fn adds_recent_once() {
+        let mut recent = Vec::new();
+        recent_add(&mut recent, Path::new("/tmp"));
+        recent_add(&mut recent, Path::new("/tmp"));
+        assert_eq!(recent.len(), 1);
+    }
+}

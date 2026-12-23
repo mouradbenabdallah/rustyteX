@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TeXLocal
+GenericName=LaTeX Editor
+Comment=Read, edit and compile LaTeX documents offline
+Exec=texlocal %f
+Icon=texlocal
+Terminal=false
+Categories=Office;
+MimeType=text/x-tex;
+Keywords=latex;tex;pdf;editor;
