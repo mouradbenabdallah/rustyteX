@@ -97,7 +97,7 @@ fn report_template(title: &str) -> String {
 \maketitle
 
 \begin{{abstract}}
-This document was created with TeXLocal. Edit the source on the left, then press
+This document was created with rustyteX. Edit the source on the left, then press
 \textbf{{Compile}} (or Ctrl+Enter) to rebuild the PDF preview on the right.
 \end{{abstract}}
 
@@ -336,12 +336,12 @@ impl Default for Config {
 
 pub fn config_path() -> Option<PathBuf> {
     if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("TeXLocal").join("config.txt"))
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("rustyteX").join("config.txt"))
     } else {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        Some(base.join("texlocal").join("config.txt"))
+        Some(base.join("rustytex").join("config.txt"))
     }
 }
 
@@ -409,25 +409,25 @@ pub fn default_workspace() -> PathBuf {
         if let Some(docs) = std::env::var_os("USERPROFILE") {
             let docs = PathBuf::from(docs).join("Documents");
             if docs.is_dir() {
-                return docs.join("TeXLocal");
+                return docs.join("rustyteX");
             }
         }
     } else if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         let docs = home.join("Documents");
         if docs.is_dir() {
-            return docs.join("TeXLocal");
+            return docs.join("rustyteX");
         }
-        return home.join("TeXLocal");
+        return home.join("rustyteX");
     }
-    std::env::temp_dir().join("TeXLocal")
+    std::env::temp_dir().join("rustyteX")
 }
 
 /// Creates the welcome project on first launch and returns its folder.
 pub fn ensure_welcome(workspace: &Path) -> PathBuf {
     let dir = unique_dir(workspace, "Welcome");
     let _ = fs::create_dir_all(&dir);
-    for (rel, content) in Template::Report.files("Welcome to TeXLocal") {
+    for (rel, content) in Template::Report.files("Welcome to rustyteX") {
         let path = dir.join(rel);
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);

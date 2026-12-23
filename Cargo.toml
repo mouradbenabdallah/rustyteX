@@ -1,15 +1,23 @@
 [package]
-name = "texlocal"
+name = "rustytex"
 version = "2.0.0"
 edition = "2021"
 description = "Offline desktop LaTeX editor and compiler for Fedora Linux and Windows"
 license = "MIT"
+repository = "https://github.com/mouradbenabdallah/rustyteX"
+readme = "README.md"
+keywords = ["latex", "tex", "editor", "pdf", "xetex"]
+categories = ["gui", "text-editors"]
+publish = false
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "clipboard", "links"] }
 hayro = "0.10"
 rfd = "0.18"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3
@@ -20,10 +28,12 @@ strip = true
 [package.metadata.generate-rpm]
 summary = "Offline LaTeX reader, editor and compiler"
 assets = [
-    { source = "target/release/texlocal", dest = "/usr/bin/texlocal", mode = "755" },
-    { source = "packaging/texlocal.desktop", dest = "/usr/share/applications/texlocal.desktop", mode = "644" },
-    { source = "packaging/texlocal.svg", dest = "/usr/share/icons/hicolor/scalable/apps/texlocal.svg", mode = "644" },
-    { source = "LICENSE", dest = "/usr/share/licenses/texlocal/LICENSE", mode = "644", doc = true },
+    { source = "target/release/rustytex", dest = "/usr/bin/rustytex", mode = "755" },
+    { source = "packaging/rustytex.desktop", dest = "/usr/share/applications/rustytex.desktop", mode = "644" },
+    { source = "packaging/rustytex.svg", dest = "/usr/share/icons/hicolor/scalable/apps/rustytex.svg", mode = "644" },
+    { source = "packaging/rustytex.png", dest = "/usr/share/icons/hicolor/256x256/apps/rustytex.png", mode = "644" },
+    { source = "THIRD-PARTY-LICENSES.html", dest = "/usr/share/licenses/rustytex/THIRD-PARTY-LICENSES.html", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/rustytex/LICENSE", mode = "644", doc = true },
 ]
 
 # Libraries the window toolkit loads at run time, so they are not found automatically.

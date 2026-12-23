@@ -10,15 +10,43 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # Link the C runtime statically so no Visual C++ redistributable is needed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: cargo test --release --locked
       - run: cargo build --release --locked
+      - run: cargo install cargo-about --locked --features cli
+      - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
+      - name: Build the installer and portable ZIP
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          choco install innosetup -y --no-progress
+          mkdir -p dist
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" packaging/windows.iss
+          cp LICENSE LICENSE.txt
+          7z a "dist/rustyteX-$version-windows-x64-portable.zip" ./target/release/rustytex.exe ./LICENSE.txt ./THIRD-PARTY-LICENSES.html
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/*-setup.exe
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER' -Wait
+          $app = "$env:LOCALAPPDATA/Programs/rustyteX"
+          if (-not (Test-Path "$app/rustytex.exe")) { throw 'rustytex.exe was not installed' }
+          $command = (Get-ItemProperty 'HKCU:/Software/Classes/rustyteX.tex/shell/open/command').'(default)'
+          if ($command -notlike '*rustytex.exe*') { throw "Wrong file association: $command" }
+          $p = Start-Process "$app/rustytex.exe" -ArgumentList '--version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "rustytex.exe exited with $($p.ExitCode)" }
+          Start-Process "$app/unins000.exe" -ArgumentList '/VERYSILENT' -Wait
       - uses: actions/upload-artifact@v4
         with:
-          name: texlocal-windows-x64
-          path: target/release/texlocal.exe
+          name: windows
+          path: dist/*
           if-no-files-found: error
 
   fedora:
@@ -30,17 +58,42 @@ jobs:
           texlive-xetex texlive-bibtex texlive-collection-latexrecommended texlive-collection-fontsrecommended
           texlive-enumitem texlive-titlesec
       - uses: actions/checkout@v4
-      - run: desktop-file-validate packaging/texlocal.desktop
+      - run: desktop-file-validate packaging/rustytex.desktop
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - run: cargo install cargo-generate-rpm --locked
+      - run: cargo install cargo-about --locked --features cli
+      - run: ~/.cargo/bin/cargo-about about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
       - run: ~/.cargo/bin/cargo-generate-rpm
       - name: Install the package and run it
         run: |
           dnf install -y target/generate-rpm/*.rpm
-          texlocal --version
+          rustytex --version
       - uses: actions/upload-artifact@v4
         with:
-          name: texlocal-fedora-x86_64
+          name: fedora
           path: target/generate-rpm/*.rpm
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, fedora]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          grep -qx "version = \"$version\"" Cargo.toml || { echo "Tag $TAG does not match Cargo.toml"; exit 1; }
+          awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$TAG" dist/* --verify-tag --title "rustyteX $version" --notes-file notes.md

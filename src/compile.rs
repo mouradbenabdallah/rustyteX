@@ -317,7 +317,7 @@ pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileRes
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let out_dir = std::env::temp_dir().join(format!("texlocal-build-{}-{stamp}", std::process::id()));
+    let out_dir = std::env::temp_dir().join(format!("rustytex-build-{}-{stamp}", std::process::id()));
     if let Err(e) = fs::create_dir_all(&out_dir) {
         return fail(-1, format!("Could not create temp directory: {e}"), 0);
     }
@@ -394,7 +394,7 @@ mod tests {
             eprintln!("skipping: no xelatex found");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("texlocal-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustytex-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("chapitre")).unwrap();
         fs::write(
@@ -429,7 +429,7 @@ mod tests {
             eprintln!("skipping: no xelatex found");
             return None;
         };
-        let dir = std::env::temp_dir().join(format!("texlocal test {tag} {}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustytex test {tag} {}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for (rel, text) in files {
             let path = dir.join(rel);

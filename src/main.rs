@@ -1,4 +1,4 @@
-// TeXLocal — native offline LaTeX editor for Fedora Linux and Windows.
+// rustyteX — native offline LaTeX editor for Fedora Linux and Windows.
 
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -385,7 +385,7 @@ impl App {
             return;
         };
         let Some(texbin) = self.texbin.clone() else {
-            let msg = "No native TeX engine found. Install MiKTeX or TeX Live, or set TEXBIN to a folder containing xelatex, then restart TeXLocal.".to_string();
+            let msg = "No native TeX engine found. Install MiKTeX or TeX Live, or set TEXBIN to a folder containing xelatex, then restart rustyteX.".to_string();
             self.errors = vec![msg.clone()];
             self.log = msg;
             self.show_log = true;
@@ -682,9 +682,9 @@ impl App {
             .frame(Frame::new().fill(top_fill).inner_margin(Margin::symmetric(14, 8)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("TeX").size(20.0).strong().color(ui.visuals().text_color()));
+                    ui.label(RichText::new("rusty").size(20.0).strong().color(ui.visuals().text_color()));
                     ui.add_space(-ui.spacing().item_spacing.x);
-                    ui.label(RichText::new("Local").size(20.0).strong().color(ACCENT));
+                    ui.label(RichText::new("TeX").size(20.0).strong().color(ACCENT));
                     ui.add_space(8.0);
 
                     ui.menu_button("File", |ui| {
@@ -755,7 +755,7 @@ impl App {
                     }
                     if ui
                         .button("Help")
-                        .on_hover_text("About TeXLocal")
+                        .on_hover_text("About rustyteX")
                         .clicked()
                     {
                         action = Some(TopAction::About);
@@ -1512,14 +1512,14 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("About TeXLocal")
+        egui::Window::new("About rustyteX")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_width(430.0);
-                ui.heading("TeXLocal");
+                ui.heading("rustyteX");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
                 ui.label("A native, offline LaTeX editor and compiler for Fedora Linux and Windows.");
@@ -1730,34 +1730,40 @@ fn extract_errors(log: &str) -> Vec<String> {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("TeXLocal {}", env!("CARGO_PKG_VERSION"));
+        println!("rustyteX {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("TeXLocal {} — native offline LaTeX editor", env!("CARGO_PKG_VERSION"));
+        println!("rustyteX {} — native offline LaTeX editor", env!("CARGO_PKG_VERSION"));
         println!();
-        println!("Usage: texlocal [FILE.tex | PROJECT_FOLDER] [--version] [--help]");
+        println!("Usage: rustytex [FILE.tex | PROJECT_FOLDER] [--version] [--help]");
         println!();
         println!("Environment variables:");
         println!("  TEXBIN   folder containing xelatex (default: TinyTeX, MiKTeX or TeX Live, found automatically)");
         return Ok(());
     }
     if let Some(bin) = find_texbin() {
-        println!("TeXLocal {} — engine: {}", env!("CARGO_PKG_VERSION"), tex_version(&bin));
+        println!("rustyteX {} — engine: {}", env!("CARGO_PKG_VERSION"), tex_version(&bin));
     } else {
-        println!("TeXLocal {} — no native xelatex found (set TEXBIN or install TinyTeX)", env!("CARGO_PKG_VERSION"));
+        println!("rustyteX {} — no native xelatex found (install MiKTeX or TeX Live, or set TEXBIN)", env!("CARGO_PKG_VERSION"));
     }
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("TeXLocal — Offline LaTeX Editor")
+            .with_title("rustyteX — Offline LaTeX Editor")
+            // Lets Wayland desktops match the window to rustytex.desktop.
+            .with_app_id("rustytex")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../packaging/rustytex.png"))
+                    .expect("the bundled icon is a valid PNG"),
+            )
             .with_inner_size([1380.0, 880.0])
             .with_min_inner_size([1000.0, 640.0]),
         centered: true,
         ..Default::default()
     };
     eframe::run_native(
-        "TeXLocal",
+        "rustyteX",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc, open)))),
     )
@@ -1778,7 +1784,7 @@ mod tests {
 
     #[test]
     fn zip_roundtrip_keeps_project_files() {
-        let base = unique_dir(&std::env::temp_dir(), "texlocal-zip-test");
+        let base = unique_dir(&std::env::temp_dir(), "rustytex-zip-test");
         let src = base.join("src");
         let out = base.join("out.zip");
         fs::create_dir_all(src.join("chapters")).unwrap();
@@ -1797,7 +1803,7 @@ mod tests {
 
     #[test]
     fn create_project_writes_template() {
-        let parent = unique_dir(&std::env::temp_dir(), "texlocal-project-test");
+        let parent = unique_dir(&std::env::temp_dir(), "rustytex-project-test");
         fs::create_dir_all(&parent).unwrap();
         let dir = create_project(&parent, "My Thesis", Template::Article).unwrap();
         let main = fs::read_to_string(dir.join("main.tex")).unwrap();

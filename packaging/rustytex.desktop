@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=TeXLocal
+Name=rustyteX
 GenericName=LaTeX Editor
 Comment=Read, edit and compile LaTeX documents offline
-Exec=texlocal %f
-Icon=texlocal
+Exec=rustytex %f
+Icon=rustytex
 Terminal=false
 Categories=Office;
 MimeType=text/x-tex;
