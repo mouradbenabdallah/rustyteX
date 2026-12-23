@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
@@ -317,6 +317,17 @@ enum TopAction {
     CloseTab,
 }
 
+/// Asks TeX for its version without making the window wait. Starting TeX once in the background
+/// also loads it from the disk, so the first compilation is faster.
+fn ask_tex_version(texbin: Option<PathBuf>) -> Arc<OnceLock<String>> {
+    let version = Arc::new(OnceLock::new());
+    if let (Some(texbin), false) = (texbin, cfg!(test)) {
+        let version = version.clone();
+        std::thread::spawn(move || version.set(tex_version(&texbin)));
+    }
+    version
+}
+
 struct App {
     cfg: Config,
     project: Option<ProjectState>,
@@ -329,7 +340,8 @@ struct App {
     compile_msg: String,
     pdf: Option<PdfState>,
     texbin: Option<PathBuf>,
-    tex_version: String,
+    /// Name and version of the engine, filled in by a background thread.
+    tex_version: Arc<OnceLock<String>>,
     render_rx: Option<Receiver<RenderMsg>>,
     render_seq: u64,
     render_pending: Option<RenderKey>,
@@ -392,7 +404,7 @@ impl App {
         theme::apply(ctx, darkness);
 
         let texbin = find_texbin();
-        let tex_version = texbin.as_deref().map(tex_version).unwrap_or_default();
+        let tex_version = ask_tex_version(texbin.clone());
 
         let mut app = Self {
             cfg,
@@ -720,7 +732,7 @@ impl App {
         // TeX may have been installed since the app started.
         if self.texbin.is_none() {
             self.texbin = find_texbin();
-            self.tex_version = self.texbin.as_deref().map(tex_version).unwrap_or_default();
+            self.tex_version = ask_tex_version(self.texbin.clone());
         }
         let Some(texbin) = self.texbin.clone() else {
             let msg = format!("No TeX engine found. {NO_TEX_HELP}");
@@ -1308,7 +1320,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.separator();
                 if let Some(bin) = &self.texbin {
-                    ui.label(&self.tex_version);
+                    ui.label(self.tex_version.get().map_or("Looking for the version…", String::as_str));
                     ui.label(RichText::new(bin.display().to_string()).weak());
                 } else {
                     ui.label("TeX is not installed.");
@@ -1442,11 +1454,6 @@ fn main() -> eframe::Result {
         println!("Environment variables:");
         println!("  TEXBIN   folder containing xelatex (default: the included TeX, or an installed one)");
         return Ok(());
-    }
-    if let Some(bin) = find_texbin() {
-        println!("rustyteX {} — engine: {}", env!("CARGO_PKG_VERSION"), tex_version(&bin));
-    } else {
-        println!("rustyteX {} — no native xelatex found (install MiKTeX or TeX Live, or set TEXBIN)", env!("CARGO_PKG_VERSION"));
     }
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
     let options = eframe::NativeOptions {

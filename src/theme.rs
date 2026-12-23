@@ -260,18 +260,37 @@ pub fn dialog_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 /// A sliding switch between the light and dark theme.
 pub fn theme_switch(ui: &mut egui::Ui, dark: bool, darkness: f32) -> egui::Response {
     let p = blend(darkness);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(50.0, 26.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(48.0, 26.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, dark, "Dark theme"));
-    let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
-    let round = CornerRadius::same(13);
-    ui.painter().rect_filled(rect, round, p.hover.lerp_to_gamma(p.selected, hover));
-    ui.painter().rect_stroke(rect, round, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    let left = rect.left_center() + Vec2::new(13.0, 0.0);
-    let right = rect.right_center() - Vec2::new(13.0, 0.0);
-    ui.painter().circle(left.lerp(right, darkness), 10.0, p.raised, Stroke::new(1.0, p.border));
-    let icon_color = |active: f32| p.faint.lerp_to_gamma(p.text, active);
-    ui.painter().text(left, Align2::CENTER_CENTER, icon::SUN, icon_font(13.0), icon_color(1.0 - darkness));
-    ui.painter().text(right, Align2::CENTER_CENTER, icon::MOON, icon_font(13.0), icon_color(darkness));
+    let ctx = ui.ctx();
+    let near = ctx.animate_bool_with_time(response.id.with("near"), response.hovered() || response.has_focus(), 0.2);
+    let held = ctx.animate_bool_with_time(response.id.with("held"), response.is_pointer_button_down_on(), 0.15);
+    let track = rect.shrink2(Vec2::new(1.0, 1.0));
+    let round = track.height() / 2.0;
+    ui.painter().rect_filled(track, round, p.hover.lerp_to_gamma(p.selected, 0.35 + 0.65 * near));
+
+    // The knob stretches a little while it moves or is held, like something soft.
+    let moving = 4.0 * darkness * (1.0 - darkness);
+    let half = Vec2::new(9.0 + 3.0 * moving.max(held), 9.0 - 0.8 * moving);
+    let edge = 3.0 + half.x;
+    let x = egui::lerp(track.left() + edge..=track.right() - edge, darkness);
+    let knob = egui::Rect::from_center_size(egui::pos2(x, track.center().y), half * 2.0);
+    let shadow = egui::Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(45) };
+    ui.painter().add(shadow.as_shape(knob, half.y));
+    let light_knob = Color32::WHITE;
+    let dark_knob = Color32::from_gray(0x4a);
+    ui.painter().rect_filled(knob, half.y, light_knob.lerp_to_gamma(dark_knob, darkness));
+
+    // The sun fades out in the first half, the moon fades in during the second.
+    let smooth = |t: f32| t.clamp(0.0, 1.0) * t.clamp(0.0, 1.0) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
+    let sun = smooth(1.0 - darkness * 2.0);
+    let moon = smooth(darkness * 2.0 - 1.0);
+    for (icon, shown, color) in [(icon::SUN, sun, Color32::from_rgb(0xb8, 0x7a, 0x2a)), (icon::MOON, moon, Color32::from_gray(0xe4))] {
+        if shown > 0.0 {
+            let size = 8.0 + 4.0 * shown;
+            ui.painter().text(knob.center(), Align2::CENTER_CENTER, icon, icon_font(size), color.gamma_multiply(shown));
+        }
+    }
     response.on_hover_text(if dark { "Use light theme" } else { "Use dark theme" })
 }
 

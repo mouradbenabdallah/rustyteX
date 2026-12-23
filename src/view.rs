@@ -87,7 +87,7 @@ impl App {
     /// Moves the colors a step closer to the chosen theme.
     pub fn animate_theme(&mut self, ctx: &egui::Context) {
         let id = Id::unique("theme");
-        let darkness = ctx.animate_bool_with_time_and_easing(id, self.cfg.dark, 0.28, egui::emath::easing::cubic_in_out);
+        let darkness = ctx.animate_bool_with_time_and_easing(id, self.cfg.dark, 0.5, |t| 0.5 - 0.5 * (t * std::f32::consts::PI).cos());
         if darkness != self.darkness {
             self.darkness = darkness;
             theme::apply(ctx, darkness);
