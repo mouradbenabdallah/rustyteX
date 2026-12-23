@@ -4,33 +4,34 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod compile;
+mod highlight;
 mod pdf;
 mod project;
+mod theme;
+mod update;
+mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, RichText,
-    Stroke, Vec2,
-};
+use eframe::egui::{self, RichText};
 
 use compile::{compile_project, find_texbin, pick_root, tex_version, CompileResult};
 use pdf::{PageInfo, RenderedPage};
 use project::{
-    collapse_ancestors, create_project, ensure_welcome, export_zip, import_zip, is_text, is_tex,
+    create_project, ensure_welcome, export_zip, import_zip, is_text, is_tex,
     list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
 };
 
-const ACCENT: Color32 = Color32::from_rgb(236, 112, 52);
-const ACCENT_HOVER: Color32 = Color32::from_rgb(245, 130, 72);
-const OK_GREEN: Color32 = Color32::from_rgb(88, 190, 130);
-const ERR_RED: Color32 = Color32::from_rgb(240, 100, 100);
-const MUTED: Color32 = Color32::from_rgb(145, 152, 166);
+const NO_TEX_HELP: &str = if cfg!(windows) {
+    "Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live."
+} else {
+    "Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended"
+};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(900);
 const RENDER_DEBOUNCE: Duration = Duration::from_millis(90);
@@ -52,29 +53,83 @@ struct RenderMsg {
 struct PdfState {
     bytes: Arc<Vec<u8>>,
     pages: Vec<PageInfo>,
+    /// Page at the reading position, shown in the toolbar.
     page: usize,
     zoom: Zoom,
     last_scale: f32,
-    texture: Option<egui::TextureHandle>,
-    tex_key: Option<RenderKey>,
-    render_err: Option<String>,
+    /// Rendered pages near the visible area, with the pixel width they were rendered for.
+    textures: HashMap<usize, (u32, egui::TextureHandle)>,
+    errors: HashMap<usize, (u32, String)>,
+    offset_y: f32,
+    /// Page to scroll to on the next frame.
+    jump: Option<usize>,
+    /// Scroll animation: start offset, end offset and start time.
+    glide: Option<(f32, f32, Instant)>,
+    /// When each page image appeared, to fade it in.
+    shown: HashMap<usize, Instant>,
 }
 
 impl PdfState {
     fn new(bytes: Vec<u8>) -> Result<Self, String> {
-        let bytes = Arc::new(bytes);
-        let pages = pdf::inspect(bytes.clone())?;
-        Ok(Self {
-            bytes,
+        let pages = pdf::inspect(Arc::new(bytes.clone()))?;
+        Ok(Self::with_pages(bytes, pages))
+    }
+
+    fn with_pages(bytes: Vec<u8>, pages: Vec<PageInfo>) -> Self {
+        Self {
+            bytes: Arc::new(bytes),
             pages,
             page: 0,
             zoom: Zoom::Fit,
             last_scale: 1.0,
-            texture: None,
-            tex_key: None,
-            render_err: None,
-        })
+            textures: HashMap::new(),
+            errors: HashMap::new(),
+            offset_y: 0.0,
+            jump: None,
+            glide: None,
+            shown: HashMap::new(),
+        }
     }
+
+    /// Keeps the reader's place when a document is compiled again.
+    fn keep_view_of(&mut self, old: &PdfState) {
+        self.zoom = old.zoom;
+        self.last_scale = old.last_scale;
+        self.offset_y = old.offset_y;
+        self.page = old.page.min(self.pages.len() - 1);
+        // Show the old images until the new ones are ready. Width 0 marks them as outdated.
+        self.textures = old.textures.iter().map(|(page, (_, image))| (*page, (0, image.clone()))).collect();
+        self.shown = old.shown.clone();
+    }
+
+    fn is_current(&self, (page, px): RenderKey) -> bool {
+        self.textures.get(&page).is_some_and(|(w, _)| *w == px)
+            || self.errors.get(&page).is_some_and(|(w, _)| *w == px)
+    }
+}
+
+/// Space around pages, in PDF points. It scales with the zoom like the pages do.
+const PAGE_GAP: f32 = 12.0;
+
+/// The top of every page in a continuous column, and the column's height, in PDF points.
+fn page_column(pages: &[PageInfo]) -> (Vec<f32>, f32) {
+    let mut y = PAGE_GAP;
+    let tops = pages
+        .iter()
+        .map(|p| {
+            let top = y;
+            y += p.height + PAGE_GAP;
+            top
+        })
+        .collect();
+    (tops, y)
+}
+
+/// Pixel width to render a page at, in steps so that small size changes reuse the image.
+fn render_width(info: PageInfo, scale: f32, pixels_per_point: f32) -> u32 {
+    let px = ((info.width * scale * pixels_per_point).round() as u32).clamp(160, 2600);
+    let max_for_height = (2900.0 * info.width / info.height) as u32;
+    px.min(max_for_height.max(160)).div_ceil(16) * 16
 }
 
 struct ProjectState {
@@ -120,11 +175,19 @@ enum Dialog {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+enum BottomTab {
+    Problems,
+    Log,
+}
+
 enum TopAction {
     NewProject,
     NewFile,
     OpenFolder,
     OpenRecent(PathBuf),
+    OpenExample,
+    CloseProject,
     ImportZip,
     ExportZip,
     Save,
@@ -154,17 +217,24 @@ struct App {
     cursor: (usize, usize),
     toast: Option<(String, bool, Instant)>,
     show_about: bool,
+    update_rx: Option<Receiver<Option<String>>>,
+    update: Option<String>,
+    show_update: bool,
+    /// Where the colors are between the light (0) and dark (1) theme.
+    darkness: f32,
+    show_files: bool,
+    bottom_tab: BottomTab,
+    /// Line to show in the editor on the next frame.
+    goto_line: Option<usize>,
+    /// When the welcome page appeared, for its entrance animation.
+    welcome_since: Instant,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
-        let cfg = load_config();
-        apply_theme(&cc.egui_ctx, cfg.dark);
-        cc.egui_ctx.all_styles_mut(|style| {
-            style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-            style.spacing.button_padding = Vec2::new(10.0, 6.0);
-            style.spacing.interact_size.y = 30.0;
-        });
+    fn new(ctx: &egui::Context, cfg: Config, open: Option<PathBuf>) -> Self {
+        theme::install_fonts(ctx);
+        let darkness = if cfg.dark { 1.0 } else { 0.0 };
+        theme::apply(ctx, darkness);
 
         let texbin = find_texbin();
         let tex_version = texbin.as_deref().map(tex_version).unwrap_or_default();
@@ -190,25 +260,24 @@ impl App {
             cursor: (1, 1),
             toast: None,
             show_about: false,
+            update_rx: None,
+            update: None,
+            show_update: false,
+            darkness,
+            show_files: true,
+            bottom_tab: BottomTab::Problems,
+            goto_line: None,
+            welcome_since: Instant::now(),
         };
+        if app.cfg.check_updates {
+            app.start_update_check(ctx);
+        }
 
         if let Some(path) = open {
-            if app.open_path(&path, &cc.egui_ctx) {
+            if app.open_path(&path, ctx) {
                 return app;
             }
         }
-        let start = app
-            .cfg
-            .last_project
-            .clone()
-            .filter(|p| p.is_dir())
-            .or_else(|| app.cfg.recent.iter().find(|p| p.is_dir()).cloned())
-            .unwrap_or_else(|| {
-                let ws = project::default_workspace();
-                let _ = fs::create_dir_all(&ws);
-                ensure_welcome(&ws)
-            });
-        app.open_project(start, &cc.egui_ctx, true);
         app
     }
 
@@ -217,6 +286,9 @@ impl App {
     fn open_path(&mut self, path: &Path, ctx: &egui::Context) -> bool {
         if path.is_dir() {
             return self.open_project(path.to_path_buf(), ctx, true);
+        }
+        if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            return self.import(path, ctx);
         }
         let (true, Some(dir), Some(name)) = (path.is_file(), path.parent(), path.file_name()) else {
             self.toast(format!("File not found: {}", path.display()), true);
@@ -238,6 +310,16 @@ impl App {
         }
         self.start_compile(ctx);
         true
+    }
+
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::newer_version());
+            ctx.request_repaint();
+        });
+        self.update_rx = Some(rx);
     }
 
     fn toast(&mut self, msg: impl Into<String>, err: bool) {
@@ -271,6 +353,7 @@ impl App {
     fn open_project(&mut self, dir: PathBuf, ctx: &egui::Context, auto_compile: bool) -> bool {
         if !dir.is_dir() {
             self.toast(format!("Folder not found: {}", dir.display()), true);
+            self.cfg.recent.retain(|p| *p != dir);
             return false;
         }
         // Never drop unsaved text: stay on the current file if it cannot be saved.
@@ -308,6 +391,20 @@ impl App {
             }
         }
         self.project = Some(p);
+        self.reset_document();
+
+        self.cfg.last_project = Some(dir.clone());
+        recent_add(&mut self.cfg.recent, &dir);
+        save_config(&self.cfg);
+
+        if auto_compile && self.project.as_ref().and_then(|p| p.active.as_ref()).is_some() {
+            self.start_compile(ctx);
+        }
+        true
+    }
+
+    /// Forgets everything that belongs to the project that was open.
+    fn reset_document(&mut self) {
         self.pdf = None;
         self.render_rx = None;
         self.render_pending = None;
@@ -319,15 +416,41 @@ impl App {
         self.compile_started = None;
         self.compile_msg = "Ready".into();
         self.cursor = (1, 1);
+    }
 
-        self.cfg.last_project = Some(dir.clone());
-        recent_add(&mut self.cfg.recent, &dir);
-        save_config(&self.cfg);
-
-        if auto_compile && self.project.as_ref().and_then(|p| p.active.as_ref()).is_some() {
-            self.start_compile(ctx);
+    /// Goes back to the welcome page.
+    fn close_project(&mut self) {
+        if self.save_active() {
+            self.project = None;
+            self.reset_document();
+            self.welcome_since = Instant::now();
         }
-        true
+    }
+
+    /// Opens the example project, creating it the first time.
+    fn open_example(&mut self, ctx: &egui::Context) {
+        let ws = project::default_workspace();
+        let existing = ws.join("Welcome");
+        let dir = if existing.is_dir() { existing } else { ensure_welcome(&ws) };
+        self.open_project(dir, ctx, true);
+    }
+
+    fn import(&mut self, zip: &Path, ctx: &egui::Context) -> bool {
+        let workspace = project::default_workspace();
+        let _ = fs::create_dir_all(&workspace);
+        match import_zip(zip, &workspace) {
+            Ok(dir) => {
+                let opened = self.open_project(dir, ctx, true);
+                if opened {
+                    self.toast("Project imported from ZIP", false);
+                }
+                opened
+            }
+            Err(e) => {
+                self.toast(e, true);
+                false
+            }
+        }
     }
 
     /// Shows `rel` in the editor. Returns whether it is now the active file.
@@ -360,7 +483,6 @@ impl App {
             p.last_edit = None;
         }
         self.cursor = (1, 1);
-        self.errors.clear();
         true
     }
 
@@ -381,16 +503,22 @@ impl App {
             self.errors = vec!["No .tex file found in this project. Create main.tex first.".into()];
             self.log = "No .tex file found in this project. Create main.tex first.".into();
             self.show_log = true;
+            self.bottom_tab = BottomTab::Problems;
             self.compile_msg = "Nothing to compile".into();
             return;
         };
+        // TeX may have been installed since the app started.
+        if self.texbin.is_none() {
+            self.texbin = find_texbin();
+            self.tex_version = self.texbin.as_deref().map(tex_version).unwrap_or_default();
+        }
         let Some(texbin) = self.texbin.clone() else {
-            let msg = "No native TeX engine found. Install MiKTeX or TeX Live, or set TEXBIN to a folder containing xelatex, then restart rustyteX.".to_string();
+            let msg = format!("No TeX engine found. {NO_TEX_HELP}");
             self.errors = vec![msg.clone()];
             self.log = msg;
             self.show_log = true;
+            self.bottom_tab = BottomTab::Problems;
             self.compile_msg = "No TeX engine".into();
-            self.toast("No TeX engine found — set TEXBIN", true);
             return;
         };
 
@@ -417,17 +545,16 @@ impl App {
         self.log = res.log.clone();
         if res.ok {
             self.errors.clear();
-            self.show_log = false;
-            let passes = if res.passes == 1 { "1 pass".to_string() } else { format!("{} passes", res.passes) };
-            self.compile_msg = format!("Compiled in {} ms · {}", res.elapsed_ms, passes);
+            if self.bottom_tab == BottomTab::Problems {
+                self.show_log = false;
+            }
+            self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
             if let Some(bytes) = res.pdf {
-                let kb = bytes.len() as f32 / 1024.0;
                 match PdfState::new(bytes) {
-                    Ok(state) => {
-                        self.toast(
-                            format!("Compiled in {} ms · {} page{} · {:.0} KB", res.elapsed_ms, state.pages.len(), if state.pages.len() == 1 { "" } else { "s" }, kb),
-                            false,
-                        );
+                    Ok(mut state) => {
+                        if let Some(old) = &self.pdf {
+                            state.keep_view_of(old);
+                        }
                         self.pdf = Some(state);
                         self.render_rx = None;
                         self.render_pending = None;
@@ -436,6 +563,7 @@ impl App {
                     Err(e) => {
                         self.errors = vec![e.clone()];
                         self.show_log = true;
+            self.bottom_tab = BottomTab::Problems;
                         self.compile_msg = "PDF preview failed".into();
                         self.toast(e, true);
                     }
@@ -443,6 +571,7 @@ impl App {
             } else {
                 self.errors = vec!["Compiler reported success but produced no PDF.".into()];
                 self.show_log = true;
+            self.bottom_tab = BottomTab::Problems;
             }
         } else {
             let mut errs = extract_errors(&res.log);
@@ -451,8 +580,8 @@ impl App {
             }
             self.errors = errs;
             self.show_log = true;
-            self.compile_msg = format!("Compilation failed · {} ms", res.elapsed_ms);
-            self.toast("Compilation failed — see errors and log", true);
+            self.bottom_tab = BottomTab::Problems;
+            self.compile_msg = "Compilation failed".into();
         }
     }
 
@@ -474,13 +603,11 @@ impl App {
                     image,
                     egui::TextureOptions::LINEAR,
                 );
-                pdf.texture = Some(texture);
-                pdf.tex_key = Some(msg.key);
-                pdf.render_err = None;
+                pdf.errors.remove(&msg.key.0);
+                pdf.textures.insert(msg.key.0, (msg.key.1, texture));
             }
             Err(e) => {
-                pdf.tex_key = None;
-                pdf.render_err = Some(e);
+                pdf.errors.insert(msg.key.0, (msg.key.1, e));
             }
         }
     }
@@ -525,7 +652,7 @@ impl App {
                         first: true,
                     };
                 } else {
-                    self.toast("Open or create a project first.", true);
+                    self.handle_action(TopAction::NewProject, ctx);
                 }
             }
             TopAction::OpenFolder => {
@@ -545,6 +672,8 @@ impl App {
             TopAction::OpenRecent(path) => {
                 self.open_project(path, ctx, true);
             }
+            TopAction::OpenExample => self.open_example(ctx),
+            TopAction::CloseProject => self.close_project(),
             TopAction::ImportZip => {
                 let start = project::default_workspace();
                 let _ = fs::create_dir_all(&start);
@@ -554,13 +683,7 @@ impl App {
                     .set_directory(&start)
                     .pick_file()
                 {
-                    match import_zip(&zip, &start) {
-                        Ok(dir) => {
-                            self.open_project(dir, ctx, true);
-                            self.toast("Project imported from ZIP", false);
-                        }
-                        Err(e) => self.toast(e, true),
-                    }
+                    self.import(&zip, ctx);
                 }
             }
             TopAction::ExportZip => {
@@ -593,7 +716,7 @@ impl App {
                 }
             }
             TopAction::Save => {
-                if self.save_active() {
+                if self.project.is_some() && self.save_active() {
                     self.toast("File saved", false);
                 }
             }
@@ -640,21 +763,43 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let (save, compile, open) = ctx.input_mut(|i| {
-            (
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::O),
-            )
-        });
-        if save {
+        if !matches!(self.dialog, Dialog::None) {
+            return;
+        }
+        let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key));
+        if pressed(egui::Key::S) {
             self.handle_action(TopAction::Save, ctx);
         }
-        if open {
+        if pressed(egui::Key::O) {
             self.handle_action(TopAction::OpenFolder, ctx);
         }
-        if compile {
+        if pressed(egui::Key::N) {
+            self.handle_action(TopAction::NewFile, ctx);
+        }
+        if pressed(egui::Key::W) {
+            self.close_project();
+        }
+        // The rest needs an open project.
+        if self.project.is_none() {
+            return;
+        }
+        if pressed(egui::Key::E) {
+            self.handle_action(TopAction::ExportPdf, ctx);
+        }
+        if pressed(egui::Key::B) {
+            self.show_files = !self.show_files;
+        }
+        if pressed(egui::Key::L) {
+            self.toggle_log();
+        }
+        if pressed(egui::Key::Enter) {
             self.start_compile(ctx);
+        }
+        // Pick up files added or removed by other programs.
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            if let Some(p) = self.project.as_mut() {
+                p.refresh();
+            }
         }
     }
 
@@ -667,685 +812,6 @@ impl App {
             self.save_active();
         } else if self.project.as_ref().is_some_and(ProjectState::dirty) {
             ctx.request_repaint_after(Duration::from_millis(200));
-        }
-    }
-
-    fn top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let top_fill = if self.cfg.dark { Color32::from_rgb(20, 22, 27) } else { Color32::from_rgb(255, 255, 255) };
-        let mut action: Option<TopAction> = None;
-        let mut compile_clicked = false;
-        let mut toggle_theme = false;
-        let mut toggle_log = false;
-
-        egui::Panel::top("top_bar")
-            .exact_size(54.0)
-            .frame(Frame::new().fill(top_fill).inner_margin(Margin::symmetric(14, 8)))
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("rusty").size(20.0).strong().color(ui.visuals().text_color()));
-                    ui.add_space(-ui.spacing().item_spacing.x);
-                    ui.label(RichText::new("TeX").size(20.0).strong().color(ACCENT));
-                    ui.add_space(8.0);
-
-                    ui.menu_button("File", |ui| {
-                        ui.set_min_width(230.0);
-                        if ui.button("New project…").clicked() {
-                            action = Some(TopAction::NewProject);
-                            ui.close();
-                        }
-                        if ui.button("New file…").clicked() {
-                            action = Some(TopAction::NewFile);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("Open project folder…    Ctrl+O").clicked() {
-                            action = Some(TopAction::OpenFolder);
-                            ui.close();
-                        }
-                        if !self.cfg.recent.is_empty() {
-                            ui.menu_button("Open recent", |ui| {
-                                ui.set_min_width(300.0);
-                                for p in self.cfg.recent.clone() {
-                                    let label = p
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| p.display().to_string());
-                                    if ui
-                                        .button(label)
-                                        .on_hover_text(p.display().to_string())
-                                        .clicked()
-                                    {
-                                        action = Some(TopAction::OpenRecent(p));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        ui.separator();
-                        if ui.button("Import ZIP…").clicked() {
-                            action = Some(TopAction::ImportZip);
-                            ui.close();
-                        }
-                        if ui.button("Export project as ZIP…").clicked() {
-                            action = Some(TopAction::ExportZip);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("Save    Ctrl+S").clicked() {
-                            action = Some(TopAction::Save);
-                            ui.close();
-                        }
-                        if ui.button("Export PDF as…").clicked() {
-                            action = Some(TopAction::ExportPdf);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("Quit").clicked() {
-                            action = Some(TopAction::Quit);
-                            ui.close();
-                        }
-                    });
-
-                    if ui
-                        .button("Save")
-                        .on_hover_text("Save current file (Ctrl+S)")
-                        .clicked()
-                    {
-                        action = Some(TopAction::Save);
-                    }
-                    if ui
-                        .button("Help")
-                        .on_hover_text("About rustyteX")
-                        .clicked()
-                    {
-                        action = Some(TopAction::About);
-                    }
-
-                    if let Some(p) = self.project.as_ref() {
-                        ui.separator();
-                        ui.label(RichText::new(p.name()).color(MUTED));
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let btn = egui::Button::new(RichText::new("Compile").strong().color(Color32::WHITE))
-                            .fill(ACCENT)
-                            .stroke(Stroke::NONE);
-                        let resp = ui
-                            .add_enabled(self.compile_rx.is_none() && self.project.is_some(), btn)
-                            .on_hover_text("Compile the project with XeTeX (Ctrl+Enter)");
-                        if resp.clicked() {
-                            compile_clicked = true;
-                        }
-                        if self.show_log {
-                            if ui.selectable_label(true, "Log").clicked() {
-                                toggle_log = true;
-                            }
-                        } else if ui.button("Log").clicked() {
-                            toggle_log = true;
-                        }
-                        if ui
-                            .button(if self.cfg.dark { "Light" } else { "Dark" })
-                            .on_hover_text("Switch color theme")
-                            .clicked()
-                        {
-                            toggle_theme = true;
-                        }
-                        ui.add_space(4.0);
-                        if self.compile_rx.is_some() {
-                            ui.spinner();
-                            ui.label(RichText::new("Compiling…").color(ACCENT));
-                        } else {
-                            let color = if self.errors.is_empty() { MUTED } else { ERR_RED };
-                            ui.label(RichText::new(&self.compile_msg).color(color).small());
-                        }
-                    });
-                });
-            });
-
-        if toggle_theme {
-            self.cfg.dark = !self.cfg.dark;
-            apply_theme(ctx, self.cfg.dark);
-            save_config(&self.cfg);
-        }
-        if toggle_log {
-            self.show_log = !self.show_log;
-        }
-        if let Some(a) = action {
-            self.handle_action(a, ctx);
-        }
-        if compile_clicked {
-            self.start_compile(ctx);
-        }
-    }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        let fill = if self.cfg.dark { Color32::from_rgb(20, 22, 27) } else { Color32::from_rgb(236, 237, 240) };
-        let mut font_delta = 0.0f32;
-        let mut export_clicked = false;
-        egui::Panel::bottom("status_bar")
-            .exact_size(28.0)
-            .frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(12, 4)))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(p) = self.project.as_ref() {
-                        let path_text = p.root.display().to_string();
-                        ui.label(RichText::new(path_text).small().color(MUTED));
-                        if p.active.is_some() {
-                            ui.separator();
-                            let text = &p.buffer;
-                            let lines = text.lines().count().max(1);
-                            let words = text.split_whitespace().count();
-                            let (ln, col) = self.cursor;
-                            ui.label(RichText::new(format!("{lines} lines · {words} words · Ln {ln}, Col {col}")).small().color(MUTED));
-                        }
-                    } else {
-                        ui.label(RichText::new("No project open").small().color(MUTED));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("A+").on_hover_text("Larger editor font").clicked() {
-                            font_delta = 1.0;
-                        }
-                        if ui.small_button("A−").on_hover_text("Smaller editor font").clicked() {
-                            font_delta = -1.0;
-                        }
-                        ui.label(RichText::new(format!("{:.0} pt", self.cfg.font_size)).small().color(MUTED));
-                        if self.pdf.is_some() {
-                            ui.separator();
-                            if ui.small_button("Export PDF").clicked() {
-                                export_clicked = true;
-                            }
-                        }
-                        ui.separator();
-                        if self.texbin.is_some() {
-                            ui.label(RichText::new("Native XeTeX ready").small().color(OK_GREEN))
-                                .on_hover_text(if self.tex_version.is_empty() { "Engine found" } else { &self.tex_version });
-                        } else {
-                            ui.label(RichText::new("No TeX engine").small().color(ERR_RED))
-                                .on_hover_text("Install MiKTeX or TeX Live, or set TEXBIN to a folder containing xelatex");
-                        }
-                    });
-                });
-            });
-        if font_delta != 0.0 {
-            self.cfg.font_size = (self.cfg.font_size + font_delta).clamp(10.0, 28.0);
-            save_config(&self.cfg);
-        }
-        if export_clicked {
-            self.export_pdf();
-        }
-    }
-
-    fn log_panel(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        if !self.show_log {
-            return;
-        }
-        let fill = if self.cfg.dark { Color32::from_rgb(22, 24, 29) } else { Color32::from_rgb(246, 247, 249) };
-        egui::Panel::bottom("log_panel")
-            .resizable(true)
-            .default_size(180.0)
-            .min_size(90.0)
-            .max_size(520.0)
-            .frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(12, 8)))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("COMPILATION LOG").small().strong().color(MUTED));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
-                            self.show_log = false;
-                        }
-                        if ui.small_button("Copy").clicked() {
-                            ui.ctx().copy_text(self.log.clone());
-                            self.toast("Log copied to clipboard", false);
-                        }
-                    });
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("log_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.log.trim().is_empty() {
-                            ui.label(RichText::new("The compilation log will appear here.").color(MUTED));
-                        } else {
-                            ui.add(
-                                egui::Label::new(RichText::new(&self.log).monospace().size(12.0))
-                                    .selectable(true)
-                                    .wrap(),
-                            );
-                        }
-                    });
-            });
-    }
-
-    fn left_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut select: Option<String> = None;
-        let mut toggle: Option<String> = None;
-        let mut new_file = false;
-        let mut new_project = false;
-        let mut refresh = false;
-
-        egui::Panel::left("files_panel")
-            .resizable(true)
-            .default_size(250.0)
-            .min_size(190.0)
-            .max_size(400.0)
-            .show(ui, |ui| {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("PROJECT").small().strong().color(MUTED));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("+ Project").on_hover_text("New project").clicked() {
-                            new_project = true;
-                        }
-                        if ui.small_button("+ File").on_hover_text("New file in this project").clicked() {
-                            new_file = true;
-                        }
-                    });
-                });
-                if let Some(p) = self.project.as_ref() {
-                    let name = p.name();
-                    ui.label(RichText::new(name).strong().size(15.0))
-                        .on_hover_text(p.root.display().to_string());
-                }
-                ui.separator();
-
-                let Some(p) = self.project.as_ref() else {
-                    ui.add_space(20.0);
-                    ui.label(RichText::new("No project open.").color(MUTED));
-                    return;
-                };
-
-                egui::ScrollArea::vertical()
-                    .id_salt("files_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for item in &p.items {
-                            if collapse_ancestors(&item.rel, &p.collapsed) {
-                                continue;
-                            }
-                            ui.horizontal(|ui| {
-                                ui.add_space(item.depth as f32 * 13.0);
-                                if item.is_dir {
-                                    let is_collapsed = p.collapsed.contains(&item.rel);
-                                    let arrow = if is_collapsed { "+" } else { "-" };
-                                    let label = RichText::new(format!("{arrow} {}", item.name)).strong();
-                                    if ui.selectable_label(false, label).clicked() {
-                                        toggle = Some(item.rel.clone());
-                                    }
-                                } else if is_text(&item.rel) {
-                                    let selected = p.active.as_deref() == Some(item.rel.as_str());
-                                    let label = RichText::new(format!("  {}", item.name));
-                                    let resp = ui.selectable_label(selected, label);
-                                    if resp.clicked() {
-                                        select = Some(item.rel.clone());
-                                    }
-                                    resp.on_hover_text(&item.rel);
-                                } else {
-                                    ui.label(RichText::new(format!("  {}", item.name)).weak())
-                                        .on_hover_text(format!("{} (binary file)", item.rel));
-                                }
-                            });
-                        }
-                        if p.items.is_empty() {
-                            ui.add_space(12.0);
-                            ui.label(RichText::new("Empty folder. Use + File to create main.tex.").color(MUTED));
-                        }
-                    });
-                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    ui.add_space(4.0);
-                    if ui.small_button("Refresh tree").clicked() {
-                        refresh = true;
-                    }
-                });
-            });
-
-        if let Some(rel) = toggle {
-            if let Some(p) = self.project.as_mut() {
-                if !p.collapsed.remove(&rel) {
-                    p.collapsed.insert(rel);
-                }
-            }
-        }
-        if let Some(rel) = select {
-            self.select_file(&rel);
-        }
-        if refresh {
-            if let Some(p) = self.project.as_mut() {
-                p.refresh();
-            }
-        }
-        if new_file {
-            self.handle_action(TopAction::NewFile, ctx);
-        }
-        if new_project {
-            self.handle_action(TopAction::NewProject, ctx);
-        }
-    }
-
-    fn pdf_panel(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        let mut export_clicked = false;
-        egui::Panel::right("pdf_panel")
-            .resizable(true)
-            .default_size(560.0)
-            .min_size(320.0)
-            .max_size(1300.0)
-            .show(ui, |ui| {
-                ui.add_space(6.0);
-                let has_pdf = self.pdf.is_some();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("PDF PREVIEW").small().strong().color(MUTED));
-                    if let Some(pdf) = self.pdf.as_mut() {
-                        ui.separator();
-                        if ui
-                            .add_enabled(pdf.page > 0, egui::Button::new("<"))
-                            .on_hover_text("Previous page")
-                            .clicked()
-                        {
-                            pdf.page -= 1;
-                        }
-                        ui.label(format!("{} / {}", pdf.page + 1, pdf.pages.len()));
-                        if ui
-                            .add_enabled(pdf.page + 1 < pdf.pages.len(), egui::Button::new(">"))
-                            .on_hover_text("Next page")
-                            .clicked()
-                        {
-                            pdf.page += 1;
-                        }
-                        ui.separator();
-                        if ui.button("−").on_hover_text("Zoom out").clicked() {
-                            let base = pdf.last_scale.clamp(0.2, 5.0);
-                            pdf.zoom = Zoom::Custom((base / 1.15).clamp(0.25, 4.0));
-                        }
-                        let zoom_label = match pdf.zoom {
-                            Zoom::Fit => "Fit".to_string(),
-                            Zoom::Custom(z) => format!("{:.0}%", z * 100.0),
-                        };
-                        ui.label(RichText::new(zoom_label).monospace());
-                        if ui.button("+").on_hover_text("Zoom in").clicked() {
-                            let base = pdf.last_scale.clamp(0.2, 5.0);
-                            pdf.zoom = Zoom::Custom((base * 1.15).clamp(0.25, 4.0));
-                        }
-                        if ui
-                            .selectable_label(matches!(pdf.zoom, Zoom::Fit), "Fit")
-                            .on_hover_text("Fit page width")
-                            .clicked()
-                        {
-                            pdf.zoom = Zoom::Fit;
-                        }
-                        if ui
-                            .selectable_label(false, "100%")
-                            .on_hover_text("Actual size")
-                            .clicked()
-                        {
-                            pdf.zoom = Zoom::Custom(1.0);
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Export PDF").clicked() {
-                                export_clicked = true;
-                            }
-                        });
-                    }
-                });
-                ui.separator();
-
-                if !has_pdf {
-                    ui.add_space(40.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("No PDF preview yet").size(17.0).strong());
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("Press Compile to build your project with native XeTeX.").color(MUTED));
-                        ui.add_space(18.0);
-                        if self.texbin.is_some() {
-                            ui.label(RichText::new("Native engine available").color(OK_GREEN).strong());
-                            ui.label(RichText::new(&self.tex_version).small().color(MUTED));
-                        } else {
-                            ui.colored_label(ERR_RED, "No TeX engine found");
-                            ui.label(
-                                RichText::new("Install MiKTeX or TeX Live, or set TEXBIN to a folder containing xelatex.")
-                                    .small()
-                                    .color(MUTED),
-                            );
-                        }
-                    });
-                    return;
-                }
-
-                let mut want: Option<RenderKey> = None;
-                if let Some(pdf) = self.pdf.as_mut() {
-                    pdf.page = pdf.page.min(pdf.pages.len().saturating_sub(1));
-                    let page_index = pdf.page;
-                    let info = pdf.pages[page_index];
-                    egui::ScrollArea::both()
-                        .id_salt("pdf_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let avail_w = ui.available_width().max(120.0);
-                            let logical_w = match pdf.zoom {
-                                Zoom::Fit => (avail_w - 28.0).max(100.0),
-                                Zoom::Custom(z) => (info.width * z).max(60.0),
-                            };
-                            let logical_h = logical_w * info.height / info.width;
-                            let ppp = ui.ctx().pixels_per_point();
-                            let mut target_px = ((logical_w * ppp).round() as u32).clamp(160, 2600);
-                            let max_w_for_height = (2900.0 * info.width / info.height) as u32;
-                            target_px = target_px.min(max_w_for_height.max(160));
-                            target_px = ((target_px + 8) / 16) * 16;
-                            let key: RenderKey = (page_index, target_px.max(160));
-                            pdf.last_scale = logical_w / info.width;
-
-                            let same_page_tex = pdf.tex_key.map(|k| k.0) == Some(page_index);
-                            if pdf.texture.is_some() && same_page_tex {
-                                let tex = pdf.texture.as_ref().unwrap();
-                                let ratio = if pdf.tex_key.map(|k| k.0) == Some(page_index) {
-                                    // Keep the aspect ratio of the rendered page.
-                                    info.height / info.width
-                                } else {
-                                    logical_h / logical_w
-                                };
-                                let disp_size = Vec2::new(logical_w, logical_w * ratio);
-                                let extra = ((avail_w - 28.0 - logical_w) * 0.5).max(0.0);
-                                ui.add_space(14.0);
-                                ui.horizontal(|ui| {
-                                    ui.add_space(14.0 + extra);
-                                    Frame::new()
-                                        .fill(Color32::WHITE)
-                                        .corner_radius(CornerRadius::same(2))
-                                        .shadow(egui::epaint::Shadow {
-                                            offset: [0, 4],
-                                            blur: 18,
-                                            spread: 0,
-                                            color: Color32::from_black_alpha(90),
-                                        })
-                                        .show(ui, |ui| {
-                                            ui.add(
-                                                egui::Image::new(egui::load::SizedTexture::new(
-                                                    tex.id(),
-                                                    disp_size,
-                                                ))
-                                                .fit_to_exact_size(disp_size),
-                                            );
-                                        });
-                                });
-                                ui.add_space(20.0);
-                            } else if let Some(err) = &pdf.render_err {
-                                ui.add_space(50.0);
-                                ui.vertical_centered(|ui| {
-                                    ui.colored_label(ERR_RED, format!("Could not render preview: {err}"));
-                                });
-                            } else {
-                                ui.add_space(90.0);
-                                ui.vertical_centered(|ui| {
-                                    ui.spinner();
-                                    ui.add_space(4.0);
-                                    ui.label(RichText::new("Rendering page…").color(MUTED));
-                                });
-                            }
-
-                            if pdf.tex_key != Some(key) || !same_page_tex {
-                                want = Some(key);
-                            }
-                        });
-                }
-                if let Some(key) = want {
-                    let changed = self.render_want != Some(key);
-                    self.render_want = Some(key);
-                    if changed {
-                        self.render_want_since = Instant::now();
-                    }
-                }
-            });
-        if export_clicked {
-            self.export_pdf();
-        }
-    }
-
-    fn center_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut select_show_log = false;
-        let mut save_clicked = false;
-        let mut changed = false;
-        let mut cursor_char: Option<usize> = None;
-
-        let editor_bg = if self.cfg.dark { Color32::from_rgb(17, 19, 23) } else { Color32::WHITE };
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(editor_bg).inner_margin(Margin::same(0)))
-            .show(ui, |ui| {
-                // File header
-                let header_fill = if self.cfg.dark { Color32::from_rgb(25, 27, 33) } else { Color32::from_rgb(248, 249, 251) };
-                Frame::new()
-                    .fill(header_fill)
-                    .inner_margin(Margin::symmetric(12, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if let Some(p) = self.project.as_ref() {
-                                if let Some(rel) = &p.active {
-                                    ui.label(RichText::new(rel).strong());
-                                    if p.dirty() {
-                                        ui.label(RichText::new("unsaved").small().color(ACCENT));
-                                    } else {
-                                        ui.label(RichText::new("saved").small().color(OK_GREEN));
-                                    }
-                                } else {
-                                    ui.label(RichText::new("No file open").color(MUTED));
-                                }
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let dirty = self.project.as_ref().is_some_and(ProjectState::dirty);
-                                let active = self.project.as_ref().and_then(|p| p.active.as_ref()).is_some();
-                                if ui.add_enabled(active, egui::Button::new("Save")).clicked() {
-                                    save_clicked = true;
-                                }
-                                if dirty {
-                                    ui.label(RichText::new("Ctrl+S").small().color(MUTED));
-                                }
-                            });
-                        });
-                    });
-
-                if !self.errors.is_empty() {
-                    Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(180, 50, 50, 55))
-                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(240, 100, 100, 120)))
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Compilation failed").strong().color(ERR_RED));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("Show log").clicked() {
-                                        select_show_log = true;
-                                    }
-                                });
-                            });
-                            for e in self.errors.iter().take(4) {
-                                ui.add(
-                                    egui::Label::new(RichText::new(e).monospace().size(12.0).color(ERR_RED))
-                                        .wrap(),
-                                );
-                            }
-                            if self.errors.len() > 4 {
-                                ui.label(RichText::new(format!("… and {} more errors (see log)", self.errors.len() - 4)).small().color(ERR_RED));
-                            }
-                        });
-                }
-
-                let has_active = self.project.as_ref().and_then(|p| p.active.as_ref()).is_some();
-                if !has_active {
-                    ui.add_space(70.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("No file selected").size(18.0).strong());
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Choose a .tex file in the project tree, or create a new one with + File.")
-                                .color(MUTED),
-                        );
-                        ui.add_space(16.0);
-                        if let Some(p) = self.project.as_ref() {
-                            if p.items.is_empty() {
-                                let btn = egui::Button::new(RichText::new("Create main.tex").strong().color(Color32::WHITE))
-                                    .fill(ACCENT)
-                                    .stroke(Stroke::NONE);
-                                if ui.add(btn).clicked() {
-                                    save_clicked = false;
-                                    self.dialog = Dialog::NewFile {
-                                        name: "main.tex".into(),
-                                        error: None,
-                                        first: true,
-                                    };
-                                }
-                            }
-                        }
-                    });
-                    return;
-                }
-
-                let font_size = self.cfg.font_size;
-                if let Some(p) = self.project.as_mut() {
-                    egui::ScrollArea::vertical()
-                        .id_salt(("editor_scroll", p.active.clone().unwrap_or_default()))
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let output = egui::TextEdit::multiline(&mut p.buffer)
-                                .code_editor()
-                                .font(FontId::monospace(font_size))
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(40)
-                                .lock_focus(true)
-                                .margin(Margin::symmetric(14, 12))
-                                .show(ui);
-                            if output.response.changed() {
-                                changed = true;
-                            }
-                            if let Some(range) = output.cursor_range {
-                                cursor_char = Some(range.primary.index.0);
-                            }
-                        });
-                }
-            });
-
-        if select_show_log {
-            self.show_log = true;
-        }
-        if save_clicked {
-            self.handle_action(TopAction::Save, ctx);
-        }
-        if let Some(idx) = cursor_char {
-            if let Some(p) = self.project.as_ref() {
-                let mut line = 1usize;
-                let mut col = 1usize;
-                for c in p.buffer.chars().take(idx) {
-                    if c == '\n' {
-                        line += 1;
-                        col = 1;
-                    } else {
-                        col += 1;
-                    }
-                }
-                self.cursor = (line, col);
-            }
-        }
-        if changed {
-            if let Some(p) = self.project.as_mut() {
-                p.last_edit = Some(Instant::now());
-            }
         }
     }
 
@@ -1362,22 +828,18 @@ impl App {
             } => {
                 let mut keep = true;
                 let mut create = false;
-                egui::Window::new("New project")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.set_width(440.0);
-                        ui.label(RichText::new("Project name").small().color(MUTED));
-                        let resp = ui.add(egui::TextEdit::singleline(name).hint_text("My thesis").desired_width(f32::INFINITY));
+                theme::dialog(ctx, "New project").show(ctx, |ui| {
+                        theme::dialog_title(ui, "New project", 420.0);
+                        let label = ui.label(RichText::new("Project name").weak()).id;
+                        let resp = ui.add(egui::TextEdit::singleline(name).hint_text("My thesis").desired_width(f32::INFINITY)).labelled_by(label);
                         if *first {
                             resp.request_focus();
                             *first = false;
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Location").small().color(MUTED));
+                        let label = ui.label(RichText::new("Location").weak()).id;
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(location).desired_width(330.0));
+                            ui.add(egui::TextEdit::singleline(location).desired_width(320.0)).labelled_by(label);
                             if ui.button("Browse…").clicked() {
                                 let start = PathBuf::from(location.trim());
                                 if let Some(dir) = rfd::FileDialog::new()
@@ -1390,7 +852,7 @@ impl App {
                             }
                         });
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Template").small().color(MUTED));
+                        let label = ui.label(RichText::new("Template").weak()).id;
                         egui::ComboBox::from_id_salt("template_combo")
                             .selected_text(template.label())
                             .width(220.0)
@@ -1398,22 +860,16 @@ impl App {
                                 for t in Template::ALL {
                                     ui.selectable_value(template, t, t.label());
                                 }
-                            });
+                            }).response.labelled_by(label);
                         if let Some(err) = error {
                             ui.add_space(8.0);
-                            ui.colored_label(ERR_RED, err);
+                            ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
                         }
                         ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            let btn = egui::Button::new(RichText::new("Create project").strong().color(Color32::WHITE))
-                                .fill(ACCENT)
-                                .stroke(Stroke::NONE);
-                            if ui.add(btn).clicked() {
-                                create = true;
-                            }
-                            if ui.button("Cancel").clicked() {
-                                keep = false;
-                            }
+                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                        theme::dialog_buttons(ui, |ui| {
+                            create = theme::primary_button(ui, true, "Create project").clicked() || enter;
+                            keep = !(ui.button("Cancel").clicked() || escape);
                         });
                     });
                 if create {
@@ -1433,37 +889,27 @@ impl App {
             Dialog::NewFile { name, error, first } => {
                 let mut keep = true;
                 let mut create = false;
-                egui::Window::new("New file")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.set_width(400.0);
-                        ui.label(RichText::new("File name (relative to the project folder)").small().color(MUTED));
+                theme::dialog(ctx, "New file").show(ctx, |ui| {
+                        theme::dialog_title(ui, "New file", 420.0);
+                        let label = ui.label(RichText::new("Name, with a folder if needed").weak()).id;
                         let resp = ui.add(
                             egui::TextEdit::singleline(name)
                                 .hint_text("chapter1.tex")
                                 .desired_width(f32::INFINITY),
-                        );
+                        ).labelled_by(label);
                         if *first {
                             resp.request_focus();
                             *first = false;
                         }
                         if let Some(err) = error {
                             ui.add_space(8.0);
-                            ui.colored_label(ERR_RED, err);
+                            ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
                         }
                         ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            let btn = egui::Button::new(RichText::new("Create file").strong().color(Color32::WHITE))
-                                .fill(ACCENT)
-                                .stroke(Stroke::NONE);
-                            if ui.add(btn).clicked() {
-                                create = true;
-                            }
-                            if ui.button("Cancel").clicked() {
-                                keep = false;
-                            }
+                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                        theme::dialog_buttons(ui, |ui| {
+                            create = theme::primary_button(ui, true, "Create file").clicked() || enter;
+                            keep = !(ui.button("Cancel").clicked() || escape);
                         });
                     });
                 if create {
@@ -1511,81 +957,47 @@ impl App {
         if !self.show_about {
             return;
         }
-        let mut open = true;
-        egui::Window::new("About rustyteX")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_width(430.0);
-                ui.heading("rustyteX");
+        let mut close = false;
+        let response = theme::dialog(ctx, "About").show(ctx, |ui| {
+                theme::dialog_title(ui, "rustyteX", 380.0);
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.add_space(6.0);
-                ui.label("A native, offline LaTeX editor and compiler for Fedora Linux and Windows.");
-                ui.label("Projects stay in plain folders on your computer; nothing is uploaded.");
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(RichText::new("Engine").strong());
-                if self.texbin.is_some() {
-                    ui.label(RichText::new(&self.tex_version).monospace().small());
-                    if let Some(bin) = &self.texbin {
-                        ui.label(RichText::new(bin.display().to_string()).small().color(MUTED));
-                    }
-                } else {
-                    ui.colored_label(ERR_RED, "No xelatex found. Install MiKTeX or TeX Live, or set TEXBIN.");
+                ui.label("An offline LaTeX reader and editor for Windows and Fedora.");
+                ui.hyperlink_to("Project page", "https://github.com/mouradbenabdallah/rustyteX");
+                ui.add_space(8.0);
+                if ui.checkbox(&mut self.cfg.check_updates, "Check for updates at startup").changed() {
+                    save_config(&self.cfg);
                 }
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.separator();
-                ui.label(RichText::new("Shortcuts").strong());
-                ui.label("Ctrl+Enter — Compile");
-                ui.label("Ctrl+S — Save");
-                ui.label("Ctrl+O — Open project folder");
-                ui.add_space(10.0);
-                ui.label(RichText::new("Source: github.com/mouradbenabdallah/rustyteX").small().color(MUTED));
-                ui.label(RichText::new("MIT License · PDF preview by hayro · TeX by TinyTeX / TeX Live").small().color(MUTED));
+                if let Some(bin) = &self.texbin {
+                    ui.label(&self.tex_version);
+                    ui.label(RichText::new(bin.display().to_string()).weak());
+                } else {
+                    ui.label("TeX is not installed.");
+                    ui.label(RichText::new(NO_TEX_HELP).weak());
+                }
+                ui.add_space(12.0);
+                theme::dialog_buttons(ui, |ui| close = ui.button("Close").clicked());
             });
-        if !open {
+        if close || response.should_close() {
             self.show_about = false;
         }
-    }
-
-    fn show_toast(&mut self, ctx: &egui::Context) {
-        let expired = self
-            .toast
-            .as_ref()
-            .is_some_and(|(_, err, at)| at.elapsed() > Duration::from_secs(if *err { 6 } else { 3 }));
-        if expired {
-            self.toast = None;
-            return;
-        }
-        let Some((msg, err, _)) = self.toast.as_ref() else {
-            return;
-        };
-        let msg = msg.clone();
-        let err = *err;
-        ctx.request_repaint_after(Duration::from_millis(300));
-        let fill = if err { Color32::from_rgb(120, 38, 38) } else { Color32::from_rgb(34, 92, 62) };
-        let stroke = Stroke::new(1.0, if err { ERR_RED } else { OK_GREEN });
-        egui::Area::new(Id::unique("toast"))
-            .anchor(Align2::RIGHT_BOTTOM, [-18.0, -42.0])
-            .order(Order::Foreground)
-            .interactable(false)
-            .show(ctx, |ui| {
-                Frame::new()
-                    .fill(fill)
-                    .stroke(stroke)
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(14, 9))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(msg).color(Color32::WHITE));
-                    });
-            });
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.update(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_active();
+        save_config(&self.cfg);
+    }
+}
+
+impl App {
+    fn update(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         self.poll_compile();
@@ -1600,33 +1012,22 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
 
-        self.top_bar(ui, &ctx);
-        self.status_bar(ui, &ctx);
-        self.log_panel(ui, &ctx);
-        self.left_panel(ui, &ctx);
-        self.pdf_panel(ui, &ctx);
-        self.center_panel(ui, &ctx);
+        self.animate_theme(&ctx);
+        self.show(ui, &ctx);
         self.dialogs(&ctx);
         self.about_window(&ctx);
-        self.show_toast(&ctx);
 
         // Debounced PDF page rendering.
         if let Some(want) = self.render_want {
-            let current = self.pdf.as_ref().and_then(|p| p.tex_key);
-            let already_done = current == Some(want);
+            let already_done = self.pdf.as_ref().is_none_or(|p| p.is_current(want));
+            // Wait only when resizing a page that is already visible; show new pages at once.
+            let resizing = self.pdf.as_ref().is_some_and(|p| p.textures.contains_key(&want.0));
+            let debounce = if resizing { RENDER_DEBOUNCE } else { Duration::ZERO };
             let already_pending = self.render_pending == Some(want);
             if !already_done && !already_pending {
-                if self.render_want_since.elapsed() >= RENDER_DEBOUNCE {
-                    if self.render_rx.is_some() {
-                        // A stale render is still running; give it a little more time.
-                        if self.render_want_since.elapsed() >= RENDER_DEBOUNCE * 4 {
-                            self.render_rx = None;
-                            self.render_pending = None;
-                            self.start_render(&ctx, want);
-                        } else {
-                            ctx.request_repaint_after(Duration::from_millis(40));
-                        }
-                    } else {
+                if self.render_want_since.elapsed() >= debounce {
+                    // One page at a time; a finished render repaints and starts the next.
+                    if self.render_rx.is_none() {
                         self.start_render(&ctx, want);
                     }
                 } else {
@@ -1635,53 +1036,6 @@ impl eframe::App for App {
             }
         }
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.save_active();
-        save_config(&self.cfg);
-    }
-}
-
-fn apply_theme(ctx: &egui::Context, dark: bool) {
-    ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
-    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    if dark {
-        v.panel_fill = Color32::from_rgb(24, 26, 31);
-        v.window_fill = Color32::from_rgb(31, 34, 41);
-        v.extreme_bg_color = Color32::from_rgb(17, 19, 23);
-        v.faint_bg_color = Color32::from_rgb(34, 37, 45);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(48, 52, 62));
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(214, 218, 226));
-        v.widgets.inactive.bg_fill = Color32::from_rgb(48, 52, 63);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 44, 53);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(220, 223, 230));
-        v.widgets.hovered.bg_fill = Color32::from_rgb(62, 67, 82);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(54, 59, 72);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_HOVER);
-        v.widgets.active.bg_fill = ACCENT;
-        v.widgets.active.weak_bg_fill = ACCENT;
-        v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(236, 112, 52, 95);
-        v.selection.stroke = Stroke::new(1.0, Color32::from_rgb(255, 220, 200));
-        v.hyperlink_color = ACCENT;
-        v.window_stroke = Stroke::new(1.0, Color32::from_rgb(55, 60, 72));
-    } else {
-        v.panel_fill = Color32::from_rgb(247, 247, 249);
-        v.window_fill = Color32::WHITE;
-        v.extreme_bg_color = Color32::WHITE;
-        v.faint_bg_color = Color32::from_rgb(238, 239, 242);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(233, 234, 238);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(224, 226, 231);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-        v.widgets.active.bg_fill = ACCENT;
-        v.widgets.active.weak_bg_fill = ACCENT;
-        // egui also uses this color for all bold text, so it must be readable on white.
-        v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::from_rgb(28, 30, 36));
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(236, 112, 52, 70);
-        v.hyperlink_color = ACCENT;
-        v.window_stroke = Stroke::new(1.0, Color32::from_rgb(210, 212, 218));
-    }
-    ctx.set_visuals(v);
 }
 
 fn is_error_line(trimmed: &str) -> bool {
@@ -1740,7 +1094,7 @@ fn main() -> eframe::Result {
         println!("Usage: rustytex [FILE.tex | PROJECT_FOLDER] [--version] [--help]");
         println!();
         println!("Environment variables:");
-        println!("  TEXBIN   folder containing xelatex (default: TinyTeX, MiKTeX or TeX Live, found automatically)");
+        println!("  TEXBIN   folder containing xelatex (default: the included TeX, or an installed one)");
         return Ok(());
     }
     if let Some(bin) = find_texbin() {
@@ -1751,7 +1105,7 @@ fn main() -> eframe::Result {
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("rustyteX — Offline LaTeX Editor")
+            .with_title("rustyteX")
             // Lets Wayland desktops match the window to rustytex.desktop.
             .with_app_id("rustytex")
             .with_icon(
@@ -1766,7 +1120,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "rustyteX",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc, open)))),
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, load_config(), open)))),
     )
 }
 
@@ -1776,14 +1130,12 @@ mod tests {
     use crate::project::unique_dir;
 
     #[test]
-    fn bold_text_is_readable_in_both_themes() {
-        for dark in [true, false] {
-            let ctx = egui::Context::default();
-            apply_theme(&ctx, dark);
-            let v = ctx.global_style().visuals.clone();
-            let contrast = v.strong_text_color().intensity() - v.panel_fill.intensity();
-            assert!(contrast.abs() > 0.5, "dark={dark}, contrast {contrast}");
-        }
+    fn pages_form_one_column() {
+        let a4 = PageInfo { width: 595.0, height: 842.0 };
+        let slide = PageInfo { width: 400.0, height: 300.0 };
+        let (tops, height) = page_column(&[a4, slide, a4]);
+        assert_eq!(tops, [12.0, 866.0, 1178.0]);
+        assert_eq!(height, 2032.0);
     }
 
     #[test]

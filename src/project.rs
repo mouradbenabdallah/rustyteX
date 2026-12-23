@@ -1,6 +1,5 @@
 // Project files, templates, configuration and ZIP import/export on the local disk.
 
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -321,6 +320,7 @@ pub struct Config {
     pub recent: Vec<PathBuf>,
     pub dark: bool,
     pub font_size: f32,
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -330,9 +330,13 @@ impl Default for Config {
             recent: Vec::new(),
             dark: true,
             font_size: 14.0,
+            check_updates: true,
         }
     }
 }
+
+/// Line in the settings file that turns the update check off.
+const NO_UPDATES: &str = "no-update-check";
 
 pub fn config_path() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -362,9 +366,10 @@ pub fn load_config() -> Config {
             cfg.font_size = size.clamp(10.0, 28.0);
         }
     }
+    cfg.check_updates = !text.lines().any(|l| l.trim() == NO_UPDATES);
     let mut projs: Vec<PathBuf> = lines
         .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "-")
+        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES)
         .map(PathBuf::from)
         .collect();
     cfg.last_project = projs.first().cloned();
@@ -374,6 +379,10 @@ pub fn load_config() -> Config {
 }
 
 pub fn save_config(cfg: &Config) {
+    // Tests must not change the settings of the person running them.
+    if cfg!(test) {
+        return;
+    }
     let Some(path) = config_path() else {
         return;
     };
@@ -384,6 +393,10 @@ pub fn save_config(cfg: &Config) {
     out.push_str(if cfg.dark { "1" } else { "0" });
     out.push('\n');
     out.push_str(&format!("{:.1}\n", cfg.font_size));
+    if !cfg.check_updates {
+        out.push_str(NO_UPDATES);
+        out.push('\n');
+    }
     let mut paths: Vec<String> = Vec::new();
     if let Some(last) = &cfg.last_project {
         paths.push(last.to_string_lossy().into_owned());
@@ -423,7 +436,16 @@ pub fn default_workspace() -> PathBuf {
     std::env::temp_dir().join("rustyteX")
 }
 
-/// Creates the welcome project on first launch and returns its folder.
+/// A path for display, with the home folder written as `~`.
+pub fn short_path(path: &Path) -> String {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    match home.and_then(|h| path.strip_prefix(h).ok().map(|rest| Path::new("~").join(rest))) {
+        Some(short) => short.display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
+/// Creates the example project and returns its folder.
 pub fn ensure_welcome(workspace: &Path) -> PathBuf {
     let dir = unique_dir(workspace, "Welcome");
     let _ = fs::create_dir_all(&dir);
@@ -663,24 +685,6 @@ pub fn recent_add(recent: &mut Vec<PathBuf>, path: &Path) {
     recent.retain(|p| p != path && p.is_dir());
     recent.insert(0, path.to_path_buf());
     recent.truncate(8);
-}
-
-pub fn collapse_ancestors(rel: &str, collapsed: &HashSet<String>) -> bool {
-    let parts: Vec<&str> = rel.split('/').collect();
-    if parts.len() < 2 {
-        return false;
-    }
-    let mut prefix = String::new();
-    for (i, part) in parts.iter().enumerate().take(parts.len() - 1) {
-        if i > 0 {
-            prefix.push('/');
-        }
-        prefix.push_str(part);
-        if collapsed.contains(&prefix) {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]

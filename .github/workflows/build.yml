@@ -13,13 +13,30 @@ jobs:
     env:
       # Link the C runtime statically so no Visual C++ redistributable is needed.
       RUSTFLAGS: -C target-feature=+crt-static
+      TINYTEX_VERSION: v2026.12.04
+      TINYTEX_SHA256: 4637f6112755e605ff26c2144e64b3e2642148d9d294838e493ab812c047811b
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo test --release --locked
+      - name: Prepare the TeX that ships with the app
+        run: |
+          mkdir dist-tex && cd dist-tex
+          curl -sSfL --retry 3 -o tinytex.exe "https://github.com/rstudio/tinytex-releases/releases/download/$TINYTEX_VERSION/TinyTeX-windows-$TINYTEX_VERSION.exe"
+          echo "$TINYTEX_SHA256 *tinytex.exe" | sha256sum -c
+          ./tinytex.exe -y > /dev/null
+          rm tinytex.exe
+      - name: Add common LaTeX packages
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/dist-tex/TinyTeX/bin/windows;$env:PATH"
+          tlmgr update --self
+          tlmgr install collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
+          if ($LASTEXITCODE -ne 0) { throw 'tlmgr failed' }
+          Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
+      - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" cargo test --release --locked
       - run: cargo build --release --locked
       - run: cargo install cargo-about --locked --features cli
       - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
@@ -30,7 +47,11 @@ jobs:
           mkdir -p dist
           MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" packaging/windows.iss
           cp LICENSE LICENSE.txt
-          7z a "dist/rustyteX-$version-windows-x64-portable.zip" ./target/release/rustytex.exe ./LICENSE.txt ./THIRD-PARTY-LICENSES.html
+          app=portable/rustyteX
+          mkdir -p "$app/resources"
+          cp target/release/rustytex.exe LICENSE.txt THIRD-PARTY-LICENSES.html "$app"
+          cp -r dist-tex/TinyTeX "$app/resources/"
+          (cd portable && 7z a -bso0 "../dist/rustyteX-$version-windows-x64-portable.zip" rustyteX)
       - name: Install, check and uninstall
         shell: pwsh
         run: |
@@ -42,6 +63,11 @@ jobs:
           if ($command -notlike '*rustytex.exe*') { throw "Wrong file association: $command" }
           $p = Start-Process "$app/rustytex.exe" -ArgumentList '--version' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "rustytex.exe exited with $($p.ExitCode)" }
+          # Run the document tests with the TeX that was just installed.
+          $env:TEXBIN = "$app/resources/TinyTeX/bin/windows"
+          if (-not (Test-Path "$env:TEXBIN/xelatex.exe")) { throw 'TeX was not installed' }
+          cargo test --release --locked compile::
+          if ($LASTEXITCODE -ne 0) { throw 'The installed TeX does not work' }
           Start-Process "$app/unins000.exe" -ArgumentList '/VERYSILENT' -Wait
       - uses: actions/upload-artifact@v4
         with:

@@ -11,6 +11,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub struct CompileResult {
     pub ok: bool,
     pub status: i32,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub passes: u32,
     pub log: String,
     pub pdf: Option<Vec<u8>>,
@@ -32,7 +33,7 @@ fn exe_dir() -> Option<PathBuf> {
 }
 
 /// Prepares a command that does not flash a console window on Windows.
-fn quiet_command(program: &Path) -> Command {
+pub fn quiet_command(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(windows)]

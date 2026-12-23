@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0
+
+- The Windows installer and portable version now include TeX, so documents compile right after installation
+- New design with clear typography, LaTeX syntax colors, line numbers and a file tree
+- Welcome page to create a project, open a folder, import a ZIP or continue a recent project
+- Animated light and dark theme switch, and smooth motion throughout
+- Problems are listed under the editor; click one to jump to its line
+- The PDF preview is one continuous scroll instead of single pages, and keeps its place when you compile
+- A notification appears when a new version is available; it can be turned off under Help > About
+- TeX installed while rustyteX is running is found without a restart
+
 ## 2.0.0
 
 First public release.

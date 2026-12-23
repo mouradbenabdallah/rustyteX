@@ -1,6 +1,6 @@
 [package]
 name = "rustytex"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "Offline desktop LaTeX editor and compiler for Fedora Linux and Windows"
 license = "MIT"
@@ -24,6 +24,9 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", default-features = false }
 
 [package.metadata.generate-rpm]
 summary = "Offline LaTeX reader, editor and compiler"

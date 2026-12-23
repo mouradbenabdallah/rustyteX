@@ -18,39 +18,45 @@
 
 Open a `.tex` file, see the PDF next to the source, edit, and press Ctrl+Enter to rebuild.
 There is no account and no upload: your documents are ordinary files on your computer.
+TeX is included on Windows and installed automatically on Fedora.
 
 ## Features
 
 - **Opens what you have:** a single `.tex` file or a whole project folder, from the menu, by drag and drop, or from the command line
-- **PDF preview** with page navigation, zoom and export
+- **Continuous PDF preview:** scroll through the whole document, zoom, and keep your place when you recompile
 - **Citations and references** resolved automatically with BibTeX or Biber and repeated XeTeX runs
-- **Clear errors:** the file and line are shown above the editor, with the full log one click away
+- **Syntax colors and line numbers** in the editor
+- **Clear errors:** problems are listed under the editor; click one to jump to its line
 - **Autosave** while you type
 - **Templates** for reports, articles, homework, letters and resumes
+- **Welcome page** to start a project, open a folder, import a ZIP or continue a recent project
 - **ZIP import and export** to move projects between computers
-- **Light and dark themes**
+- **Light and dark themes** with an animated switch
+- **Update notifications** when a new version is released
 
-| Light theme | Errors |
-| --- | --- |
-| ![The light theme](docs/screenshot-light.png) | ![A LaTeX error shown with its file and line](docs/screenshot-error.png) |
+| Welcome page | Light theme | Errors |
+| --- | --- | --- |
+| ![The welcome page with recent projects](docs/screenshot-welcome.png) | ![The light theme](docs/screenshot-light.png) | ![A LaTeX error shown with its file and line](docs/screenshot-error.png) |
 
 ## Install
 
-rustyteX comes in two parts: the app, and a TeX installation that does the typesetting.
 Get the app from the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
 
 ### Windows 10 and 11
 
-1. Download and run the file ending in `windows-x64-setup.exe`. It is not code-signed, so
-   Windows may show a warning: choose *More info*, then *Run anyway*.
-2. Install TeX, for example [MiKTeX](https://miktex.org/download):
-
-   ```
-   winget install MiKTeX.MiKTeX
-   ```
+Download and run the file ending in `windows-x64-setup.exe`. TeX is included, so there is nothing
+else to install. The installer is not code-signed, so Windows may show a warning: choose
+*More info*, then *Run anyway*.
 
 To open files by double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
-If you prefer not to install anything, use the `portable.zip` instead.
+If you prefer not to install anything, unpack the `portable.zip` instead.
+
+The included TeX has the most common LaTeX packages. If a document needs another one
+(`File 'name.sty' not found`), add it in PowerShell:
+
+```
+& "$env:LOCALAPPDATA\Programs\rustyteX\resources\TinyTeX\bin\windows\tlmgr.bat" install name
+```
 
 ### Fedora
 
@@ -69,7 +75,7 @@ sudo dnf install texlive-scheme-medium
 ## Use
 
 ```
-rustytex                 # reopen the last project
+rustytex                 # show the welcome page
 rustytex paper.tex       # open and compile one document
 rustytex my-thesis/      # open a project folder
 ```
@@ -78,13 +84,21 @@ rustytex my-thesis/      # open a project folder
 | --- | --- |
 | Ctrl+Enter | Compile |
 | Ctrl+S | Save |
-| Ctrl+O | Open project folder |
+| Ctrl+N | New file |
+| Ctrl+O | Open folder |
+| Ctrl+W | Close project |
+| Ctrl+E | Export PDF |
+| Ctrl+B | Show or hide files |
+| Ctrl+L | Show or hide the log |
 
 If you open a `.tex` file directly, that file is compiled. If you open a folder, rustyteX compiles
 its `main.tex`, or the file you are editing if there is no `main.tex`.
 
-**"No TeX engine" in the status bar?** Install TeX as shown above and restart rustyteX. If `xelatex`
-is in an unusual place, set the `TEXBIN` environment variable to its folder.
+To use a different TeX installation, set the `TEXBIN` environment variable to the folder that
+contains `xelatex`.
+
+At startup, rustyteX asks GitHub for the latest version number and nothing else. To turn this
+off, open *Help > About rustyteX* and untick *Check for updates at startup*.
 
 ## Build from source
 
@@ -108,4 +122,8 @@ matching tag such as `v2.0.0`. GitHub Actions builds and uploads the packages.
 ## License
 
 [MIT](LICENSE). Release packages include the licenses of the bundled libraries.
-Built with [egui](https://github.com/emilk/egui) and [hayro](https://github.com/LaurenzV/hayro).
+The Windows packages also contain [TinyTeX](https://yihui.org/tinytex/), a TeX Live distribution whose
+programs and packages have their own free licenses; see `resources/TinyTeX`. Their source code is
+available from [TeX Live](https://tug.org/texlive/) and [CTAN](https://ctan.org).
+Built with [egui](https://github.com/emilk/egui) and [hayro](https://github.com/LaurenzV/hayro), and the fonts
+[Inter](https://rsms.me/inter/), [JetBrains Mono](https://www.jetbrains.com/lp/mono/) and [Phosphor](https://phosphoricons.com).

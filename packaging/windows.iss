@@ -22,13 +22,19 @@ UninstallDisplayIcon={app}\rustytex.exe
 OutputDir=..\dist
 OutputBaseFilename=rustyteX-{#AppVersion}-windows-x64-setup
 Compression=lzma2
+LZMANumBlockThreads=4
 SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
+; Replace the included TeX completely when updating, so old and new files are never mixed.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\resources\TinyTeX"
+
 [Files]
+Source: "..\dist-tex\TinyTeX\*"; DestDir: "{app}\resources\TinyTeX"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\target\release\rustytex.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-LICENSES.html"; DestDir: "{app}"; Flags: ignoreversion
@@ -43,6 +49,10 @@ Root: HKA; Subkey: "Software\Classes\.tex\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\rustyteX.tex"; ValueType: string; ValueData: "LaTeX document"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rustyteX.tex\DefaultIcon"; ValueType: string; ValueData: "{app}\rustytex.exe,0"
 Root: HKA; Subkey: "Software\Classes\rustyteX.tex\shell\open\command"; ValueType: string; ValueData: """{app}\rustytex.exe"" ""%1"""
+
+; TeX creates cache files and may have extra packages.
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\resources"
 
 [Run]
 Filename: "{app}\rustytex.exe"; Description: "{cm:LaunchProgram,rustyteX}"; Flags: nowait postinstall skipifsilent
