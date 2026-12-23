@@ -1197,6 +1197,35 @@ mod tests {
     }
 
     #[test]
+    fn app_rests_when_nothing_happens() {
+        let (dir, mut ui) = open_app("idle");
+        let delay = |ui: &Harness<App>| ui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        let settle = |ui: &mut Harness<App>| {
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(60));
+                ui.run_steps(10);
+            }
+        };
+        let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 5];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.state_mut().show_thumbs = true;
+        settle(&mut ui);
+        assert!(delay(&ui) > Duration::from_millis(50), "{:?}", ui.ctx.repaint_causes());
+
+        ui.state_mut().pdf.as_mut().unwrap().go_to_page(2);
+        settle(&mut ui);
+        ui.key_press(Key::F5);
+        ui.run_steps(3);
+        settle(&mut ui);
+        assert!(delay(&ui) > Duration::from_millis(50), "{:?}", ui.ctx.repaint_causes());
+        ui.key_press(Key::Escape);
+        settle(&mut ui);
+        assert_eq!(ui.state().pdf.as_ref().unwrap().page, 2, "it should start and end on the page being read");
+        assert!(delay(&ui) > Duration::from_millis(50), "{:?}", ui.ctx.repaint_causes());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn app_starts_on_the_welcome_page() {
         let cfg = Config { check_updates: false, last_project: Some(std::env::temp_dir()), ..Default::default() };
         assert!(App::new(&egui::Context::default(), cfg, None).project.is_none());
