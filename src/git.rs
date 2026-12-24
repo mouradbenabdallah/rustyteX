@@ -67,6 +67,15 @@ fn run(folder: &Path, args: &[&str]) -> Result<String, String> {
     Err(all.join("\n").trim().to_owned())
 }
 
+/// An address without the password that some people put into it.
+fn without_password(address: &str) -> String {
+    let hidden = address.split_once("://").filter(|(kind, _)| kind.starts_with("http")).and_then(|(kind, rest)| {
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        Some(format!("{kind}://{}/{path}", host.rsplit_once('@')?.1))
+    });
+    hidden.unwrap_or_else(|| address.to_owned())
+}
+
 pub fn state(folder: &Path) -> State {
     if run(folder, &["--version"]).is_err() {
         return State::NoGit;
@@ -75,7 +84,7 @@ pub fn state(folder: &Path) -> State {
         return State::NoRepository;
     };
     let mut status = parse_status(&text);
-    status.remote = run(folder, &["remote", "get-url", "origin"]).ok().map(|url| url.trim().to_owned());
+    status.remote = run(folder, &["remote", "get-url", "origin"]).ok().map(|url| without_password(url.trim()));
     status.merging = run(folder, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
     State::Ready(status)
 }
@@ -121,7 +130,10 @@ pub fn check_address(address: &str) -> Result<String, String> {
     let address = address.trim();
     let address = if address.starts_with("github.com/") { format!("https://{address}") } else { address.to_owned() };
     let example = "Enter an address such as https://github.com/name/project";
-    if address.contains(char::is_whitespace) {
+    // The last part becomes the name of a folder, so it must not lead to another place.
+    let name = name_of(&address);
+    let strange = |c: char| c.is_whitespace() || c.is_control() || "\\\"<>|*".contains(c);
+    if address.contains(strange) || name.is_empty() || name.starts_with(['.', '-']) || name.ends_with('.') {
         return Err(example.into());
     }
     if let Some(rest) = address.strip_prefix("https://") {
@@ -240,7 +252,12 @@ mod tests {
         for bad in ["", "https://me:secret@github.com/a/b", "--upload-pack=x", "ext::sh -c x", "https://github.com", "file:///c"] {
             assert!(check_address(bad).is_err(), "{bad}");
         }
+        for bad in [r"https://a.b/c/..\..\.ssh", "https://a.b/c/..", "https://a.b/c/.ssh", r"git@a.b:C:\x", "https://a.b/c/\u{1}x", "https://a.b/.git"] {
+            assert!(check_address(bad).is_err(), "{bad}");
+        }
         assert_eq!(name_of("https://github.com/a/my-thesis.git"), "my-thesis");
+        assert_eq!(without_password("https://me:secret@github.com/a/b"), "https://github.com/a/b");
+        assert_eq!(without_password("git@github.com:a/b"), "git@github.com:a/b");
         assert_eq!(name_of("git@github.com:a/b"), "b");
     }
 

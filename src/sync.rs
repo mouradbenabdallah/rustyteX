@@ -241,6 +241,10 @@ impl App {
         ui.label(semibold("2. Paste its address here"));
         ui.add_space(2.0);
         labeled(ui, "Address", "https://github.com/name/project", &mut self.git.address);
+        if let Some(project) = self.project.as_ref() {
+            let what = format!("Everything in the folder {} is uploaded.", project::short_path(&project.root));
+            ui.label(RichText::new(what).weak());
+        }
         let identified = self.identity_fields(ui);
         ui.horizontal(|ui| {
             if primary_button(ui, idle && identified, "Connect and upload").clicked() {
