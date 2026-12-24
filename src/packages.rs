@@ -109,6 +109,11 @@ fn run(program: &Path, args: &[&str], texbin: Option<&Path>) -> Result<(bool, St
             // Where tlmgr puts packages if the TeX folder is read-only.
             command.env("TEXMFHOME", tree.display().to_string().replace('\\', "/"));
         }
+        if cfg!(windows) || Path::new("/usr/bin/curl").exists() {
+            // If the server cannot prove who it is, tlmgr would try again with wget, which does not
+            // ask for a proof. Packages contain programs, so that must fail.
+            command.env("TEXLIVE_DOWNLOADER", "curl");
+        }
         if let Some(fonts) = personal_fonts().filter(|_| args.contains(&"--usermode")) {
             let fonts = fonts.display().to_string().replace('\\', "/");
             command.env("TEXMFVAR", &fonts).env("TEXMFCONFIG", &fonts);
