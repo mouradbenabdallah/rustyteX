@@ -1,6 +1,7 @@
 // Native XeTeX compilation for a project folder on disk.
 
 use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -316,16 +317,45 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) ->
 
 /// TeX logs may contain bytes that are not valid UTF-8; never drop the log because of them.
 fn read_lossy(path: &Path) -> String {
-    fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    const LONGEST: u64 = 16 << 20;
+    let read = || {
+        let mut file = File::open(path)?;
+        // The error is at the end of a log.
+        let start = file.metadata()?.len().saturating_sub(LONGEST);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(LONGEST).read_to_end(&mut bytes)?;
+        std::io::Result::Ok(bytes)
+    };
+    read().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-/// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it timed out.
+/// Whether the document wrote more than any real one does. A mistake such as an endless loop could
+/// otherwise fill the disk, and the memory when the files are read.
+fn too_much(folder: &Path) -> bool {
+    const LARGEST: u64 = 500 << 20;
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    // Asks the file itself, because Windows updates the size in the folder late.
+    files.filter_map(|e| fs::metadata(e.path()).ok()).map(|m| m.len()).sum::<u64>() > LARGEST
+}
+
+/// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it was stopped.
 pub fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
+    wait_watching(child, None)
+}
+
+/// Also stops the child if it writes too much into the folder.
+fn wait_watching(child: &mut Child, folder: Option<&Path>) -> (Option<i32>, bool) {
     let start = Instant::now();
+    let mut looked = start;
     loop {
+        let full = looked.elapsed() > Duration::from_millis(500) && {
+            looked = Instant::now();
+            folder.is_some_and(too_much)
+        };
         match child.try_wait() {
             Ok(Some(status)) => return (status.code(), false),
-            Ok(None) if start.elapsed() > TIMEOUT => {
+            Ok(None) if full || start.elapsed() > TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return (None, true);
@@ -369,10 +399,10 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
         Ok(c) => c,
         Err(e) => return (None, format!("Failed to start xelatex: {e}"), false),
     };
-    let (code, timed_out) = wait_with_timeout(&mut child);
+    let (code, timed_out) = wait_watching(&mut child, Some(out_dir));
     let mut log = read_lossy(log_path);
     if timed_out {
-        log.push_str("\nCompilation timed out.\n");
+        log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
     }
     (code, log, timed_out)
 }
@@ -641,6 +671,21 @@ mod tests {
             assert!(!result.ok && result.log.contains(name) && result.passes == 0, "{}", result.log);
             fs::remove_file(dir.join(name)).unwrap();
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notices_when_the_folder_fills_up() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-full");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("__run.log");
+        let file = File::create(&log).unwrap();
+        file.set_len(400 << 20).unwrap();
+        assert!(!too_much(&dir));
+        assert_eq!(read_lossy(&log).len(), 16 << 20);
+        file.set_len(600 << 20).unwrap();
+        assert!(too_much(&dir));
+        drop(file);
         let _ = fs::remove_dir_all(&dir);
     }
 
