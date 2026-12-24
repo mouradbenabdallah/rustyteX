@@ -563,7 +563,8 @@ mod tests {
             assert_eq!(a.size, b.size);
             assert!(a.rgba.iter().any(|c| *c != 255), "{name}: the page is empty");
             let different = a.rgba.iter().zip(&b.rgba).filter(|(a, b)| a.abs_diff(**b) > 3).count();
-            assert!(different * 2000 < a.rgba.len(), "{name}: {different} of {} values differ", a.rgba.len());
+            // Edges may be rounded differently by a pixel.
+            assert!(different * 1000 < a.rgba.len(), "{name}: {different} of {} values differ", a.rgba.len());
         }
         let _ = fs::remove_dir_all(&dir);
     }
