@@ -1036,31 +1036,32 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
+            let began = Instant::now();
             let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
             if stop.requested() {
                 return;
             }
             folder.shared = shared;
             folder.partial = partial;
-            let show = |document, sync, took| {
-                let _ = tx.send(News::Pages(document, sync, took));
-                ctx2.request_repaint();
+            let (news, ctx3) = (tx.clone(), ctx2.clone());
+            let show = move |document, sync, took| {
+                let _ = news.send(News::Pages(document, sync, took));
+                ctx3.request_repaint();
             };
-            let began = Instant::now();
             if let Some((document, sync)) = folder.open(&project_root, &root_file) {
                 show(document, Some(sync), None);
             }
-            if let Some((document, sync)) = folder.draft(&project_root, &root_file, &texbin, &stop) {
-                show(document, Some(sync), Some(began.elapsed()));
-            }
-            let (early, ctx3) = (tx.clone(), ctx2.clone());
+            let files = chapters::files(&project_root);
+            // The chapter that changed appears first. All pages are made at the same time.
+            let chapter = show.clone();
+            folder.begin_draft(&project_root, &root_file, &files, &texbin, &stop, move |document, sync| {
+                chapter(document, Some(sync), Some(began.elapsed()));
+            });
             folder.early = Some(Box::new(move |pdf, sync| {
                 if let Ok(document) = Document::open(pdf) {
-                    let _ = early.send(News::Pages(document, sync, None));
-                    ctx3.request_repaint();
+                    show(document, sync, None);
                 }
             }));
-            let files = chapters::files(&project_root);
             let mut result = compile_in(&mut folder, &project_root, &root_file, &texbin, &stop);
             let ok = result.ok;
             let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
@@ -1069,6 +1070,8 @@ impl App {
             if let (true, Some(Ok(document))) = (ok, &document) {
                 folder.remember(document.clone(), result.sync.as_ref(), files, result.elapsed_ms);
             }
+            // What people wait for, from the start.
+            result.elapsed_ms = began.elapsed().as_millis();
             let _ = tx.send(News::Done(Box::new((result, found, document))));
             ctx2.request_repaint();
             if ok {

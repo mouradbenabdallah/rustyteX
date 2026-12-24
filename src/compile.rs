@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::chapters::{self, Base};
@@ -542,7 +543,9 @@ pub struct BuildFolder {
     /// Lets XeTeX start after the preamble.
     preamble: Option<Preamble>,
     /// The last complete document, for compiling only a chapter of it.
-    base: Option<Base>,
+    base: Option<Arc<Base>>,
+    /// The chapter that is compiled while the complete document is, too.
+    drafting: Option<JoinHandle<Drafted>>,
     /// Drafts did not work for this document.
     no_drafts: bool,
     /// How often a draft failed that the complete document did not agree with.
@@ -556,6 +559,20 @@ pub struct BuildFolder {
 
 pub type Early = Box<dyn FnOnce(Vec<u8>, Option<SyncTex>) + Send>;
 
+/// What comes back from the thread that compiled a chapter. The pictures were lent to it.
+struct Drafted {
+    pictures: Pictures,
+    end: DraftEnd,
+}
+
+enum DraftEnd {
+    Shown,
+    Stopped,
+    Failed,
+    /// Something in the other chapters changes how this one looks.
+    Unusable,
+}
+
 /// Next to the folder of the last compilation: what the last successful one made.
 const LAST: [&str; 3] = ["last.pdf", "last.synctex", "last.parts"];
 
@@ -567,7 +584,7 @@ impl BuildFolder {
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
-        Self { path, document: None, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None, base: None, no_drafts: false, failed_drafts: (false, 0), home: None, place: None, early: None }
+        Self { path, document: None, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None, base: None, drafting: None, no_drafts: false, failed_drafts: (false, 0), home: None, place: None, early: None }
     }
 
     /// Keeps the results for the next start of the program.
@@ -643,7 +660,7 @@ impl BuildFolder {
         let [pdf, sync, record] = LAST.map(|name| self.path.with_file_name(name));
         let document = Document::open(fs::read(pdf).ok()?).ok()?;
         let sync = SyncTex::parse(&String::from_utf8_lossy(&fs::read(sync).ok()?), project);
-        self.base = Some(Base { document, sync: Arc::new(sync), files, record: fs::read_to_string(record).ok(), took });
+        self.base = Some(Arc::new(Base { document, sync: Arc::new(sync), files, record: fs::read_to_string(record).ok(), took }));
         self.bibliography = fs::read(self.path.with_file_name("last.bib")).ok();
         Some(())
     }
@@ -671,7 +688,7 @@ impl BuildFolder {
         if self.made_for.as_ref().is_some_and(|(p, r)| p == project && r == root) {
             self.preamble = Preamble::prepare(self.preamble.take(), &self.preamble_folder(), &self.path, project, root, texbin, stop);
             let usable = self.preamble.as_ref().is_some_and(|p| p.format(project, root, texbin).is_some());
-            if let Some(base) = self.base.as_mut().filter(|b| usable && b.record.is_none()) {
+            if let Some(base) = self.base.as_mut().and_then(Arc::get_mut).filter(|b| usable && b.record.is_none()) {
                 // The run that checked the saved preamble gave the same pages.
                 base.record = fs::read_to_string(self.path.with_extension("preamble").join(chapters::RECORD)).ok();
                 self.keep_record();
@@ -688,18 +705,21 @@ impl BuildFolder {
             self.failed_drafts = (false, self.failed_drafts.1 + 1);
             self.no_drafts |= self.failed_drafts.1 > 1;
         }
-        self.base = sync.map(|sync| Base { document, sync: Arc::new(sync.clone()), files, record, took });
-        let (Some(_), Some(base), Some((_, root))) = (&self.place, &self.base, &self.made_for) else {
+        self.base = sync.map(|sync| Arc::new(Base { document, sync: Arc::new(sync.clone()), files, record, took }));
+        let (Some(place), Some(_), Some((_, root))) = (&self.place, &self.base, &self.made_for) else {
             return;
         };
-        if let Some(place) = &self.place {
-            place.forget();
-        }
+        place.forget();
         let job = root.file_stem().unwrap_or_default().to_string_lossy();
-        let write = |name: &str, bytes: &[u8]| fs::write(self.path.with_file_name(name), bytes);
-        let written = write(LAST[0], &base.document.bytes)
-            .and_then(|()| fs::copy(self.path.join(format!("{job}.synctex")), self.path.with_file_name(LAST[1])))
-            .and_then(|_| write("last.bib", self.bibliography.as_deref().unwrap_or_default()));
+        // They were just made, and moving them takes no time, however long the document is.
+        let take = |kind: &str, name: &str| {
+            let (from, to) = (self.path.join(format!("{job}.{kind}")), self.path.with_file_name(name));
+            fs::rename(&from, &to).or_else(|_| fs::copy(&from, &to).map(|_| ()))
+        };
+        let bibliography = self.bibliography.as_deref().unwrap_or_default();
+        let written = take("pdf", LAST[0])
+            .and_then(|()| take("synctex", LAST[1]))
+            .and_then(|()| fs::write(self.path.with_file_name("last.bib"), bibliography));
         self.keep_record();
         if written.is_ok() {
             self.save();
@@ -715,14 +735,18 @@ impl BuildFolder {
         };
     }
 
-    /// Compiles only the chapter that changed. None if that is not possible, or not worth it.
-    pub fn draft(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> Option<(Document, SyncTex)> {
+    /// Compiles only the chapter that changed, in the background, and shows the document with it.
+    /// None if that is not possible, or not worth it. The complete document can be compiled at the
+    /// same time. `files` are those of the project as they are now.
+    pub fn begin_draft(
+        &mut self, project: &Path, root: &Path, files: &chapters::Files, texbin: &Path, stop: &Stop, show: impl FnOnce(Document, SyncTex) + Send + 'static,
+    ) -> Option<()> {
         const FAST: u128 = 500;
         if self.no_drafts || self.made_for.as_ref() != Some(&(project.to_owned(), root.to_owned())) || program_in(project).is_some() {
             return None;
         }
-        let base = self.base.as_ref().filter(|b| b.took > FAST)?;
-        let plan = base.plan(&chapters::files(project))?;
+        let base = self.base.clone().filter(|b| b.took > FAST)?;
+        let plan = base.plan(files)?;
         let format = self.preamble.as_ref()?.format(project, root, texbin)?;
         let folder = chapters::folder(&self.path);
         fs::create_dir_all(&folder).ok()?;
@@ -731,22 +755,66 @@ impl BuildFolder {
         fs::write(folder.join(chapters::DRAFT), &plan.code).ok()?;
         let job = root.file_stem()?.to_string_lossy().into_owned();
         let relative = PathBuf::from(root.strip_prefix(project).ok()?.to_string_lossy().replace('\\', "/"));
-        let how = How { format: Some(&format), shared: self.shared, partial: false };
-        let (code, _, _) = run_xelatex(texbin, project, &folder, &relative, &folder.join("__run.log"), &how, stop);
-        if code != Some(0) || stop.requested() {
-            self.failed_drafts.0 = !stop.requested();
-            return None;
-        }
-        self.failed_drafts.0 = false;
-        let Some(skipped) = plan.skipped(&fs::read_to_string(folder.join(chapters::RECORD)).ok()?) else {
-            // Something in the other chapters changes how this one looks.
-            self.no_drafts = true;
-            return None;
+        let (project, texbin, stop) = (project.to_owned(), texbin.to_owned(), stop.clone());
+        let (shared, plain) = (self.shared, self.plain_pictures);
+        let mut pictures = std::mem::take(&mut self.pictures);
+        let work = move |pictures: &mut Pictures| {
+            let how = How { format: Some(&format), shared, partial: false };
+            let (code, _, _) = run_xelatex(&texbin, &project, &folder, &relative, &folder.join("__run.log"), &how, &stop);
+            if stop.requested() {
+                return Err(DraftEnd::Stopped);
+            }
+            if code != Some(0) {
+                return Err(DraftEnd::Failed);
+            }
+            let record = fs::read_to_string(folder.join(chapters::RECORD)).map_err(|_| DraftEnd::Stopped)?;
+            let skipped = plan.skipped(&record).ok_or(DraftEnd::Unusable)?;
+            let made = write_pdf(&texbin, &project, &folder, &job, (!plain).then_some(pictures), skipped).ok();
+            let pages = made.and_then(|()| result_files(&folder, &job, &project)).and_then(|(pdf, sync)| Some((Document::open(pdf).ok()?, sync)));
+            let (pages, sync) = pages.ok_or(DraftEnd::Stopped)?;
+            Ok(base.with(&plan, pages, sync, skipped))
         };
-        let pictures = (!self.plain_pictures).then_some(&mut self.pictures);
-        write_pdf(texbin, project, &folder, &job, pictures, skipped).ok()?;
-        let (pdf, sync) = result_files(&folder, &job, project)?;
-        Some(self.base.as_ref()?.with(&plan, Document::open(pdf).ok()?, sync, skipped))
+        self.drafting = Some(std::thread::spawn(move || {
+            let end = match work(&mut pictures) {
+                Ok((document, sync)) => {
+                    show(document, sync);
+                    DraftEnd::Shown
+                }
+                Err(end) => end,
+            };
+            Drafted { pictures, end }
+        }));
+        Some(())
+    }
+
+    /// Waits for the chapter, which takes less time than the document, and takes the pictures back.
+    fn finish_draft(&mut self) {
+        let Some(drafting) = self.drafting.take() else {
+            return;
+        };
+        match drafting.join() {
+            Ok(Drafted { pictures, end }) => {
+                self.pictures = pictures;
+                self.failed_drafts.0 = matches!(end, DraftEnd::Failed);
+                self.no_drafts |= matches!(end, DraftEnd::Unusable);
+            }
+            Err(_) => {
+                self.pictures = Pictures::new(self.path.with_extension("pictures"));
+                self.pictures.keep = self.place.is_some();
+                self.no_drafts = true;
+            }
+        }
+    }
+
+    /// The document with only the changed chapter compiled again.
+    #[cfg(test)]
+    fn draft(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> Option<(Document, SyncTex)> {
+        let (to, from) = std::sync::mpsc::channel();
+        self.begin_draft(project, root, &chapters::files(project), texbin, stop, move |document, sync| {
+            let _ = to.send((document, sync));
+        })?;
+        self.finish_draft();
+        from.try_recv().ok()
     }
 }
 
@@ -839,6 +907,7 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         folder.clear();
         result = compile_once(folder, false, project, root, texbin, None, stop);
     }
+    folder.finish_draft();
     if result.ok {
         folder.made_for = document;
     } else if folder.made_for.is_none() {
@@ -887,7 +956,7 @@ fn compile_once(
     let mut passes = 0;
     let mut last_log = String::new();
     let mut last_status = -1;
-    let mut early: Option<std::thread::JoinHandle<Pictures>> = None;
+    let mut early: Option<JoinHandle<Pictures>> = None;
     let mut success = false;
     let mut bib_log = known.then(|| read_lossy(&bib_record)).filter(|l| !l.is_empty()).map(|l| format!("\n--- bibliography ---\n{l}"));
     for pass in 1..=MAX_PASSES {
@@ -924,6 +993,7 @@ fn compile_once(
         }
     }
     folder.early = None;
+    folder.finish_draft();
     if let Some(early) = early {
         folder.pictures = early.join().unwrap_or_else(|_| Pictures::new(folder.path.with_extension("pictures")));
         folder.pictures.keep = folder.place.is_some();
@@ -968,7 +1038,7 @@ fn compile_once(
 }
 
 /// Makes a PDF of the pages so far, while LaTeX goes on with the next run.
-fn show_early(folder: &mut BuildFolder, texbin: &Path, project: &Path, job: &str, show: Early) -> Option<std::thread::JoinHandle<Pictures>> {
+fn show_early(folder: &mut BuildFolder, texbin: &Path, project: &Path, job: &str, show: Early) -> Option<JoinHandle<Pictures>> {
     let own = folder.path.with_extension("early");
     fs::create_dir_all(&own).ok()?;
     for kind in ["xdv", "synctex"] {
@@ -1550,6 +1620,167 @@ mod tests {
             }
             full(&mut folder);
         }
+    }
+
+    /// A report like those that students write: every second page has a picture, and there are tables,
+    /// formulas, a table of contents and sources. `blocks` is its length.
+    fn write_report(dir: &Path, blocks: usize) -> usize {
+        const WORDS: &str = "analysis approach between build chapter choice compare complete computer data design detail develop different \
+            document each engine example explain feature figure follow general given implementation important improve information interface into \
+            language learning level list main method model module need number object order part plan platform present problem process program \
+            project quality question reason report require result school section server service simple solution stage student study support \
+            system table teacher test text their theory time together tool university update user value version week which while work write";
+        let words: Vec<&str> = WORDS.split_whitespace().collect();
+        let mut state = 7u32;
+        let mut dice = move |below: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as usize % below
+        };
+        fs::create_dir_all(dir.join("images")).unwrap();
+        fs::create_dir_all(dir.join("chapters")).unwrap();
+        let (mut chapters, mut pictures) = (Vec::<String>::new(), 0);
+        for block in 0..blocks {
+            if block % 18 == 0 {
+                let n = chapters.len() + 1;
+                chapters.push(format!("\\chapter{{Part number {n}}}\\label{{chapter{n}}}\n"));
+            }
+            let mut sentence = |length: usize| {
+                let text = (0..length + dice(9)).map(|_| words[dice(words.len())]).collect::<Vec<_>>().join(" ");
+                format!("{}{}. ", text[..1].to_uppercase(), &text[1..])
+            };
+            let mut text = String::new();
+            if block % 6 == 0 {
+                text += &format!("\\section{{Step {block}}}\\label{{step{block}}}\n");
+            }
+            text += &(0..6).map(|_| sentence(9)).collect::<String>();
+            text += &format!("See chapter~\\ref{{chapter1}} and \\cite{{source{}}}.\n\n", block % 20);
+            text += &(0..4).map(|_| sentence(9)).collect::<String>();
+            text += "\n\n";
+            match block % 4 {
+                0 | 2 => {
+                    pictures += 1;
+                    let name = draw_picture(dir, pictures);
+                    text += &format!("\\begin{{figure}}[htbp]\\centering\\includegraphics[width=.7\\textwidth]{{images/{name}}}\\caption{{{}}}\\end{{figure}}\n", sentence(4));
+                }
+                1 => text += "\\begin{equation}\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt\\pi}{2}\\end{equation}\n",
+                _ => {
+                    let rows: String = (0..5).map(|row| format!("Row {row} & {} & {}\\\\\n", row * 3 + block, words[(row * 7 + block) % words.len()])).collect();
+                    text += &format!("\\begin{{table}}[htbp]\\centering\\begin{{tabular}}{{lrl}}\\toprule Name & Number & Word\\\\\\midrule {rows}\\bottomrule\\end{{tabular}}\\caption{{{}}}\\end{{table}}\n", sentence(4));
+                }
+            }
+            *chapters.last_mut().unwrap() += &text;
+        }
+        let parts: String = (0..chapters.len()).map(|i| format!("\\include{{chapters/{:02}}}\n", i + 1)).collect();
+        for (i, text) in chapters.iter().enumerate() {
+            fs::write(dir.join(format!("chapters/{:02}.tex", i + 1)), text).unwrap();
+        }
+        let sources: String = (0..20).map(|i| format!("@book{{source{i}, author={{Name, First{i}}}, title={{Book {i}}}, publisher={{House}}, year={{{}}}}}\n", 2000 + i)).collect();
+        fs::write(dir.join("sources.bib"), sources).unwrap();
+        let main = format!(
+            "\\documentclass[12pt,a4paper]{{report}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage{{graphicx,amsmath,booktabs,xcolor,fancyhdr,caption}}\n\
+             \\usepackage[colorlinks]{{hyperref}}\n\\pagestyle{{fancy}}\n\\title{{A long report}}\\author{{A student}}\n\\begin{{document}}\n\\maketitle\n\\tableofcontents\n\\listoffigures\n\
+             {parts}\\bibliographystyle{{plain}}\n\\bibliography{{sources}}\n\\end{{document}}\n"
+        );
+        fs::write(dir.join("main.tex"), main).unwrap();
+        pictures
+    }
+
+    /// Two of three look like a picture of a screen, and one like a photo.
+    fn draw_picture(dir: &Path, number: usize) -> String {
+        let seed = number as u32 * 2_654_435;
+        let noise = |x: u32, y: u32| (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ seed).wrapping_mul(1_274_126_177) >> 24;
+        let name = if number % 3 == 0 { format!("photo{number:03}.jpg") } else { format!("screen{number:03}.png") };
+        let picture = if number % 3 == 0 {
+            image::RgbImage::from_fn(1600, 1000, |x, y| {
+                let wave = |k: u32| ((f64::from(x * k + seed % 700) / 210.0).sin() * 50.0 + (f64::from(y * k) / 160.0).cos() * 50.0 + 110.0) as u32;
+                image::Rgb([1, 2, 3].map(|k| (wave(k) + noise(x, y) / 9).min(255) as u8))
+            })
+        } else {
+            image::RgbImage::from_fn(1366, 768, |x, y| {
+                let (column, row) = (x / 171, y / 24);
+                let letters = y % 24 > 8 && y % 24 < 19 && x % 171 > 12 && x % 171 < 40 + noise(column, row) / 2 && noise(x / 2, y / 2) > 110;
+                let shade = noise(column / 2, row / 8) / 12;
+                if letters { image::Rgb([40, 44, 52]) } else if y < 40 { image::Rgb([200, 90, 30]) } else { image::Rgb([(250 - shade) as u8, (248 - shade / 2) as u8, 246]) }
+            })
+        };
+        picture.save(dir.join("images").join(&name)).unwrap();
+        name
+    }
+
+    /// The times in the README: `cargo test --release times_reports -- --ignored --nocapture`.
+    /// RUSTYTEX_BLOCKS sets other lengths.
+    #[test]
+    #[ignore]
+    fn times_reports() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-times");
+        let lengths = std::env::var("RUSTYTEX_BLOCKS").unwrap_or_else(|_| "80,166,342".into());
+        for blocks in lengths.split(',').map(|b| b.parse::<usize>().unwrap()) {
+            let dir = base.join(blocks.to_string());
+            fs::create_dir_all(&dir).unwrap();
+            let pictures = write_report(&dir, blocks);
+            let (main, stop) = (dir.join("main.tex"), Stop::default());
+            // Files that are still changing are not trusted.
+            std::thread::sleep(Duration::from_millis(50));
+            // One compilation as in the program: the time until the first pages, and until all of them.
+            let compile = |folder: &mut BuildFolder| {
+                let began = Instant::now();
+                let (to, first) = std::sync::mpsc::channel();
+                let files = chapters::files(&dir);
+                let early = to.clone();
+                folder.begin_draft(&dir, &main, &files, &texbin, &stop, move |_, _| to.send(began.elapsed()).unwrap());
+                folder.early = Some(Box::new(move |pdf, _| {
+                    Document::open(pdf).unwrap();
+                    early.send(began.elapsed()).unwrap();
+                }));
+                let result = compile_in(folder, &dir, &main, &texbin, &stop);
+                assert!(result.ok, "{}", result.log);
+                let document = Document::open(result.pdf.unwrap()).unwrap();
+                let pages = document.pages.len();
+                let kept = Instant::now();
+                folder.remember(document, result.sync.as_ref(), files, result.elapsed_ms);
+                (first.try_recv().ok(), began.elapsed(), pages, kept.elapsed())
+            };
+            let mut folder = BuildFolder::lasting(base.join("home"));
+            let (first, all, pages, _) = compile(&mut folder);
+            println!("{pages} pages, {pictures} pictures, {blocks} blocks");
+            println!("  first time: pages after {first:.2?}, all after {all:.2?}");
+            folder.prepare(&dir, &main, &texbin, &stop);
+            // Another word in a sentence, in chapters from the whole report.
+            let count = fs::read_dir(dir.join("chapters")).unwrap().count();
+            let (mut firsts, mut alls, mut keeping, mut alone) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for round in 0..8 {
+                let file = dir.join(format!("chapters/{:02}.tex", 1 + (round * 3 + 1) % count));
+                let text = fs::read_to_string(&file).unwrap();
+                fs::write(&file, text.replacen(". ", &format!(" now{round}. "), 1)).unwrap();
+                let (first, all, _, kept) = compile(&mut folder);
+                folder.prepare(&dir, &main, &texbin, &stop);
+                firsts.extend(first);
+                alls.push(all);
+                keeping.push(kept);
+                // The same with XeLaTeX alone: one run, with the notes of the last one.
+                if round % 3 == 0 {
+                    let own = base.join("alone").join(blocks.to_string());
+                    fs::create_dir_all(own.join("chapters")).unwrap();
+                    crate::preamble::copy_notes(&own, &folder.path).unwrap();
+                    let mut command = tex_command(&texbin.join(xelatex_name()), &texbin);
+                    command.args(["-interaction=nonstopmode", "-synctex=1"]).arg(format!("-output-directory={}", own.display())).arg("main.tex").current_dir(&dir);
+                    let began = Instant::now();
+                    let (code, log, _) = run_tex(command, &own.join("run.log"), &stop);
+                    assert!(code == Some(0), "{log}");
+                    alone.push(began.elapsed());
+                }
+            }
+            let median = |times: &mut Vec<Duration>| {
+                times.sort();
+                times.get(times.len() / 2).copied().unwrap_or_default()
+            };
+            println!("  after a change: chapter {:.2?} ({} of 8), all {:.2?}, of it keeping {:.2?}; XeLaTeX alone {:.2?}", median(&mut firsts), firsts.len(), median(&mut alls), median(&mut keeping), median(&mut alone));
+            println!("    chapter {firsts:.2?}\n    all {alls:.2?}\n    alone {alone:.2?}");
+        }
+        let _ = fs::remove_dir_all(base);
     }
 
     fn compile_files(tag: &str, files: &[(&str, &str)], root: &str) -> Option<CompileResult> {
