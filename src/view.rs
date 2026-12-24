@@ -1426,6 +1426,43 @@ mod tests {
     }
 
     #[test]
+    fn outdated_compilations_are_stopped() {
+        if find_texbin().is_none() {
+            return;
+        }
+        let (dir, mut ui) = open_app("outdated");
+        let wait = |ui: &mut Harness<App>, done: &dyn Fn(&App) -> bool| {
+            let start = Instant::now();
+            while !done(ui.state()) && start.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(20));
+                ui.run_steps(1);
+            }
+            assert!(done(ui.state()), "timed out: {:?}", ui.state().errors);
+        };
+        let document = |text: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
+        let endless = document("\\def\\x{\\x}\\x");
+        // While typing, the new text replaces a compilation that has just begun.
+        ui.state_mut().cfg.live_preview = true;
+        write(&mut ui, &endless);
+        wait(&mut ui, &|app| app.compile_rx.is_some());
+        ui.state_mut().compile_took = Duration::from_secs(1000);
+        write(&mut ui, &document("One"));
+        wait(&mut ui, &|app| app.pdf.is_some());
+        // The button compiles the current text, even if it was not saved yet.
+        ui.state_mut().cfg.live_preview = false;
+        ui.state_mut().pdf = None;
+        write(&mut ui, &endless);
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+        ui.run_steps(2);
+        assert!(ui.state().compile_rx.is_some());
+        write(&mut ui, &document("Two"));
+        ui.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+        wait(&mut ui, &|app| app.pdf.is_some());
+        assert!(ui.state().errors.is_empty() && !ui.state().quiet);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn app_rests_when_nothing_happens() {
         let (dir, mut ui) = open_app("idle");
         let delay = |ui: &Harness<App>| ui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;

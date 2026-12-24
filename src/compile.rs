@@ -4,12 +4,29 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::preamble::Preamble;
 use crate::synctex::SyncTex;
 
 pub const MAX_PASSES: u32 = 4;
 const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Tells a compilation in another thread that nobody needs its result anymore.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn request(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 pub struct CompileResult {
     pub ok: bool,
@@ -289,7 +306,7 @@ fn fonts_in(report: &str) -> Vec<String> {
 
 /// Runs BibTeX or Biber when the first pass shows that the document needs it.
 /// Returns the tool's output, or None if the document has no bibliography.
-fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Option<String> {
+fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, stop: &Stop) -> Option<String> {
     let tool = if out_dir.join(format!("{job}.bcf")).is_file() {
         "biber"
     } else {
@@ -321,7 +338,7 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) ->
             .stdout(out)
             .stderr(err)
             .spawn()?;
-        Ok(wait_with_timeout(&mut child))
+        Ok(wait_or_stop(&mut child, None, stop))
     });
     let mut log = format!("\n--- {tool} ---\n");
     log.push_str(&read_lossy(&log_path));
@@ -359,11 +376,11 @@ fn too_much(folder: &Path) -> bool {
 
 /// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it was stopped.
 pub fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
-    wait_watching(child, None)
+    wait_or_stop(child, None, &Stop::default())
 }
 
-/// Also stops the child if it writes too much into the folder.
-fn wait_watching(child: &mut Child, folder: Option<&Path>) -> (Option<i32>, bool) {
+/// The same, but also stops the child when asked to, or if it writes too much into the folder.
+fn wait_or_stop(child: &mut Child, folder: Option<&Path>, stop: &Stop) -> (Option<i32>, bool) {
     let start = Instant::now();
     let mut looked = start;
     loop {
@@ -373,52 +390,30 @@ fn wait_watching(child: &mut Child, folder: Option<&Path>) -> (Option<i32>, bool
         };
         match child.try_wait() {
             Ok(Some(status)) => return (status.code(), false),
-            Ok(None) if full || start.elapsed() > TIMEOUT => {
+            Ok(None) if full || start.elapsed() > TIMEOUT || stop.requested() => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return (None, true);
+                return (None, !stop.requested());
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(_) => return (None, false),
         }
     }
 }
 
-fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path, shared: bool) -> (Option<i32>, String, bool) {
-    let out_file = match File::create(log_path) {
-        Ok(f) => f,
-        Err(e) => return (None, format!("Could not create log file: {e}"), false),
-    };
-    let err_file = match out_file.try_clone() {
-        Ok(f) => f,
-        Err(e) => return (None, format!("Could not open log file: {e}"), false),
-    };
-    let output_arg = format!("-output-directory={}", out_dir.display());
-    let mut child = match tex_command(&texbin.join(xelatex_name()), texbin)
-        .args([
-            // The PDF is written once, after the last run.
-            "-no-pdf",
-            "-interaction=nonstopmode",
-            "-halt-on-error",
-            "-file-line-error",
-            // A negative value writes the data uncompressed.
-            "-synctex=-1",
-            &output_arg,
-        ])
-        .args(shared.then_some("-no-shell-escape"))
-        .arg(root_rel)
-        .current_dir(project)
+/// Runs a TeX program to its end. Returns its exit code, its output and whether it timed out.
+pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i32>, String, bool) {
+    let start = || {
+        let out = File::create(log_path)?;
+        let err = out.try_clone()?;
         // Otherwise TeX breaks messages in the middle of file names.
-        .env("max_print_line", "10000")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out_file))
-        .stderr(Stdio::from(err_file))
-        .spawn()
-    {
+        command.env("max_print_line", "10000").stdin(Stdio::null()).stdout(out).stderr(err).spawn()
+    };
+    let mut child = match { start }() {
         Ok(c) => c,
         Err(e) => return (None, format!("Failed to start xelatex: {e}"), false),
     };
-    let (code, timed_out) = wait_watching(&mut child, Some(out_dir));
+    let (code, timed_out) = wait_or_stop(&mut child, log_path.parent(), stop);
     let mut log = read_lossy(log_path);
     if timed_out {
         log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
@@ -426,8 +421,38 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
     (code, log, timed_out)
 }
 
+#[derive(Default)]
+pub struct How<'a> {
+    /// A saved preamble.
+    pub format: Option<&'a Path>,
+    /// Others can change the document, so it must not start programs.
+    pub shared: bool,
+    /// Go on after mistakes, to show as much of the document as possible.
+    pub partial: bool,
+}
 
-fn mirror_dirs(project: &Path, out_dir: &Path, rel: &Path, depth: usize) {
+pub fn run_xelatex(
+    texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path, how: &How, stop: &Stop,
+) -> (Option<i32>, String, bool) {
+    let mut command = tex_command(&texbin.join(xelatex_name()), texbin);
+    command.args([
+        // The PDF is written once, after the last run.
+        "-no-pdf",
+        "-interaction=nonstopmode",
+        "-file-line-error",
+        // A negative value writes the data uncompressed.
+        "-synctex=-1",
+        &format!("-output-directory={}", out_dir.display()),
+    ]);
+    command.args((!how.partial).then_some("-halt-on-error")).args(how.shared.then_some("-no-shell-escape"));
+    if let Some(format) = how.format {
+        command.arg(format!("-fmt={}", format.display()).replace('\\', "/"));
+    }
+    command.arg(root_rel).current_dir(project);
+    run_tex(command, log_path, stop)
+}
+
+pub fn mirror_dirs(project: &Path, out_dir: &Path, rel: &Path, depth: usize) {
     if depth > 12 {
         return;
     }
@@ -463,6 +488,10 @@ pub struct BuildFolder {
     /// Others can change the document from their computers. With the helper programs that TeX may
     /// start, they could copy private files into the project, which are then sent to them.
     pub shared: bool,
+    /// After a mistake, make a PDF of the rest of the document.
+    pub partial: bool,
+    /// Lets XeTeX start after the preamble.
+    preamble: Option<Preamble>,
 }
 
 impl BuildFolder {
@@ -473,13 +502,26 @@ impl BuildFolder {
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
-        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false }
+        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None }
     }
 
     pub fn clear(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
+        let _ = fs::remove_dir_all(self.preamble_folder());
         self.made_for = None;
         self.bibliography = None;
+        self.preamble = None;
+    }
+
+    fn preamble_folder(&self) -> PathBuf {
+        self.path.with_extension("preamble")
+    }
+
+    /// Makes the next compilations of the same document faster. Takes about as long as compiling.
+    pub fn prepare(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) {
+        if self.made_for.as_ref().is_some_and(|(p, r)| p == project && r == root) {
+            self.preamble = Preamble::prepare(self.preamble.take(), &self.preamble_folder(), &self.path, project, root, texbin, stop);
+        }
     }
 }
 
@@ -492,9 +534,9 @@ impl Drop for BuildFolder {
 /// The files that LaTeX writes in one run and reads in the next.
 type Notes = std::collections::BTreeMap<PathBuf, Vec<u8>>;
 
-fn notes(folder: &Path) -> Notes {
+pub fn notes(folder: &Path) -> Notes {
     // Everything else is output that no later run reads.
-    const OUTPUT: [&str; 7] = ["pdf", "log", "synctex", "xdv", "blg", "gz", "fls"];
+    const OUTPUT: [&str; 8] = ["fmt", "pdf", "log", "synctex", "xdv", "blg", "gz", "fls"];
     let mut found = Notes::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(next) = folders.pop() {
@@ -543,22 +585,30 @@ fn blames_notes(log: &str) -> bool {
 /// Compiles once in a new folder.
 #[cfg(test)]
 pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileResult {
-    compile_in(&mut BuildFolder::new(), project, root, texbin)
+    compile_in(&mut BuildFolder::new(), project, root, texbin, &Stop::default())
 }
 
 /// Compiles the project in `project` with `root` as the main file. Output goes to `folder`
 /// so the user's project folder stays clean.
-pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> CompileResult {
     let started = Instant::now();
     let document = Some((project.to_owned(), root.to_owned()));
     if folder.made_for != document {
         folder.clear();
     }
     let known = folder.made_for.is_some();
-    let mut result = compile_once(folder, known, project, root, texbin);
-    if known && !result.ok && blames_notes(&result.log) {
+    let format = folder.preamble.as_ref().and_then(|p| p.format(project, root, texbin));
+    let mut result = compile_once(folder, known, project, root, texbin, format.as_deref(), stop);
+    if format.is_some() && !result.ok && !stop.requested() {
+        // Only a normal run can say what is wrong with the document.
+        result = compile_once(folder, known, project, root, texbin, None, stop);
+        if let Some(preamble) = folder.preamble.as_mut().filter(|_| result.ok) {
+            preamble.refuse();
+        }
+    }
+    if known && !result.ok && !stop.requested() && blames_notes(&result.log) {
         folder.clear();
-        result = compile_once(folder, false, project, root, texbin);
+        result = compile_once(folder, false, project, root, texbin, None, stop);
     }
     if result.ok {
         folder.made_for = document;
@@ -570,7 +620,9 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
 }
 
 /// `known` means that the folder has the notes of a successful compilation.
-fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+fn compile_once(
+    folder: &mut BuildFolder, known: bool, project: &Path, root: &Path, texbin: &Path, format: Option<&Path>, stop: &Stop,
+) -> CompileResult {
     let out_dir = folder.path.clone();
     let out_dir = out_dir.as_path();
     let fail = |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
@@ -605,7 +657,8 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
     let mut bib_log = known.then(|| read_lossy(&bib_record)).filter(|l| !l.is_empty()).map(|l| format!("\n--- bibliography ---\n{l}"));
     for pass in 1..=MAX_PASSES {
         passes = pass;
-        let (code, log, timed_out) = run_xelatex(texbin, project, out_dir, &root_rel, &log_path, folder.shared);
+        let how = How { format, shared: folder.shared, partial: folder.partial && format.is_none() };
+        let (code, log, timed_out) = run_xelatex(texbin, project, out_dir, &root_rel, &log_path, &how, stop);
         last_log = log;
         last_status = code.unwrap_or(-1);
         success = code == Some(0) && !timed_out;
@@ -617,7 +670,7 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
         let mut new_bibliography = false;
         if bib_input.as_ref() != Some(&input) {
             bib_input = Some(input);
-            if let Some(log) = run_bibliography(texbin, project, out_dir, &job) {
+            if let Some(log) = run_bibliography(texbin, project, out_dir, &job, stop) {
                 bib_log = Some(log);
                 let with_bibliography = notes(out_dir);
                 new_bibliography = with_bibliography != after;
@@ -632,6 +685,10 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
             break;
         }
     }
+    if stop.requested() {
+        last_log.push_str("\nCompilation stopped.\n");
+        success = false;
+    }
     if success {
         let _ = fs::remove_file(out_dir.join(format!("{job}.pdf")));
         if let Err(reason) = write_pdf(texbin, project, folder, &job) {
@@ -640,6 +697,9 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
             success = false;
         }
     }
+    // Pages that exist although something is wrong. They do not have the final references.
+    let partial = !success && folder.partial && !stop.requested() && last_log.contains("Output written on");
+    let pages = (partial && write_pdf(texbin, project, folder, &job).is_ok()).then(|| result_files(out_dir, &job, project)).flatten();
     if let Some(bib) = bib_log {
         last_log.push_str(&bib);
     }
@@ -653,22 +713,22 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
         }
     }
     if !success {
-        return fail(last_status, last_log, passes);
+        let (pdf, sync) = pages.map_or((None, None), |(pdf, sync)| (Some(pdf), sync));
+        return CompileResult { pdf, sync, ..fail(last_status, last_log, passes) };
     }
     folder.bibliography = bib_input;
-    // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
-    match fs::read(out_dir.join(format!("{job}.pdf"))) {
-        Ok(bytes) => CompileResult {
-            ok: true,
-            status: 0,
-            passes,
-            log: last_log,
-            pdf: Some(bytes),
-            sync: fs::read(out_dir.join(format!("{job}.synctex"))).ok().map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project)),
-            elapsed_ms: 0,
-        },
-        Err(e) => fail(last_status, format!("{last_log}\nCould not read PDF output: {e}"), passes),
+    match result_files(out_dir, &job, project) {
+        Some((pdf, sync)) => CompileResult { ok: true, status: 0, passes, log: last_log, pdf: Some(pdf), sync, elapsed_ms: 0 },
+        None => fail(last_status, format!("{last_log}\n! The PDF could not be read.\n"), passes),
     }
+}
+
+/// The PDF, and what connects it to the source.
+fn result_files(out_dir: &Path, job: &str, project: &Path) -> Option<(Vec<u8>, Option<SyncTex>)> {
+    // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
+    let pdf = fs::read(out_dir.join(format!("{job}.pdf"))).ok()?;
+    let data = fs::read(out_dir.join(format!("{job}.synctex"))).ok();
+    Some((pdf, data.map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project))))
 }
 
 #[cfg(test)]
@@ -741,7 +801,7 @@ mod tests {
         };
         let bib = |title: &str| fs::write(dir.join("refs.bib"), format!("@book{{k, title={{{title}}}, author={{A B}}, year=2000, publisher={{P}}}}")).unwrap();
         let mut folder = BuildFolder::new();
-        let mut compile = || compile_in(&mut folder, &dir, &main, &texbin);
+        let mut compile = || compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
         bib("First");
         write("\\section{One}\\label{a} See \\ref{a} and \\cite{k}.");
         let first = compile();
@@ -808,6 +868,111 @@ mod tests {
         assert!(res.ok, "compile failed (status {}):\n{}", res.status, res.log);
         assert!(res.pdf.as_ref().is_some_and(|p| p.starts_with(b"%PDF")));
         assert!(res.passes >= 2, "expected rerun for toc/refs, got {} passes", res.passes);
+    }
+
+    #[test]
+    fn shows_the_pages_around_a_mistake() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-partial");
+        fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        let text = |line: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\\label{{a}}\n{line}\nSee \\ref{{a}}.\n\\end{{document}}\n");
+        let mut folder = BuildFolder::new();
+        fs::write(&main, text("Good")).unwrap();
+        assert!(compile_in(&mut folder, &dir, &main, &texbin, &Stop::default()).ok);
+        fs::write(&main, text("\\oops and R&D")).unwrap();
+        let strict = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+        assert!(!strict.ok && strict.pdf.is_none() && !strict.log.contains("Misplaced"));
+        folder.partial = true;
+        let partial = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+        assert!(!partial.ok && partial.pdf.is_some() && partial.log.contains("Misplaced"), "{}", partial.log);
+        fs::write(&main, text("Good again")).unwrap();
+        let good = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+        assert!(good.ok && good.passes == 1, "{}", good.passes);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Compiles normally, with a saved preamble, and with an error, for each kind of document.
+    #[test]
+    fn saved_preambles_give_the_same_result() {
+        let Some(texbin) = find_texbin() else {
+            eprintln!("skipping: no xelatex found");
+            return;
+        };
+        let report = "\\documentclass[12pt]{report}\n\\usepackage[T1]{fontenc}\n\\usepackage{times,graphicx,hyperref}\n\\input{own}\n\\begin{document}\n\\chapter{One}\n\\own\n\\end{document}\n";
+        let own = "\\newcommand\\own{First}\n";
+        let color = "\\documentclass{article}\n\\usepackage{xcolor}\n\\color{red}\r\n\\begin{document}\r\nText\n\\end{document}\n";
+        let writes = "\\documentclass{article}\n\\newwrite\\o\\immediate\\openout\\o=\\jobname.own\n\\begin{document}\nHi\\immediate\\write\\o{x}\n\\end{document}\n";
+        let native = "\\documentclass{article}\n\\usepackage{fontspec}\\setmainfont{lmroman10-regular.otf}\n\\sbox0{x}\n\\begin{document}\nHi\n\\end{document}\n";
+        type Document = (String, Vec<(String, String)>, Option<bool>);
+        let mut documents: Vec<Document> = crate::project::Template::ALL.into_iter().map(|t| (t.label().to_owned(), t.files("Title"), None)).collect();
+        for (name, text, used) in [("rapport é", report, true), ("color", color, true), ("writes", writes, false), ("native", native, false)] {
+            documents.push((name.to_owned(), vec![("main.tex".to_owned(), text.to_owned()), ("own.tex".to_owned(), own.to_owned())], Some(used)));
+        }
+        for (name, files, expected) in documents {
+            let dir = std::env::temp_dir().join(format!("rustytex preamble {name} {}", std::process::id()));
+            for (rel, text) in &files {
+                fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+                fs::write(dir.join(rel), text).unwrap();
+            }
+            // Files that are still changing are not trusted.
+            std::thread::sleep(Duration::from_millis(50));
+            let main = dir.join("main.tex");
+            let stop = Stop::default();
+            let mut folder = BuildFolder::new();
+            let normal = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+            assert!(normal.ok, "{name}: {}", normal.log);
+            let start = Instant::now();
+            folder.prepare(&dir, &main, &texbin, &stop);
+            let prepared = start.elapsed().as_millis();
+            let used = |f: &BuildFolder| f.preamble.as_ref().is_some_and(|p| p.format(&dir, &main, &texbin).is_some());
+            let saved = used(&folder);
+            let reason = folder.preamble.as_ref().map_or(String::new(), |p| p.reason.clone());
+            let reason = &reason[reason.floor_char_boundary(reason.len().saturating_sub(900))..];
+            assert!(expected.is_none_or(|e| e == saved), "{name}: {saved} {reason}");
+            let again = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+            println!("{name}: saved {saved}, first {} ms, preparing {prepared} ms, again {} ms {reason}", normal.elapsed_ms, again.elapsed_ms);
+            assert!(again.ok && again.passes == 1 && used(&folder) == saved, "{name}: {}", again.log);
+            // Mistakes are reported in the right line, and what the preamble reads is noticed.
+            if name.starts_with("rapport") {
+                fs::write(&main, report.replace("\\own\n", "\\own\n\\nonsense\n")).unwrap();
+                let broken = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+                assert!(!broken.ok && broken.log.contains("main.tex:8: Undefined control sequence"), "{}", broken.log);
+                fs::write(&main, report).unwrap();
+                assert!(compile_in(&mut folder, &dir, &main, &texbin, &stop).ok && used(&folder));
+                fs::write(dir.join("own.tex"), "\\newcommand\\own{Second one}\n").unwrap();
+                assert!(!used(&folder));
+                assert!(compile_in(&mut folder, &dir, &main, &texbin, &stop).ok);
+                // A stopped compilation ends soon and keeps the notes.
+                stop.request();
+                assert!(!compile_in(&mut folder, &dir, &main, &texbin, &stop).ok);
+                let after = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+                assert!(after.ok && after.passes == 1);
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Set RUSTYTEX_DOCUMENT to a project folder to see how long its compilation takes.
+    #[test]
+    #[ignore]
+    fn times_a_document() {
+        let (Some(dir), Some(texbin)) = (std::env::var_os("RUSTYTEX_DOCUMENT").map(PathBuf::from), find_texbin()) else {
+            return;
+        };
+        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), BuildFolder::new());
+        for step in ["first", "again", "saved preamble", "saved preamble", "saved preamble"] {
+            let result = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+            println!("{step}: {} ms, {} runs, ok {}", result.elapsed_ms, result.passes, result.ok);
+            if step == "again" {
+                let start = Instant::now();
+                folder.prepare(&dir, &main, &texbin, &stop);
+                let format = folder.preamble.as_ref().and_then(|p| p.format(&dir, &main, &texbin));
+                println!("preparing: {:?}, usable {}", start.elapsed(), format.is_some());
+            }
+        }
     }
 
     fn compile_files(tag: &str, files: &[(&str, &str)], root: &str) -> Option<CompileResult> {
@@ -895,13 +1060,13 @@ mod tests {
 \immediate\write18{makeindex -o stolen.tex INDEX}\immediate\write18{gregorio x}\end{document}";
         fs::write(dir.join("main.tex"), text.replace("INDEX", &index)).unwrap();
         folder.shared = true;
-        assert!(compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin).passes > 0);
+        assert!(compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin, &Stop::default()).passes > 0);
         assert!(!dir.join("stolen.tex").exists());
         folder.shared = false;
         for name in ["rungs", "gregorio"] {
             fs::write(dir.join(format!("{name}.bat")), "@echo ran> \"%~dp0ran.txt\"\r\n").unwrap();
         }
-        let _ = compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin);
+        let _ = compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin, &Stop::default());
         assert!(!dir.join("ran.txt").exists());
         let _ = fs::remove_dir_all(base);
     }

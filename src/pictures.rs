@@ -549,12 +549,12 @@ mod tests {
         let main = dir.join("main.tex");
         fs::write(&main, format!("\\documentclass{{article}}\\usepackage{{graphicx,xcolor}}\\begin{{document}}\n{body}\\end{{document}}")).unwrap();
         let mut folder = BuildFolder::new();
-        let fast = compile_in(&mut folder, &dir, &main, &texbin);
+        let fast = compile_in(&mut folder, &dir, &main, &texbin, &Default::default());
         assert!(fast.ok, "{}", fast.log);
         assert!(folder.pictures.known.values().filter(|(_, ready)| ready.is_some()).count() >= files.len(), "{:?}", folder.pictures.known);
         assert!(!fast.log.contains("again without"), "{}", fast.log);
         folder.plain_pictures = true;
-        let plain = compile_in(&mut folder, &dir, &main, &texbin);
+        let plain = compile_in(&mut folder, &dir, &main, &texbin, &Default::default());
         assert!(plain.ok, "{}", plain.log);
         let (fast, plain) = (std::sync::Arc::new(fast.pdf.unwrap()), std::sync::Arc::new(plain.pdf.unwrap()));
         for (i, (name, _)) in files.iter().enumerate() {

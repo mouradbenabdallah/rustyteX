@@ -16,6 +16,7 @@ mod math;
 mod pdf;
 mod packages;
 mod pictures;
+mod preamble;
 mod preview;
 mod project;
 mod report;
@@ -365,6 +366,14 @@ struct App {
     errors: Vec<help::Problem>,
     compile_rx: Option<Receiver<(CompileResult, Vec<help::Problem>)>>,
     compile_started: Option<Instant>,
+    /// Ends the running compilation.
+    compile_stop: compile::Stop,
+    /// How long the last compilation took.
+    compile_took: Duration,
+    /// The text changed after the running compilation began.
+    outdated: bool,
+    /// The previous compilation was stopped, so this one must finish.
+    stopped: bool,
     compile_msg: String,
     pdf: Option<PdfState>,
     texbin: Option<PathBuf>,
@@ -457,6 +466,10 @@ impl App {
             errors: Vec::new(),
             compile_rx: None,
             compile_started: None,
+            compile_stop: Default::default(),
+            compile_took: Duration::ZERO,
+            outdated: false,
+            stopped: false,
             compile_msg: "Ready".into(),
             pdf: None,
             texbin,
@@ -590,6 +603,7 @@ impl App {
                 Ok(()) => {
                     p.saved = p.buffer.clone();
                     p.last_edit = None;
+                    self.outdated = true;
                     self.git.refresh = true;
                     if let Some(kept) = kept {
                         self.toast(format!("Another program also changed {rel}. Its version is in {}", kept.display()), true);
@@ -692,6 +706,7 @@ impl App {
         self.errors.clear();
         self.log.clear();
         self.show_log = false;
+        self.compile_stop.request();
         self.compile_rx = None;
         self.compile_started = None;
         self.compile_msg = "Ready".into();
@@ -796,12 +811,31 @@ impl App {
     }
 
     fn start_compile(&mut self, ctx: &egui::Context) {
-        if self.compile_rx.is_some() {
-            // The user asked for it now, so show the result of the running compilation.
+        self.write_shared();
+        if !self.save_active() {
+            return;
+        }
+        // The user asked for it now, so show the result of the running compilation if it is one
+        // of the current text.
+        if self.compile_rx.is_some() && !self.outdated && !self.recompile {
             self.quiet = false;
             return;
         }
-        self.quiet = std::mem::take(&mut self.recompile);
+        self.compile(ctx, false);
+    }
+
+    /// Whether to give up the running compilation, because the text changed since it began. Only
+    /// one that has just begun, and never two in a row, so there is a new PDF from time to time
+    /// even if the user never stops typing.
+    fn should_stop(&self) -> bool {
+        let elapsed = self.compile_started.map_or(Duration::ZERO, |t| t.elapsed());
+        self.quiet && !self.stopped && elapsed < self.compile_took / 2
+    }
+
+    /// Compiles the saved files, in place of a compilation that is still running.
+    fn compile(&mut self, ctx: &egui::Context, quiet: bool) {
+        self.quiet = quiet;
+        self.recompile = false;
         self.write_shared();
         if !self.save_active() {
             return;
@@ -840,18 +874,33 @@ impl App {
             self.errors.clear();
             self.compile_msg = "Compiling…".into();
         }
+        self.stopped = self.compile_rx.is_some();
+        self.outdated = false;
+        self.compile_stop.request();
+        self.compile_stop = Default::default();
+        let stop = self.compile_stop.clone();
         let folder = self.build.clone();
         let shared = self.share.is_some();
+        // While writing, the last good PDF is better than one with a mistake.
+        let partial = !self.quiet || self.pdf.is_none();
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
+            if stop.requested() {
+                return;
+            }
             folder.shared = shared;
-            let result = compile_in(&mut folder, &project_root, &root_file, &texbin);
+            folder.partial = partial;
+            let result = compile_in(&mut folder, &project_root, &root_file, &texbin, &stop);
+            let ok = result.ok;
             let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
             let found = help::problems(&result.log, &project_root, &main);
             let _ = tx.send((result, found));
             ctx2.request_repaint();
+            if ok {
+                folder.prepare(&project_root, &root_file, &texbin, &stop);
+            }
         });
         self.compile_rx = Some(rx);
         self.compile_started = Some(Instant::now());
@@ -868,7 +917,7 @@ impl App {
             _ => return,
         };
         self.compile_rx = None;
-        self.compile_started = None;
+        self.compile_took = self.compile_started.take().map_or(Duration::ZERO, |t| t.elapsed());
         self.log = res.log.clone();
         self.packages.look(&self.log);
         if res.ok {
@@ -878,30 +927,12 @@ impl App {
                 self.show_log = false;
             }
             self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
-            if let Some(bytes) = res.pdf {
-                match PdfState::new(bytes) {
-                    Ok(mut state) => {
-                        if let Some(old) = &self.pdf {
-                            state.keep_view_of(old);
-                        }
-                        self.pdf = Some(state);
-                        self.sync = res.sync;
-                        self.render_rx = None;
-                        self.render_pending = None;
-                        self.render_want = None;
-                    }
-                    Err(e) => {
-                        self.errors = vec![e.clone().into()];
-                        self.show_log = true;
-            self.bottom_tab = BottomTab::Problems;
-                        self.compile_msg = "PDF preview failed".into();
-                        self.toast(e, true);
-                    }
-                }
-            } else {
-                self.errors = vec!["Compiler reported success but produced no PDF.".into()];
+            let shown = res.pdf.map_or(Err("LaTeX finished, but there is no PDF.".to_owned()), |pdf| self.show_pdf(pdf, res.sync));
+            if let Err(e) = shown {
+                self.errors = vec![e.into()];
                 self.show_log = true;
-            self.bottom_tab = BottomTab::Problems;
+                self.bottom_tab = BottomTab::Problems;
+                self.compile_msg = "PDF preview failed".into();
             }
         } else {
             let mut errs = found;
@@ -914,7 +945,24 @@ impl App {
                 self.bottom_tab = BottomTab::Problems;
             }
             self.compile_msg = "Compilation failed".into();
+            // The pages that worked. If they cannot be shown, the mistakes still are.
+            if let Some(pdf) = res.pdf {
+                let _ = self.show_pdf(pdf, res.sync);
+            }
         }
+    }
+
+    fn show_pdf(&mut self, pdf: Vec<u8>, sync: Option<synctex::SyncTex>) -> Result<(), String> {
+        let mut state = PdfState::new(pdf)?;
+        if let Some(old) = &self.pdf {
+            state.keep_view_of(old);
+        }
+        self.pdf = Some(state);
+        self.sync = sync;
+        self.render_rx = None;
+        self.render_pending = None;
+        self.render_want = None;
+        Ok(())
     }
 
     fn poll_render(&mut self, ctx: &egui::Context) {
@@ -1073,7 +1121,6 @@ impl App {
             TopAction::About => self.show_about = true,
             TopAction::Report => self.open_report(),
             TopAction::Compile => {
-                self.recompile = false;
                 self.start_compile(ctx);
             }
             TopAction::Palette => self.palette = Some(CommandPalette::new()),
@@ -1495,6 +1542,9 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_active();
         save_config(&self.cfg);
+        // Leaves no program and no files behind.
+        self.compile_stop.request();
+        self.build.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -1537,8 +1587,8 @@ impl App {
             self.open_path(&path, &ctx);
         }
 
-        if self.recompile && self.compile_rx.is_none() && self.project.is_some() {
-            self.start_compile(&ctx);
+        if self.recompile && self.project.is_some() && (self.compile_rx.is_none() || self.should_stop()) {
+            self.compile(&ctx, true);
         }
         if self.compile_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));

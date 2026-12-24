@@ -860,6 +860,10 @@ pub fn problems(log: &str, root: &Path, main: &str) -> Vec<Problem> {
         if out.last().is_some() && ["Emergency stop", "Fatal error", "==> Fatal"].iter().any(|t| text.starts_with(t)) {
             continue;
         }
+        // The end of a block that LaTeX does not know is no second mistake.
+        if out.iter().filter_map(|p| between(&p.raw, "Environment ", " undefined")).any(|name| text.contains(&format!("\\end{{{name}}}"))) {
+            continue;
+        }
         let context = details.iter().position(|l| l.strip_prefix("l.").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())));
         let (mut near, mut after) = ("", "");
         if let Some(i) = context {
@@ -1037,7 +1041,7 @@ mod tests {
         fs::write(dir.join("old.gif"), b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;").unwrap();
         let mut compile = || {
             folder.clear();
-            let result = compile_in(folder, dir, &dir.join("main.tex"), texbin);
+            let result = compile_in(folder, dir, &dir.join("main.tex"), texbin, &Default::default());
             (problems(&result.log, dir, "main.tex"), result)
         };
         let (found, result) = compile();
@@ -1104,6 +1108,12 @@ mod tests {
         assert_eq!(decode(b"\xe9t\xe9 \x80"), ("été €".into(), true));
         assert_eq!(decode("\u{feff}été".as_bytes()), ("été".into(), false));
         assert_eq!(decode(&[0xff, 0xfe, 0xe9, 0]), ("é".into(), true));
+    }
+
+    #[test]
+    fn follow_up_errors_are_left_out() {
+        let log = "./a.tex:3: LaTeX Error: Environment foo undefined.\n./a.tex:4: LaTeX Error: \\begin{document} on input line 2 ended by \\end{foo}.\n";
+        assert_eq!(problems(log, Path::new("no-such-folder"), "a.tex").len(), 1);
     }
 
     #[test]
