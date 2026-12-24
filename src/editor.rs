@@ -6,7 +6,7 @@ use std::time::Instant;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Galley, Id, Key, Layout, Margin, Modifiers, Order,
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Layout, Margin, Modifiers, Order,
     Pos2, Rect, RichText, Sense, Shape, Stroke,
 };
 
@@ -182,6 +182,10 @@ impl App {
 
     /// Draws the tabs. Returns the widget that names the open file.
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) -> Option<Id> {
+        /// Space for the edges and the close button.
+        const EXTRA: f32 = 46.0;
+        /// Tabs with long names do not get narrower than this.
+        const NARROWEST: f32 = 132.0;
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
         ui.painter().rect_filled(bar, 0.0, p.chrome);
         ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, p.border));
@@ -196,36 +200,63 @@ impl App {
             if same > 1 { rel.to_owned() } else { name.to_owned() }
         };
         let labels: Vec<String> = project.tabs.iter().map(|t| label(&t.rel, &project.tabs)).collect();
-        let galleys: Vec<_> = labels
-            .iter()
-            .map(|l| ui.painter().layout_no_wrap(l.clone(), FontId::proportional(13.0), p.text))
+        let font = FontId::proportional(13.0);
+        let natural: Vec<f32> =
+            labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), font.clone(), p.text).size().x + EXTRA).collect();
+        // Tabs get a little narrower when they do not all fit. If that is not enough, the bar scrolls.
+        let least = |i: usize| natural[i].min(NARROWEST);
+        let smallest: f32 = (0..natural.len()).map(least).sum();
+        let room = ((bar.width() - smallest) / (natural.iter().sum::<f32>() - smallest).max(1.0)).clamp(0.0, 1.0);
+        let full = |i: usize| least(i) + (natural[i] - least(i)) * room;
+        let total: f32 = (0..natural.len()).map(full).sum();
+        let galleys: Vec<_> = (0..labels.len())
+            .map(|i| {
+                let mut job = egui::text::LayoutJob::simple_singleline(labels[i].clone(), font.clone(), p.text);
+                if full(i) < natural[i] - 0.5 {
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(full(i) - EXTRA);
+                }
+                ui.painter().layout_job(job)
+            })
             .collect();
-        let natural: f32 = galleys.iter().map(|g| g.size().x + 46.0).sum();
-        // Tabs get narrower when they do not all fit.
-        let squeeze = (bar.width() / natural.max(1.0)).min(1.0);
+        if ui.rect_contains_pointer(bar) {
+            let wheel = ui.input(|i| i.smooth_scroll_delta());
+            self.tab_scroll -= wheel.x + wheel.y;
+        }
+        let shown = self.picture.as_ref().or(project.active.as_ref()).map(|rel| (rel.clone(), bar.width()));
+        if shown != self.tab_shown {
+            if let Some(i) = shown.as_ref().and_then(|(rel, _)| project.tabs.iter().position(|t| t.rel == *rel)) {
+                // A part of the neighbor stays in view, which shows that there are more.
+                let start: f32 = (0..i).map(full).sum();
+                self.tab_scroll = self.tab_scroll.max(start + full(i) + 30.0 - bar.width()).min(start - 30.0);
+            }
+            self.tab_shown = shown;
+        }
+        self.tab_scroll = self.tab_scroll.clamp(0.0, (total - bar.width()).max(0.0));
+        let scroll = ctx.animate_value_with_time(Id::unique("tab_scroll"), self.tab_scroll, 0.12);
 
         let mut open_id = None;
         let mut select = None;
         let mut close = None;
         let mut moved = None;
-        let mut x = bar.left();
+        // Positions of tabs count from the start of the first one.
+        let mut x = 0.0;
         for (i, tab) in project.tabs.iter().enumerate() {
             let opened = ease_out(tab.since.elapsed().as_secs_f32() / 0.2);
             if opened < 1.0 {
                 ctx.request_repaint();
             }
-            let width = (galleys[i].size().x + 46.0) * squeeze * opened;
+            let width = full(i) * opened;
             let id = Id::unique(("tab", &tab.rel));
             let slot = x;
             x += width;
-            let place = |left: f32| Rect::from_min_size(pos2(left, bar.top()), vec2(width, BAR_HEIGHT));
+            let place = |left: f32| Rect::from_min_size(pos2(bar.left() + left - scroll, bar.top()), vec2(width, BAR_HEIGHT));
 
             let dragged = self.tab_drag.as_ref().filter(|(rel, _)| *rel == tab.rel).map(|(_, grab)| *grab);
             let left = match (dragged, ctx.pointer_latest_pos()) {
                 (Some(grab), Some(pointer)) => {
-                    let left = (pointer.x - grab).clamp(bar.left(), (bar.right() - width).max(bar.left()));
+                    let left = (pointer.x - bar.left() + scroll - grab).clamp(0.0, (total - width).max(0.0));
                     // Moving past the middle of a neighbor swaps the two tabs.
-                    let half = |j: usize| (galleys[j].size().x + 46.0) * squeeze / 2.0;
+                    let half = |j: usize| full(j) / 2.0;
                     if i > 0 && left < slot - half(i - 1) {
                         moved = Some((i, i - 1));
                     } else if i + 1 < galleys.len() && left > slot + half(i + 1) {
@@ -246,12 +277,13 @@ impl App {
             let line = Rect::from_center_size(pos2(rect.center().x, rect.top() + 1.0), vec2(width * on, 2.0));
             painter.rect_filled(line, 0.0, ACCENT);
             let color = p.muted.lerp_to_gamma(p.text, on);
-            let at = pos2(rect.left() + 14.0, rect.center().y - galleys[i].size().y / 2.0);
-            painter.galley_with_override_text_color(at, galleys[i].clone(), color);
-
             let button = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(20.0, 20.0));
-            painter.rect_filled(button.expand(3.0), 0.0, p.chrome.lerp_to_gamma(p.editor, on));
-            let closing = ui.interact(button, id.with("close"), Sense::click());
+            let at = pos2(rect.left() + 14.0, rect.center().y - galleys[i].size().y / 2.0);
+            let before = painter.with_clip_rect(painter.clip_rect().with_max_x(painter.clip_rect().right().min(button.left())));
+            before.galley_with_override_text_color(at, galleys[i].clone(), color);
+
+            // While the tab grows, the button would be where people click to open it.
+            let closing = ui.interact(button, id.with("close"), if opened < 1.0 { Sense::hover() } else { Sense::click() });
             closing.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {}", labels[i])));
             let hovered = response.hovered() || closing.hovered();
             if active && self.picture.is_none() && project.dirty() && !hovered {
@@ -279,6 +311,20 @@ impl App {
                 open_id = Some(response.id);
             }
             response.on_hover_text(&tab.rel);
+        }
+        // More tabs are hidden behind a soft edge.
+        for (hidden, edge, inner) in [(scroll, bar.left(), bar.left() + 22.0), (total - bar.width() - scroll, bar.right(), bar.right() - 22.0)] {
+            let strength = (hidden / 22.0).clamp(0.0, 1.0);
+            if strength > 0.0 {
+                let mut mesh = egui::Mesh::default();
+                for (x, color) in [(edge, p.chrome.gamma_multiply(strength)), (inner, Color32::TRANSPARENT)] {
+                    mesh.colored_vertex(pos2(x, bar.top() + 2.0), color);
+                    mesh.colored_vertex(pos2(x, bar.bottom() - 1.0), color);
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(1, 2, 3);
+                ui.painter().add(mesh);
+            }
         }
         if let Some((from, to)) = moved {
             project.tabs.swap(from, to);

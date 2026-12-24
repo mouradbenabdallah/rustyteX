@@ -1309,6 +1309,56 @@ mod tests {
     }
 
     #[test]
+    fn many_tabs_stay_usable() {
+        let (dir, mut ui) = open_app("many-tabs");
+        let names: Vec<String> = (0..16).map(|i| format!("chapter {i:02}.tex")).collect();
+        for name in &names {
+            fs::write(dir.join(name), "x").unwrap();
+            assert!(ui.state_mut().select_file(name));
+        }
+        std::thread::sleep(Duration::from_millis(220));
+        ui.run_steps(30);
+        let active = |ui: &Harness<App>| ui.state().project.as_ref().unwrap().active.clone().unwrap();
+        let tab = |ui: &Harness<App>, i: usize| ui.get_by_role_and_label(Role::Tab, &names[i]).rect();
+        let scroll = |ui: &mut Harness<App>, at: egui::Pos2, lines: f32| {
+            ui.event(Event::PointerMoved(at));
+            let (unit, source, phase) = (egui::MouseWheelUnit::Line, egui::MouseWheelSource::Unknown, egui::TouchPhase::Move);
+            ui.event(Event::MouseWheel { unit, delta: vec2(0.0, lines), source, phase, modifiers: Modifiers::NONE });
+            ui.run_steps(40);
+        };
+        // The last one was opened last, so it is in view. A click in its middle does not close it.
+        let bar = egui::Rangef::new(tab(&ui, 15).right() - 400.0, tab(&ui, 15).right());
+        for i in [14, 13, 15] {
+            assert!(tab(&ui, i).width() > 90.0 && bar.contains(tab(&ui, i).center().x), "{:?}", tab(&ui, i));
+            ui.get_by_role_and_label(Role::Tab, &names[i]).click();
+            ui.run_steps(5);
+            assert_eq!(active(&ui), names[i]);
+        }
+        assert_eq!(ui.state().project.as_ref().unwrap().tabs.len(), 17);
+        // The wheel moves the tabs, up to the first one.
+        let first = tab(&ui, 0).left();
+        let inside = tab(&ui, 15).center();
+        scroll(&mut ui, inside, 1.0);
+        assert!(tab(&ui, 0).left() > first + 20.0);
+        scroll(&mut ui, inside, 100.0);
+        assert_eq!(ui.state().tab_scroll, 0.0);
+        ui.get_by_role_and_label(Role::Tab, &names[0]).click();
+        ui.run_steps(5);
+        assert_eq!(active(&ui), names[0]);
+        // Going to a hidden one shows it.
+        assert!(ui.state_mut().select_file(&names[12]));
+        ui.run_steps(40);
+        assert!(bar.contains(tab(&ui, 12).center().x), "{:?}", tab(&ui, 12));
+        // Fewer tabs fill the bar from the start again.
+        for name in &names[2..] {
+            ui.state_mut().close_tab(name);
+        }
+        ui.run_steps(40);
+        assert_eq!(ui.state().tab_scroll, 0.0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn tabs_open_switch_and_close() {
         let (dir, mut ui) = open_app("tabs");
         let tabs = |ui: &Harness<App>| -> Vec<String> {

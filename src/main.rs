@@ -502,6 +502,9 @@ struct App {
     /// Editor that should get the keyboard focus.
     focus_editor: Option<egui::Id>,
     tab_drag: Option<(String, f32)>,
+    /// How far the tabs are scrolled, and the last one that this showed, with the width of the bar.
+    tab_scroll: f32,
+    tab_shown: Option<(String, f32)>,
     find: editor::Find,
     completion: Option<editor::Completion>,
     completion_since: Instant,
@@ -593,6 +596,8 @@ impl App {
             reading_line: 1,
             focus_editor: None,
             tab_drag: None,
+            tab_scroll: 0.0,
+            tab_shown: None,
             find: Default::default(),
             completion: None,
             completion_since: Instant::now(),

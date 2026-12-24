@@ -33,7 +33,7 @@
 - Suggestions for commands, environments, labels, citations and files while you type
 - Find and replace in a file or in the whole project
 - Document outline that follows included files
-- Tabs for open files; drag to reorder them
+- Tabs for open files; drag to reorder them, and scroll through them with the mouse wheel when there are many
 - Spell checking in English and French, with corrections on right-click
 - Command palette with Ctrl+Shift+P
 - Live preview: the PDF updates shortly after you stop typing, and only changed pages fade
