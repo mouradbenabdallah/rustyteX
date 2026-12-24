@@ -806,10 +806,12 @@ impl App {
             self.compile_msg = "Compiling…".into();
         }
         let folder = self.build.clone();
+        let shared = self.share.is_some();
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
+            folder.shared = shared;
             let result = compile_in(&mut folder, &project_root, &root_file, &texbin);
             let _ = tx.send(result);
             ctx2.request_repaint();
