@@ -624,9 +624,13 @@ impl Project<'_> {
         } else if text.contains("Unknown option") && text.contains("babel") {
             let name = between(text, "'", "'").unwrap_or("");
             place = self.find(|l| l.contains("{babel}") || l.contains("\\documentclass") && l.contains(name));
-            let meant = closest(name, LANGUAGES.split_whitespace());
-            let advice = meant.map_or("Check the spelling, or install the language.".to_owned(), |m| format!("Did you mean {m}?"));
-            (format!("The language “{name}” is not known"), advice, meant.and_then(|m| self.swap(&place, name, m)))
+            if LANGUAGES.split_whitespace().any(|l| l == name) {
+                answer(&format!("The language “{name}” is not installed"), "Install it with one click above.", None)
+            } else {
+                let meant = closest(name, LANGUAGES.split_whitespace());
+                let advice = meant.map_or("Check the spelling, or install the language above.".to_owned(), |m| format!("Did you mean {m}?"));
+                (format!("The language “{name}” is not known"), advice, meant.and_then(|m| self.swap(&place, name, m)))
+            }
         } else if text.contains("Unknown option") {
             let (option, name) = (quoted(), between(text, "for package ", ".").or_else(|| text.rsplit(' ').next()).unwrap_or(""));
             let name = name.trim_matches(|c: char| "`'.".contains(c));
@@ -1108,6 +1112,14 @@ mod tests {
         assert_eq!(decode(b"\xe9t\xe9 \x80"), ("été €".into(), true));
         assert_eq!(decode("\u{feff}été".as_bytes()), ("été".into(), false));
         assert_eq!(decode(&[0xff, 0xfe, 0xe9, 0]), ("é".into(), true));
+    }
+
+    #[test]
+    fn a_language_can_be_missing_or_misspelled() {
+        let ask = |name: &str| problems(&format!("babel.sty:4330: Package babel Error: Unknown option '{name}'.\n"), Path::new("no-such-folder"), "a.tex").remove(0);
+        assert!(ask("french").title.contains("not installed") && ask("french").advice.contains("one click"));
+        assert!(ask("frensh").title.contains("not known") && ask("frensh").advice.contains("Did you mean french?"));
+        assert!(ask("klingon").advice.contains("spelling"));
     }
 
     #[test]

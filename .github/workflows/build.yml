@@ -41,6 +41,14 @@ jobs:
           tlmgr install collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
           if ($LASTEXITCODE -ne 0) { throw 'tlmgr failed' }
           Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
+      # Otherwise TeX does not find its files if the name of the user has an accent, because it is
+      # installed in the user's folder. Windows reads these files next to a program.
+      - name: Let TeX use all letters in file names
+        run: |
+          for program in dist-tex/TinyTeX/bin/windows/*.exe; do
+            grep -qa '<assembly' "$program" || cp packaging/utf8.manifest "$program.manifest"
+          done
+          test -f dist-tex/TinyTeX/bin/windows/xelatex.exe.manifest
       - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" bash .github/test.sh
       - run: cargo build --release --locked
       - run: cargo install cargo-about@0.9.3 --locked --features cli
@@ -113,6 +121,18 @@ jobs:
         shell: bash
         run: |
           "$APP/tests.exe" --ignored installs --nocapture
+      - name: Use everything as somebody with an accent in the name
+        run: |
+          $user = "$env:RUNNER_TEMP/Émilie Ben Salah"
+          New-Item -ItemType Directory "$user/Temp", "$user/AppData" | Out-Null
+          New-Item -ItemType Junction -Path "$user/rustyteX" -Target $env:APP | Out-Null
+          "ACCENT=$user" >> $env:GITHUB_ENV
+      - shell: bash
+        run: |
+          export TEMP="$ACCENT/Temp" TMP="$ACCENT/Temp" LOCALAPPDATA="$ACCENT/AppData"
+          "$ACCENT/rustyteX/tests.exe" compile::
+          "$ACCENT/rustyteX/resources/TinyTeX/bin/windows/tlmgr.bat" remove --force chemfig
+          "$ACCENT/rustyteX/tests.exe" --ignored installs --nocapture
       - name: Uninstall
         run: |
           Remove-Item "$env:APP/tests.exe"
@@ -129,7 +149,7 @@ jobs:
       - run: >
           dnf install -y git rust cargo gcc rpm-build desktop-file-utils
           texlive-xetex texlive-bibtex texlive-collection-latexrecommended texlive-collection-fontsrecommended
-          texlive-enumitem texlive-titlesec
+          texlive-enumitem texlive-titlesec texlive-babel-french texlive-hyphen-french
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false

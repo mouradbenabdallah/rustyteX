@@ -12,6 +12,9 @@ use crate::compile::{How, mirror_dirs, notes, personal_tree, run_tex, run_xelate
 
 /// The names of our own files next to the saved state.
 const OURS: &str = "rustytex-";
+/// The name of the saved state, whatever the document is called: XeTeX for Windows does not find it
+/// if there is an accent in its name.
+pub const FORMAT: &str = "rustytex-state";
 
 /// Writes the measures of XeTeX's standard font. The classes use them, for example for the
 /// indentation, but a state in which the font itself is loaded cannot be saved.
@@ -139,10 +142,10 @@ impl Preamble {
         self.key == key && self.files.iter().all(|(path, old)| stamp(path) == *old)
     }
 
-    /// The saved state, if it may be used for this document.
+    /// The folder with the saved state, if it may be used for this document.
     pub fn format(&self, project: &Path, root: &Path, texbin: &Path) -> Option<PathBuf> {
         let fits = self.state == State::Usable && self.fits(&key(project, root, texbin)?);
-        fits.then(|| self.folder.join(root.file_stem().unwrap_or_default()))
+        fits.then(|| self.folder.clone())
     }
 
     /// The state turned out not to work for this document.
@@ -218,6 +221,7 @@ fn make(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path,
     if !run(&["-ini", &format!("-jobname={job}")], &["&xelatex", "rustytex-preamble.tex"]) {
         return Err(log());
     }
+    fs::rename(folder.join(format!("{job}.fmt")), folder.join(format!("{FORMAT}.fmt"))).map_err(failed)?;
     // Files that stay open and programs that ran are not part of a saved state.
     let log = log();
     if log.contains("runsystem(") || log.contains("runpopen(") {
@@ -334,7 +338,7 @@ fn same_result(folder: &Path, built: &Path, project: &Path, root: &Path, texbin:
         return false;
     }
     let relative = PathBuf::from(relative.to_string_lossy().replace('\\', "/"));
-    let (code, ..) = run_xelatex(texbin, project, folder, &relative, &folder.join("__run.log"), &How { format: Some(&folder.join(job)), ..Default::default() }, stop);
+    let (code, ..) = run_xelatex(texbin, project, folder, &relative, &folder.join("__run.log"), &How { format: Some(folder), ..Default::default() }, stop);
     let inside = |folder: &Path| -> Vec<(PathBuf, Vec<u8>)> {
         let ours = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(OURS));
         let found = notes(folder).into_iter().filter(|(path, _)| !ours(path));

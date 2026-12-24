@@ -311,43 +311,56 @@ fn fonts_in(report: &str) -> Vec<String> {
     fonts
 }
 
-/// BibTeX for Windows cannot open files with accents in their names. This makes a folder in which
-/// everything it needs has a simple name. Returns the folder, and the real names of the .bib files.
-fn plain_names(project: &Path, out_dir: &Path, job: &str) -> Option<(PathBuf, Vec<String>)> {
-    fn collect(out_dir: &Path, name: &str, depth: usize, lines: &mut Vec<String>) {
-        let aux = fs::read(out_dir.join(name)).unwrap_or_default();
-        for line in String::from_utf8_lossy(&aux).lines() {
-            match line.strip_prefix("\\@input{").and_then(|l| l.strip_suffix('}')) {
-                Some(inner) if depth < 5 => collect(out_dir, inner.trim_matches('"'), depth + 1, lines),
-                _ if ["\\citation{", "\\bibstyle{", "\\bibdata{"].iter().any(|c| line.starts_with(c)) => lines.push(line.to_owned()),
-                _ => {}
-            }
-        }
-    }
-    let mut lines = Vec::new();
-    collect(out_dir, &format!("{job}.aux"), 0, &mut lines);
-    let folder = out_dir.with_extension("bibtex");
+/// BibTeX and Biber cannot open every file: accents are a problem on Windows, and characters such as
+/// `$` everywhere. This makes a folder in which everything they need has a simple name, and the
+/// document is called `b`. Returns the folder, and the real names of the .bib files.
+fn plain_names(project: &Path, out_dir: &Path, job: &str, biber: bool) -> Option<(PathBuf, Vec<String>)> {
+    let folder = out_dir.with_extension("bibliography");
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).ok()?;
-    let mut names = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    // Files that are not in the project come with TeX, or are missing, which the tools will say.
+    let mut simple = |name: &str| {
+        let known = names.iter().position(|n| n == name);
+        let number = known.unwrap_or(names.len());
+        if known.is_none() {
+            fs::copy(project.join(name), folder.join(format!("b{number}.bib"))).ok()?;
+            names.push(name.to_owned());
+        }
+        Some(format!("b{number}"))
+    };
+    if biber {
+        let bytes = fs::read(out_dir.join(format!("{job}.bcf"))).ok()?;
+        let control = String::from_utf8_lossy(&bytes);
+        let (mut text, mut rest) = (String::new(), &*control);
+        while let Some(at) = rest.find("<bcf:datasource") {
+            let start = at + rest[at..].find('>')? + 1;
+            let end = start + rest[start..].find('<')?;
+            let name = &rest[start..end];
+            text += &rest[..start];
+            match simple(name).or_else(|| simple(&name.replace("&amp;", "&"))) {
+                Some(simple) => text += &format!("{simple}.bib"),
+                None => text += name,
+            }
+            rest = &rest[end..];
+        }
+        fs::write(folder.join("b.bcf"), text + rest).ok()?;
+        return Some((folder, names));
+    }
+    let mut lines = Vec::new();
+    bibtex_lines(out_dir, &format!("{job}.aux"), 0, &mut lines);
     let mut text = "\\relax\n".to_owned();
     for line in &lines {
         let Some(list) = line.strip_prefix("\\bibdata{").and_then(|l| l.strip_suffix('}')) else {
             text += &format!("{line}\n");
             continue;
         };
-        let simple = list.split(',').map(|name| {
+        let files = list.split(',').map(|name| {
             let name = name.trim().trim_matches('"');
             let file = if name.ends_with(".bib") { name.to_owned() } else { format!("{name}.bib") };
-            // Others come with TeX, or are missing, which BibTeX will say.
-            if fs::copy(project.join(&file), folder.join(format!("b{}.bib", names.len()))).is_err() {
-                return name.to_owned();
-            }
-            names.push(file);
-            format!("b{}", names.len() - 1)
+            simple(&file).unwrap_or_else(|| name.to_owned())
         });
-        let simple: Vec<String> = simple.collect();
-        text += &format!("\\bibdata{{{}}}\n", simple.join(","));
+        text += &format!("\\bibdata{{{}}}\n", files.collect::<Vec<_>>().join(","));
     }
     for item in crate::project::list_tree(project).iter().filter(|i| i.rel.ends_with(".bst")) {
         let name = Path::new(&item.rel).file_name()?;
@@ -355,6 +368,18 @@ fn plain_names(project: &Path, out_dir: &Path, job: &str) -> Option<(PathBuf, Ve
     }
     fs::write(folder.join("b.aux"), text).ok()?;
     Some((folder, names))
+}
+
+/// Everything BibTeX reads from the notes of the document, also from those of its chapters.
+fn bibtex_lines(out_dir: &Path, name: &str, depth: usize, lines: &mut Vec<String>) {
+    let aux = fs::read(out_dir.join(name)).unwrap_or_default();
+    for line in String::from_utf8_lossy(&aux).lines() {
+        match line.strip_prefix("\\@input{").and_then(|l| l.strip_suffix('}')) {
+            Some(inner) if depth < 5 => bibtex_lines(out_dir, inner.trim_matches('"'), depth + 1, lines),
+            _ if ["\\citation{", "\\bibstyle{", "\\bibdata{"].iter().any(|c| line.starts_with(c)) => lines.push(line.to_owned()),
+            _ => {}
+        }
+    }
 }
 
 /// Runs BibTeX or Biber when the first pass shows that the document needs it.
@@ -369,24 +394,22 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, st
         }
         "bibtex"
     };
-    // The tools run in the output folder, so point them back at the project. A trailing
-    // separator keeps the default search path.
+    // For files with only a part of their path. A trailing separator keeps the default search path.
     let sep = if cfg!(windows) { ";" } else { ":" };
     let mut search = project.as_os_str().to_owned();
     search.push(sep);
     let program = texbin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
-    // Biber starts kpsewhich, and the document chooses the names of the files it writes here.
-    if let Some(name) = program_in(out_dir) {
-        return Some(format!("\nCould not run {tool}, because the document wrote the program {name}.\n"));
-    }
     let log_path = out_dir.join("__bib.log");
-    let plain = (cfg!(windows) && tool == "bibtex").then(|| plain_names(project, out_dir, job)).flatten();
-    let (work, name) = plain.as_ref().map_or((out_dir, job), |(folder, _)| (folder.as_path(), "b"));
+    // Not in the output folder, also because Biber starts kpsewhich, and the document chooses the
+    // names of the files that it writes there.
+    let Some((folder, names)) = plain_names(project, out_dir, job, tool == "biber") else {
+        return Some(format!("\nCould not run {tool}, because its files could not be written.\n"));
+    };
     let outcome = File::create(&log_path).and_then(|out| {
         let err = out.try_clone()?;
         let mut child = tex_command(&program, texbin)
-            .arg(name)
-            .current_dir(work)
+            .arg("b")
+            .current_dir(&folder)
             .env("BIBINPUTS", &search)
             .env("BSTINPUTS", &search)
             .stdin(Stdio::null())
@@ -397,13 +420,12 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, st
     });
     let mut log = format!("\n--- {tool} ---\n");
     log.push_str(&read_lossy(&log_path));
-    if let Some((folder, names)) = &plain {
-        let _ = fs::copy(folder.join("b.bbl"), out_dir.join(format!("{job}.bbl")));
-        let _ = fs::copy(folder.join("b.blg"), out_dir.join(format!("{job}.blg")));
-        let _ = fs::remove_dir_all(folder);
-        for (i, name) in names.iter().enumerate().rev() {
-            log = log.replace(&format!("b{i}.bib"), name);
-        }
+    for kind in ["bbl", "blg"] {
+        let _ = fs::copy(folder.join(format!("b.{kind}")), out_dir.join(format!("{job}.{kind}")));
+    }
+    let _ = fs::remove_dir_all(folder);
+    for (i, name) in names.iter().enumerate().rev() {
+        log = log.replace(&format!("b{i}.bib"), name);
     }
     match outcome {
         Ok((_, true)) => log.push_str(&format!("\n{tool} timed out.\n")),
@@ -486,7 +508,7 @@ pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i3
 
 #[derive(Default)]
 pub struct How<'a> {
-    /// A saved preamble.
+    /// The folder of a saved preamble.
     pub format: Option<&'a Path>,
     /// Others can change the document, so it must not start programs.
     pub shared: bool,
@@ -508,8 +530,8 @@ pub fn run_xelatex(
         &format!("-output-directory={}", out_dir.display()),
     ]);
     command.args((!how.partial).then_some("-halt-on-error")).args(how.shared.then_some("-no-shell-escape"));
-    if let Some(format) = how.format {
-        command.arg(format!("-fmt={}", format.display()).replace('\\', "/"));
+    if let Some(folder) = how.format {
+        command.arg(format!("-fmt={}", crate::preamble::FORMAT)).env("TEXFORMATS", folder.display().to_string().replace('\\', "/"));
     }
     command.arg(root_rel).current_dir(project);
     run_tex(command, log_path, stop)
@@ -1174,6 +1196,20 @@ mod tests {
             if !result.ok || !found.is_empty() || folder.pictures.ready() != 1 {
                 let log: Vec<&str> = result.log.lines().filter(|l| l.contains("rror") || l.contains("arning") || l.starts_with('!')).take(4).collect();
                 failed.push(format!("{name}: ok {}, {} pictures, {found:?}\n{log:#?}", result.ok, folder.pictures.ready()));
+            }
+        }
+        // Biber has other weak points than BibTeX. It does not come with every TeX.
+        let program = format!("biber{}", std::env::consts::EXE_SUFFIX);
+        for name in ["Mémoire été", "تقرير", "$x^{2}"].iter().filter(|_| texbin.join(&program).is_file()) {
+            let dir = base.join(name);
+            fs::write(dir.join("a & b.bib"), "@book{m, title={T}, author={C D}, year=2001, publisher={P}}").unwrap();
+            let text = "\\documentclass{article}\n\\usepackage{biblatex}\n\\addbibresource{réfs.bib}\n\\addbibresource{a & b.bib}\n\\begin{document}\n\\cite{k,m}\n\\printbibliography\n\\end{document}\n";
+            let main = dir.join("Thèse.tex");
+            fs::write(&main, text).unwrap();
+            let result = compile_in(&mut BuildFolder::new(), &dir, &main, &texbin, &Stop::default());
+            let found = crate::help::problems(&result.log, &dir, "Thèse.tex");
+            if !(result.log.contains("biblatex.sty' not found") || result.ok && found.is_empty() && result.log.contains("--- biber ---")) {
+                failed.push(format!("{name} with Biber: ok {}, {found:?}\n{}", result.ok, result.log.split("--- bib").last().unwrap_or_default()));
             }
         }
         let _ = fs::remove_dir_all(base);
