@@ -94,7 +94,7 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("{rel} was not saved, because it is outside the project."));
     }
     let folder = path.parent().unwrap_or(root);
-    fs::create_dir_all(folder).and_then(|_| fs::write(&path, bytes)).map_err(|e| format!("Could not save {rel}: {e}"))
+    fs::create_dir_all(folder).and_then(|_| store::write(&path, bytes)).map_err(|e| format!("Could not save {rel}: {e}"))
 }
 
 impl App {

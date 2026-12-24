@@ -408,7 +408,7 @@ impl App {
             if count == 0 {
                 continue;
             }
-            if let Err(e) = fs::write(project.root.join(&rel), &new) {
+            if let Err(e) = store::write(&project.root.join(&rel), new.as_bytes()) {
                 failed = Some(format!("Could not save {rel}: {e}"));
                 continue;
             }

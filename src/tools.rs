@@ -180,7 +180,7 @@ impl App {
         };
         if let Some(edit) = format::need_package(&text, package) {
             text.replace_range(edit.range, &edit.insert);
-            match fs::write(&path, text) {
+            match store::write(&path, text.as_bytes()) {
                 Ok(()) => self.toast(format!("Added the {package} package to {document}"), false),
                 Err(e) => self.toast(format!("Could not add the {package} package to {document}: {e}"), true),
             }
