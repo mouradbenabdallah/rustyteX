@@ -77,8 +77,11 @@ pub enum Installer {
 
 pub fn installer(texbin: &Path) -> Option<Installer> {
     let tlmgr = texbin.join(if cfg!(windows) { "tlmgr.bat" } else { "tlmgr" });
-    // Fedora's own TeX is in /usr/bin and cannot be changed with tlmgr.
-    if !texbin.starts_with("/usr/bin") && tlmgr.is_file() {
+    // Fedora's own TeX cannot be changed with its tlmgr. It is in /usr/bin, to which /usr/sbin and
+    // /bin may be links.
+    let folder = fs::canonicalize(texbin).unwrap_or_else(|_| texbin.to_owned());
+    let system = ["/usr/bin", "/usr/sbin", "/bin"].iter().any(|dir| folder == Path::new(dir));
+    if !system && tlmgr.is_file() {
         return Some(Installer::Tlmgr(tlmgr));
     }
     has_dnf().then_some(Installer::Dnf)
@@ -236,7 +239,7 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
     match installer(texbin) {
         Some(Installer::Dnf) => {
             let name = if file == BIBER { "/usr/bin/biber".to_owned() } else { format!("tex({file})") };
-            dnf(&[&name]).map_err(|e| if e.starts_with("Fedora has no") { unknown() } else { e })
+            dnf(&[&name]).map_err(|e| if e.starts_with("Fedora has no") { unknown() } else { e })?;
         }
         Some(Installer::Tlmgr(program)) => {
             let mut tlmgr = Tlmgr { program: &program, texbin, options: Vec::new() };
@@ -253,10 +256,14 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
                 let output = tlmgr.run(&["search", "--global", "--file", &pattern])?;
                 package_with(&output, file).ok_or_else(unknown)?
             };
-            tlmgr.run(&["install", &package]).map(|_| ())
+            tlmgr.run(&["install", &package])?;
         }
-        None => Err("Install the package with the program you installed TeX with.".to_owned()),
+        None => return Err("Install the package with the program you installed TeX with.".to_owned()),
     }
+    if file != BIBER && !finds(texbin, file) {
+        return Err(format!("{file} was installed, but TeX does not find it."));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

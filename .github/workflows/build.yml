@@ -2,6 +2,8 @@ name: Build
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -99,14 +101,15 @@ jobs:
           # Next to the app, the tests find the same TeX as the app does.
           Copy-Item (Get-ChildItem tests/*.exe)[0] "$app/tests.exe"
           "APP=$app" >> $env:GITHUB_ENV
+      # PowerShell does not wait for programs with a window, bash does.
       - name: Compile documents
+        shell: bash
         run: |
-          & "$env:APP/tests.exe" compile::
-          if ($LASTEXITCODE -ne 0) { throw 'The installed TeX does not work' }
+          "$APP/tests.exe" compile::
       - name: Install missing LaTeX packages from the app
+        shell: bash
         run: |
-          & "$env:APP/tests.exe" --ignored installs --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Packages could not be installed' }
+          "$APP/tests.exe" --ignored installs --nocapture
       - name: Uninstall
         run: |
           Remove-Item "$env:APP/tests.exe"

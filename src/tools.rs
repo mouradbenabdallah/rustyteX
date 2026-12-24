@@ -901,7 +901,7 @@ impl Packages {
                     "It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs."
                 }
                 Some(crate::packages::Installer::Dnf) => {
-                    "It is not installed yet. Fedora can download it, with anything else this document needs, and may ask for your password."
+                    "It is not installed yet. Fedora can download it, with anything else this document needs. It may ask for your password and take a few minutes."
                 }
                 None => "It is not installed yet. Install it with the program you installed TeX with.",
             };
