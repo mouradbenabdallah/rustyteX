@@ -158,44 +158,6 @@ fn needs_rerun(log: &str) -> bool {
     NEEDLES.iter().any(|n| l.contains(n))
 }
 
-fn first_tex(dir: &Path, depth: usize) -> Option<PathBuf> {
-    if depth > 4 {
-        return None;
-    }
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-    entries.sort();
-    for p in &entries {
-        if p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex")) {
-            return Some(p.clone());
-        }
-    }
-    for p in entries {
-        if p.is_dir() {
-            if let Some(found) = first_tex(&p, depth + 1) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-/// Root document: main.tex at the project root if present, else the active .tex file, else the first .tex file.
-pub fn pick_root(project: &Path, active: Option<&Path>) -> Option<PathBuf> {
-    let main = project.join("main.tex");
-    if main.is_file() {
-        return Some(main);
-    }
-    if let Some(a) = active {
-        if a.is_file() && a.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex")) {
-            return Some(a.to_path_buf());
-        }
-    }
-    first_tex(project, 0)
-}
-
 /// The PATH for TeX tools, with the engine's own folder first.
 fn tex_path(texbin: &Path) -> std::ffi::OsString {
     let old = std::env::var_os("PATH").unwrap_or_default();
@@ -1164,7 +1126,7 @@ mod tests {
             r"\chapter{Part}\section*{Section}Hello \label{x} Part \ref{x}.",
         )
         .unwrap();
-        let root = pick_root(&dir, None).unwrap();
+        let root = dir.join("main.tex");
         let res = compile_project(&dir, &root, &texbin);
         let _ = fs::remove_dir_all(&dir);
         assert!(res.ok, "compile failed (status {}):\n{}", res.status, res.log);

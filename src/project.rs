@@ -1,6 +1,8 @@
 // Project files, templates, configuration and ZIP import/export on the local disk.
 
+use crate::latex::{self, FileInfo};
 use crate::spell::Language;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -648,48 +650,144 @@ pub fn is_text(name: &str) -> bool {
     )
 }
 
+/// Files in which the app looks for headings, labels, sources and commands.
+pub fn is_source(name: &str) -> bool {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "tex" | "bib" | "sty" | "cls" | "def")
+}
+
 pub fn is_tex(name: &str) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
+/// Larger files are not looked at.
+pub const LARGEST_SOURCE: u64 = 4 << 20;
+
+/// Folders with all kinds of things, which are not one project.
+fn is_shelf(dir: &Path) -> bool {
+    const SHELVES: [&str; 6] = ["Documents", "Desktop", "Downloads", "Bureau", "Téléchargements", "OneDrive"];
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    dir.parent().is_none()
+        || home.is_some_and(|h| h.starts_with(dir))
+        || dir.file_name().is_some_and(|name| SHELVES.iter().any(|s| name.eq_ignore_ascii_case(s)))
+}
+
+/// Whether a document in `folder` includes a file for which `is_part` holds.
+fn includes(folder: &Path, document: &FileInfo, is_part: &dyn Fn(&Path) -> bool) -> bool {
+    const MOST: usize = 300;
+    let mut seen = HashSet::new();
+    let mut open: Vec<String> = document.inputs().map(str::to_owned).collect();
+    while let Some(name) = open.pop() {
+        if seen.len() >= MOST || !seen.insert(name.clone()) {
+            continue;
+        }
+        let path = [format!("{name}.tex"), name].into_iter().map(|n| folder.join(n)).find(|p| p.is_file());
+        let Some(path) = path.and_then(|p| p.canonicalize().ok()) else {
+            continue;
+        };
+        if is_part(&path) {
+            return true;
+        }
+        open.extend(read_source(&path).iter().flat_map(|info| info.inputs()).map(str::to_owned));
+    }
+    false
+}
+
+fn read_source(path: &Path) -> Option<FileInfo> {
+    let small = fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST_SOURCE);
+    small.then(|| Some(latex::scan(&crate::help::decode(&fs::read(path).ok()?).0, false))).flatten()
+}
+
+/// The project folder for a chapter, or for a folder that only has chapters: the one with the
+/// document that includes them. None if there is no such document further up.
+pub fn document_above(part: &Path) -> Option<PathBuf> {
+    let part = part.canonicalize().ok()?;
+    let file = part.is_file();
+    let own = if file { part.parent()? } else { &part };
+    if file {
+        let info = read_source(&part)?;
+        if info.is_document() {
+            return None;
+        }
+        let named = info.root().map(|root| own.join(root.replace('\\', "/"))).and_then(|root| root.canonicalize().ok());
+        if let Some(folder) = named.filter(|root| root.is_file()).as_deref().and_then(Path::parent).filter(|f| part.starts_with(f)) {
+            return Some(plain(folder));
+        }
+    }
+    let mut near = None;
+    for (up, dir) in own.ancestors().enumerate().take(4).skip(usize::from(!file)) {
+        let mut sources: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_tex(&p.to_string_lossy())).take(200).collect();
+        sources.sort();
+        let documents: Vec<FileInfo> = sources.iter().filter(|p| **p != part).filter_map(|p| read_source(p)).filter(FileInfo::is_document).collect();
+        if documents.iter().any(|d| includes(dir, d, &|path| if file { path == part } else { path.starts_with(&part) })) {
+            return Some(plain(dir));
+        }
+        // A new chapter may not be included yet.
+        if !documents.is_empty() && up < 2 && near.is_none() && !is_shelf(dir) {
+            near = Some(plain(dir));
+        }
+    }
+    near
+}
+
+/// Windows writes complete paths as `\\?\C:\…`, which not every program understands.
+fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\").filter(|rest| rest.as_bytes().get(1) == Some(&b':')) {
+        Some(rest) => PathBuf::from(rest),
+        None => path.to_path_buf(),
+    }
+}
+
+/// Most files and folders to list. Something larger is not a project, but for example a whole
+/// folder with downloads in which somebody saved a document.
+pub const MOST_ITEMS: usize = 5000;
+
+/// The files and folders of a project, in the order of the file list.
 pub fn list_tree(root: &Path) -> Vec<TreeItem> {
+    const DEEPEST: usize = 12;
+    // Level by level, so the limit leaves out what is deepest.
+    let mut folders: HashMap<String, Vec<(String, bool)>> = HashMap::new();
+    let mut open = VecDeque::from([(String::new(), 0)]);
+    let mut left = MOST_ITEMS;
+    while let Some((rel, level)) = open.pop_front().filter(|_| left > 0) {
+        let mut entries = read_folder(&root.join(&rel));
+        if entries.len() > left {
+            entries.sort_by_key(|(name, is_dir)| !is_dir && !is_text(name) && !is_picture(name));
+            entries.truncate(left);
+        }
+        left -= entries.len();
+        entries.sort_by_cached_key(|(name, is_dir)| (!is_dir, name.to_lowercase()));
+        if level < DEEPEST {
+            open.extend(entries.iter().filter(|(_, is_dir)| *is_dir).map(|(name, _)| (within(&rel, name), level + 1)));
+        }
+        folders.insert(rel, entries);
+    }
+    fn add(folders: &mut HashMap<String, Vec<(String, bool)>>, rel: &str, depth: usize, out: &mut Vec<TreeItem>) {
+        for (name, is_dir) in folders.remove(rel).unwrap_or_default() {
+            let child = within(rel, &name);
+            out.push(TreeItem { rel: child.clone(), name, depth, is_dir });
+            if is_dir {
+                add(folders, &child, depth + 1, out);
+            }
+        }
+    }
     let mut out = Vec::new();
-    walk(root, "", 0, &mut out, 0);
+    add(&mut folders, "", 0, &mut out);
     out
 }
 
-fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<TreeItem>, level: usize) {
-    if level > 12 {
-        return;
-    }
-    let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
-    let Ok(rd) = fs::read_dir(&dir) else {
-        return;
-    };
-    let mut entries: Vec<(String, bool)> = rd
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let is_dir = e.file_type().ok()?.is_dir();
-            if is_ignored(&name, is_dir) {
-                return None;
-            }
-            Some((name, is_dir))
-        })
-        .collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-    for (name, is_dir) in entries {
-        let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-        out.push(TreeItem {
-            rel: child_rel.clone(),
-            name,
-            depth,
-            is_dir,
-        });
-        if is_dir {
-            walk(root, &child_rel, depth + 1, out, level + 1);
-        }
-    }
+fn within(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+/// The names in a folder, and whether each is a folder too.
+fn read_folder(dir: &Path) -> Vec<(String, bool)> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?.is_dir())))
+        .filter(|(name, is_dir)| !is_ignored(name, *is_dir))
+        .collect()
 }
 
 // ---------- ZIP ----------
@@ -825,6 +923,44 @@ mod tests {
             assert!(src.contains("\\begin{document}"));
             assert!(src.contains("\\end{document}"));
         }
+    }
+
+    #[test]
+    fn a_chapter_leads_to_its_document() {
+        let base = std::env::temp_dir().join(format!("rustytex-above-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let write = |name: &str, text: &str| {
+            let path = base.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        };
+        let whole = |body: &str| format!("\\documentclass{{report}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let main = write("Mémoire/mémoire.tex", &whole("\\input{parties/tout}"));
+        write("Mémoire/parties/tout.tex", "\\input{parties/un/début}");
+        let deep = write("Mémoire/parties/un/début.tex", "\\chapter{Début}");
+        let new = write("Mémoire/parties/nouveau.tex", "\\chapter{Nouveau}");
+        let folder = main.parent().unwrap();
+        let above = |part: &Path| document_above(part).map(|p| p.canonicalize().unwrap());
+        let expected = Some(folder.canonicalize().unwrap());
+        assert_eq!(above(&deep), expected);
+        assert_eq!(above(&new), expected);
+        assert_eq!(above(&folder.join("parties")), expected);
+        assert_eq!(above(&folder.join("parties/un")), expected);
+        assert!(!document_above(&deep).unwrap().to_string_lossy().starts_with(r"\\?\"));
+        // Documents of their own, and parts without a document.
+        assert_eq!(above(&main), None);
+        assert_eq!(above(&write("Mémoire/figures/plan.tex", &whole("x"))), None);
+        assert_eq!(above(&write("seul/un.tex", "\\chapter{x}")), None);
+        // A document in a folder with all kinds of things is only used if it includes the part.
+        write("Documents/lettre.tex", &whole("\\input{lettre/texte}"));
+        assert_eq!(above(&write("Documents/notes/a.tex", "x")), None);
+        assert!(above(&write("Documents/lettre/texte.tex", "x")).is_some());
+        // A part can name its document.
+        let named = write("livre/a/b/c.tex", "% !TeX root = ../../livre.tex\nx");
+        write("livre/livre.tex", &whole("x"));
+        assert_eq!(above(&named), Some(base.join("livre").canonicalize().unwrap()));
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

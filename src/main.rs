@@ -45,9 +45,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
-use compile::{compile_in, find_texbin, pick_root, tex_version, CompileResult};
+use compile::{compile_in, find_texbin, tex_version, CompileResult};
 use commands::CommandPalette;
-use latex::{FileInfo, Heading};
+use latex::Heading;
 use pdf::{Document, PageInfo, RenderKey};
 use spell::{Language, Speller};
 use synctex::SyncTex;
@@ -293,14 +293,14 @@ struct ProjectState {
     items: Vec<TreeItem>,
     collapsed: HashSet<String>,
     active: Option<String>,
-    /// Document the user opened directly; compiled instead of main.tex.
-    main: Option<String>,
+    /// The document that was compiled last.
+    last: Option<String>,
     buffer: String,
     saved: String,
     last_edit: Option<Instant>,
     tabs: Vec<editor::Tab>,
     /// What the text files define, by project-relative name.
-    index: BTreeMap<String, FileInfo>,
+    index: latex::Files,
     outline: Vec<Heading>,
     /// The index does not include the latest changes to the open file.
     stale: bool,
@@ -312,36 +312,35 @@ impl ProjectState {
     }
     fn refresh(&mut self) {
         self.items = list_tree(&self.root);
-        self.index = self.sources().map(|(rel, text)| {
+        self.index = self.texts(project::is_source).map(|(rel, text)| {
             let info = latex::scan(&text, rel.to_ascii_lowercase().ends_with(".bib"));
             (rel, info)
         }).collect();
         self.update_outline();
     }
 
-    /// The names and contents of all text files, with unsaved changes.
-    fn sources(&self) -> impl Iterator<Item = (String, String)> {
-        const LARGEST: u64 = 4 << 20;
+    /// The names and contents of all text files with such a name, with unsaved changes.
+    fn texts(&self, wanted: fn(&str) -> bool) -> impl Iterator<Item = (String, String)> {
         let active = self.active.clone().map(|rel| (rel, self.buffer.clone()));
-        let names: Vec<String> = self.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)).map(|i| i.rel.clone()).collect();
+        let names: Vec<String> = self.items.iter().filter(|i| !i.is_dir && wanted(&i.rel)).map(|i| i.rel.clone()).collect();
         let root = self.root.clone();
         names.into_iter().filter_map(move |rel| {
             if let Some((_, text)) = active.as_ref().filter(|(name, _)| *name == rel) {
                 return Some((rel, text.clone()));
             }
             let path = root.join(&rel);
-            let small = fs::metadata(&path).is_ok_and(|m| m.len() <= LARGEST);
+            let small = fs::metadata(&path).is_ok_and(|m| m.len() <= project::LARGEST_SOURCE);
             let text = small.then(|| read_text(&path).ok()).flatten()?;
             Some((rel, text))
         })
     }
 
-    /// The main document, relative to the project folder.
+    /// The document that the open file belongs to, relative to the project folder.
     fn document(&self) -> Option<String> {
-        let active = self.active.as_ref().map(|r| self.root.join(r));
-        let opened = self.main.as_ref().map(|r| self.root.join(r)).filter(|p| p.is_file());
-        let path = opened.or_else(|| pick_root(&self.root, active.as_deref()))?;
-        Some(path.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/"))
+        let sources = || self.items.iter().filter(|i| !i.is_dir && is_tex(&i.rel)).map(|i| &i.rel);
+        // Without a complete document, there may be a file that will become one.
+        let part = || sources().find(|name| *name == "main.tex").or(self.active.as_ref().filter(|a| is_tex(a))).or_else(|| sources().next()).cloned();
+        latex::document_of(&self.index, self.active.as_deref(), self.last.as_deref()).or_else(part)
     }
 
     fn update_index(&mut self) {
@@ -522,6 +521,8 @@ struct App {
     focus: bool,
     show_pdf: bool,
     show_outline: bool,
+    /// The list of files should scroll to the open one.
+    show_row: bool,
     show_thumbs: bool,
     tools: tools::Tools,
     git: sync::GitPanel,
@@ -536,6 +537,9 @@ struct App {
     /// Previews in the template gallery.
     template_images: HashMap<Template, egui::TextureHandle>,
     sync: Option<SyncTex>,
+    /// The folder in the project that names in `sync` start from, and the one of the running compilation.
+    sync_folder: String,
+    compiling_in: String,
     /// Compile as soon as possible, without disturbing the user about errors.
     recompile: bool,
     quiet: bool,
@@ -604,6 +608,7 @@ impl App {
             focus: false,
             show_pdf: true,
             show_outline: true,
+            show_row: false,
             show_thumbs: false,
             tools: Default::default(),
             git: Default::default(),
@@ -615,6 +620,8 @@ impl App {
             build: Arc::new(std::sync::Mutex::new(if cfg!(test) { None } else { kept::start() }.map_or_else(compile::BuildFolder::new, compile::BuildFolder::lasting))),
             template_images: HashMap::new(),
             sync: None,
+            sync_folder: String::new(),
+            compiling_in: String::new(),
             recompile: false,
             quiet: false,
             // At the start the page is there at once, without the animation.
@@ -651,14 +658,21 @@ impl App {
             self.toast(format!("Not a LaTeX or text file: {}", path.display()), true);
             return false;
         }
-        if !self.open_project(dir.to_path_buf(), ctx, false) || !self.select_file(&name) {
-            return false;
+        // A file of the project that is open.
+        let inside = self.project.as_ref().and_then(|p| path.strip_prefix(&p.root).ok());
+        if let Some(rel) = inside.map(|rel| rel.to_string_lossy().replace('\\', "/")) {
+            return self.select_file(&rel);
         }
-        // Compile exactly the document that was opened, even next to a main.tex.
-        if is_tex(&name) {
-            if let Some(p) = self.project.as_mut() {
-                p.main = Some(name);
-            }
+        // A chapter comes with the document it belongs to.
+        let above = if is_tex(&name) { project::document_above(path) } else { None };
+        let full = path.canonicalize().ok();
+        let place = above.and_then(|folder| {
+            let rel = full.as_ref()?.strip_prefix(folder.canonicalize().ok()?).ok()?.to_string_lossy().replace('\\', "/");
+            Some((folder, rel))
+        });
+        let (folder, rel) = place.unwrap_or((dir.to_path_buf(), name));
+        if !self.open_project(folder, ctx, false) || !self.select_file(&rel) {
+            return false;
         }
         self.start_compile(ctx);
         true
@@ -732,7 +746,7 @@ impl App {
             items: Vec::new(),
             collapsed: HashSet::new(),
             active: None,
-            main: None,
+            last: None,
             buffer: String::new(),
             saved: String::new(),
             last_edit: None,
@@ -742,12 +756,18 @@ impl App {
             stale: false,
         };
         p.refresh();
-        let first = p
-            .items
-            .iter()
-            .find(|i| !i.is_dir && i.rel == "main.tex")
-            .or_else(|| p.items.iter().find(|i| !i.is_dir && is_tex(&i.rel)))
-            .map(|i| i.rel.clone());
+        let first = p.document();
+        // A folder that only has chapters belongs to the document that includes them.
+        if first.as_ref().is_some_and(|f| p.index.contains_key(f)) && latex::documents(&p.index).is_empty() {
+            if let Some(whole) = project::document_above(&dir).filter(|whole| *whole != dir) {
+                let part = p.name();
+                let opened = self.open_project(whole, ctx, auto_compile);
+                if let Some(p) = self.project.as_ref().filter(|_| opened) {
+                    self.toast(format!("“{part}” belongs to a document in “{}”, so that folder was opened", p.name()), false);
+                }
+                return opened;
+            }
+        }
         if let Some(rel) = first {
             let path = p.root.join(&rel);
             match read_text(&path) {
@@ -763,7 +783,13 @@ impl App {
                 }
             }
         }
+        // In a long list, the folders are closed at first.
+        if p.items.len() > view::LONG_LIST {
+            let shown = p.active.clone().unwrap_or_default();
+            p.collapsed = p.items.iter().filter(|i| i.is_dir && !shown.starts_with(&format!("{}/", i.rel))).map(|i| i.rel.clone()).collect();
+        }
         self.project = Some(p);
+        self.show_row = true;
         self.reset_document();
 
         self.cfg.last_project = Some(dir.clone());
@@ -892,8 +918,10 @@ impl App {
             p.saved = text.clone();
             p.buffer = text;
             p.last_edit = None;
+            p.collapsed.retain(|folder| !rel.starts_with(&format!("{folder}/")));
             p.update_index();
         }
+        self.show_row = true;
         self.revision += 1;
         self.cursor = (1, 1);
         self.caret = 0;
@@ -935,20 +963,40 @@ impl App {
         if !self.save_active() {
             return;
         }
-        let Some(project) = self.project.as_ref() else {
+        let Some(project) = self.project.as_mut() else {
             return;
         };
-        let project_root = project.root.clone();
-        let active_path = project.active.as_ref().map(|r| project_root.join(r));
-        let opened = project.main.as_ref().map(|r| project_root.join(r)).filter(|p| p.is_file());
-        let Some(root_file) = opened.or_else(|| pick_root(&project_root, active_path.as_deref())) else {
-            self.errors = vec!["No .tex file found in this project. Create main.tex first.".into()];
-            self.log = "No .tex file found in this project. Create main.tex first.".into();
+        if project.stale {
+            project.update_index();
+        }
+        let mut document = project.document();
+        // Another program may have removed or added files.
+        if !document.as_ref().is_some_and(|d| project.root.join(d).is_file()) {
+            project.refresh();
+            document = project.document();
+        }
+        let part = |name: &String| latex::documents(&project.index).is_empty() && project.index.contains_key(name);
+        let problem = match &document {
+            None => Some("No .tex file found in this project. Create main.tex first.".into()),
+            Some(name) if part(name) => {
+                let text = if project.active.as_ref() == Some(name) { project.buffer.clone() } else { read_text(&project.root.join(name)).unwrap_or_default() };
+                Some(help::only_a_part(name, &text))
+            }
+            Some(_) => None,
+        };
+        project.last.clone_from(&document);
+        let (Some(document), None) = (document, &problem) else {
+            self.log = problem.as_ref().map_or(String::new(), |p| format!("{}\n{}", p.title, p.advice));
+            self.errors = problem.into_iter().collect();
             self.show_log = true;
             self.bottom_tab = BottomTab::Problems;
             self.compile_msg = "Nothing to compile".into();
             return;
         };
+        // TeX works in the folder of the document, because the names in it start there.
+        let root_file = project.root.join(&document);
+        let folder_name = latex::folder_of(&document).to_owned();
+        let project_root = project.root.join(&folder_name);
         // TeX may have been installed since the app started.
         if self.texbin.is_none() {
             self.texbin = find_texbin();
@@ -975,6 +1023,7 @@ impl App {
         self.compile_stop.request();
         self.compile_stop = Default::default();
         let stop = self.compile_stop.clone();
+        self.compiling_in.clone_from(&folder_name);
         let folder = self.build.clone();
         let shared = self.share.is_some();
         // While writing, the last good PDF is better than one with a mistake.
@@ -1010,7 +1059,7 @@ impl App {
             let mut result = compile_in(&mut folder, &project_root, &root_file, &texbin, &stop);
             let ok = result.ok;
             let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
-            let found = help::problems(&result.log, &project_root, &main);
+            let found = help::problems(&result.log, &project_root, &main).into_iter().map(|p| p.placed_in(&folder_name)).collect();
             let document = result.pdf.take().map(Document::open);
             if let (true, Some(Ok(document))) = (ok, &document) {
                 folder.remember(document.clone(), result.sync.as_ref(), files, result.elapsed_ms);
@@ -1056,9 +1105,12 @@ impl App {
                 self.show_log = false;
             }
             let seconds = res.elapsed_ms as f32 / 1000.0;
+            // Says which one, if there are several documents.
+            let several = self.project.as_ref().filter(|p| latex::documents(&p.index).len() > 1).and_then(|p| p.last.as_ref());
+            let name = several.map_or(String::new(), |name| format!(" {name}"));
             self.compile_msg = match drafted {
-                Some(chapter) => format!("Compiled in {:.1} s (all pages: {seconds:.1} s)", chapter.as_secs_f32()),
-                None => format!("Compiled in {seconds:.1} s"),
+                Some(chapter) => format!("Compiled{name} in {:.1} s (all pages: {seconds:.1} s)", chapter.as_secs_f32()),
+                None => format!("Compiled{name} in {seconds:.1} s"),
             };
             self.completed = Instant::now();
             let shown = document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
@@ -1089,6 +1141,7 @@ impl App {
     fn show_pdf(&mut self, document: Document, sync: Option<SyncTex>, ctx: &egui::Context) {
         self.pdf = Some(PdfState::new(document, self.pdf.as_ref(), ctx));
         self.sync = sync;
+        self.sync_folder.clone_from(&self.compiling_in);
     }
 
     fn handle_action(&mut self, action: TopAction, ctx: &egui::Context) {
@@ -1355,11 +1408,8 @@ impl App {
                 if self.language_for != Some(self.revision) {
                     self.language_for = Some(self.revision);
                     let project = self.project.as_ref();
-                    let french = project.is_some_and(|p| {
-                        let document = p.document();
-                        let text = if document == p.active { Some(p.buffer.clone()) } else { document.and_then(|d| fs::read_to_string(p.root.join(d)).ok()) };
-                        text.is_some_and(|t| spell::is_french(&t))
-                    });
+                    // The packages may be in a file that the document includes.
+                    let french = project.is_some_and(|p| p.document().is_some_and(|d| latex::is_french(&p.index, &d)));
                     self.document_language = if french { Language::French } else { Language::English };
                 }
                 self.document_language

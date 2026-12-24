@@ -563,7 +563,7 @@ impl App {
         let preamble = if document == project.active {
             math::preamble(&project.buffer)
         } else {
-            let text = document.and_then(|d| fs::read_to_string(project.root.join(d)).ok()).unwrap_or_default();
+            let text = document.and_then(|d| read_text(&project.root.join(d)).ok()).unwrap_or_default();
             math::preamble(&text)
         };
         if self.tools.formulas.set_preamble(preamble) | self.tools.formulas.update(ctx, self.texbin.as_ref()) {

@@ -50,6 +50,9 @@ pub fn picture_in(ui: &mut egui::Ui, p: &Palette, shown: crate::math::Shown, spa
     }
 }
 
+/// With more files than this, only the rows in view are drawn and folders are closed at first.
+pub const LONG_LIST: usize = 300;
+
 /// One full-width row of the file tree.
 fn tree_row(ui: &mut egui::Ui, p: &Palette, item: &TreeItem, collapsed: bool, selected: bool, height: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
@@ -481,22 +484,41 @@ impl App {
                     .frame(Frame::new().fill(p.chrome))
                     .show_collapsible(ui, &mut outline, |ui| goto = outline_list(ui, p, project, self.reading_line));
                 egui::ScrollArea::vertical().id_salt("files_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    let long = project.items.len() > LONG_LIST;
+                    let clip = ui.clip_rect().y_range();
+                    // How far the folders around the row are open.
+                    let mut around: Vec<f32> = Vec::new();
+                    let mut skipped = 0.0;
+                    let show_row = std::mem::take(&mut self.show_row);
                     for item in &project.items {
                         // A row is as tall as its most closed parent folder allows.
-                        let mut openness = 1.0f32;
-                        for (i, _) in item.rel.match_indices('/') {
-                            let parent = &item.rel[..i];
-                            let id = Id::unique(("folder", parent));
-                            openness = openness.min(ctx.animate_bool_responsive(id, !project.collapsed.contains(parent)));
-                        }
-                        if openness <= 0.01 {
-                            continue;
+                        around.truncate(item.depth);
+                        let openness = around.last().copied().unwrap_or(1.0);
+                        if item.is_dir {
+                            let own = if openness > 0.01 { ctx.animate_bool_responsive(Id::unique(("folder", &item.rel)), !project.collapsed.contains(&item.rel)) } else { 0.0 };
+                            around.push(openness.min(own));
                         }
                         let selected = self.picture.as_ref().or(project.active.as_ref()) == Some(&item.rel);
+                        if openness <= 0.01 {
+                            // Its folder is about to open.
+                            self.show_row |= show_row && selected;
+                            continue;
+                        }
+                        let height = ROW_HEIGHT * openness;
+                        let top = ui.cursor().top() + skipped;
+                        if long && !(selected && show_row) && (top + height < clip.min || top > clip.max) {
+                            skipped += height;
+                            continue;
+                        }
+                        ui.add_space(std::mem::take(&mut skipped));
                         let collapsed = project.collapsed.contains(&item.rel);
-                        let row = ui.push_id(&item.rel, |ui| tree_row(ui, p, item, collapsed, selected, ROW_HEIGHT * openness));
+                        let row = ui.push_id(&item.rel, |ui| tree_row(ui, p, item, collapsed, selected, height));
                         if row.inner.clicked() {
                             clicked = Some((item.rel.clone(), item.is_dir));
+                        }
+                        if selected && show_row {
+                            row.inner.scroll_to_me(None);
+                            self.show_row = openness < 1.0;
                         }
                         if !item.is_dir && project::is_picture(&item.rel) {
                             row.inner.on_hover_ui(|ui| {
@@ -505,12 +527,16 @@ impl App {
                             });
                         }
                     }
-                    if project.items.is_empty() {
-                        ui.horizontal(|ui| {
-                            ui.add_space(14.0);
-                            ui.label(RichText::new("This folder is empty").color(p.muted));
-                        });
-                    }
+                    ui.add_space(skipped);
+                    let note = match project.items.len() {
+                        0 => "This folder is empty",
+                        project::MOST_ITEMS.. => "There are more files. Put your document in a folder of its own.",
+                        _ => return,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(note).color(p.muted));
+                    });
                 });
             });
         if !self.focus {
@@ -975,13 +1001,24 @@ mod tests {
         fs::create_dir_all(dir.join("parts")).unwrap();
         fs::write(dir.join("main.tex"), "one\ntwo\nthree\nfour\n").unwrap();
         fs::write(dir.join("parts/intro.tex"), "Hello\n").unwrap();
-        let ctx = egui::Context::default();
-        let cfg = Config { check_updates: false, live_preview: false, spelling: Language::Off, ..Default::default() };
-        let mut app = App::new(&ctx, cfg, Some(dir.clone()));
+        let mut harness = open_file(&dir);
         // These tests are about the window, not about compiling.
+        let app = harness.state_mut();
         app.compile_rx = None;
         app.show_log = false;
         app.errors.clear();
+        harness.run_steps(5);
+        (dir, harness)
+    }
+
+    /// The app, started with a file or folder.
+    fn start_app(path: &Path) -> App {
+        let cfg = Config { check_updates: false, live_preview: false, spelling: Language::Off, ..Default::default() };
+        App::new(&egui::Context::default(), cfg, Some(path.to_owned()))
+    }
+
+    fn open_file(path: &Path) -> Harness<'static, App> {
+        let app = start_app(path);
         let mut ready = false;
         let mut harness = Harness::builder().with_size(vec2(1300.0, 800.0)).with_step_dt(1.0 / 60.0).build_ui_state(
             move |ui, app: &mut App| {
@@ -996,7 +1033,135 @@ mod tests {
             app,
         );
         harness.run_steps(5);
-        (dir, harness)
+        harness
+    }
+
+    #[test]
+    fn a_long_list_shows_the_open_file() {
+        let dir = project::unique_dir(&std::env::temp_dir(), "rustytex-ui-long");
+        for i in 0..30 {
+            fs::create_dir_all(dir.join(format!("folder{i:02}/more"))).unwrap();
+            (0..12).for_each(|k| fs::write(dir.join(format!("folder{i:02}/more/part{k:02}.tex")), "x").unwrap());
+        }
+        fs::write(dir.join("article.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        let mut ui = open_file(&dir);
+        ui.state_mut().compile_rx = None;
+        ui.run_steps(60);
+        let row = |ui: &Harness<App>, name: &str| ui.query_by_role_and_label(Role::ListItem, name).map(|r| r.rect());
+        // Below 30 closed folders.
+        assert!(row(&ui, "article.tex").is_some_and(|r| r.top() > 0.0 && r.bottom() < 800.0));
+        assert!(row(&ui, "part00.tex").is_none());
+        // Opening a file elsewhere opens its folders, and scrolls to it.
+        assert!(ui.state_mut().select_file("folder17/more/part11.tex"));
+        ui.run_steps(90);
+        assert!(row(&ui, "part11.tex").is_some_and(|r| r.top() > 0.0 && r.bottom() < 800.0));
+        assert!(row(&ui, "folder17").is_some());
+        // Afterwards the list stays where the user puts it.
+        assert!(!ui.state().show_row);
+        ui.get_by_role_and_label(Role::ListItem, "folder17").click();
+        ui.run_steps(60);
+        assert!(row(&ui, "part11.tex").is_none() && !ui.state().show_row);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A document that was saved in a folder with thousands of other things.
+    #[test]
+    #[ignore]
+    fn times_a_big_folder() {
+        let dir = std::env::temp_dir().join("rustytex-big-folder");
+        if !dir.exists() {
+            for i in 0..40 {
+                for j in 0..40 {
+                    let folder = dir.join(format!("app{i}/part{j}"));
+                    fs::create_dir_all(&folder).unwrap();
+                    (0..20).for_each(|k| fs::write(folder.join(format!("file{k}.txt")), "Some text\n".repeat(200)).unwrap());
+                }
+            }
+            fs::write(dir.join("article.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        }
+        let start = Instant::now();
+        let mut ui = open_file(&dir.join("article.tex"));
+        println!("open: {:?}, {} items", start.elapsed(), ui.state().project.as_ref().unwrap().items.len());
+        ui.run_steps(60);
+        let start = Instant::now();
+        ui.run_steps(20);
+        println!("one frame: {:?}", start.elapsed() / 20);
+        let start = Instant::now();
+        ui.state_mut().project.as_mut().unwrap().refresh();
+        println!("refresh: {:?}", start.elapsed());
+        assert!(ui.query_by_role_and_label(Role::ListItem, "article.tex").is_some());
+    }
+
+    #[test]
+    fn a_chapter_opens_with_its_document() {
+        let base = project::unique_dir(&std::env::temp_dir(), "rustytex-ui-whole");
+        fs::create_dir_all(base.join("Rapport/chapitres")).unwrap();
+        fs::create_dir_all(base.join("alone")).unwrap();
+        let whole = "\\documentclass{report}\n\\begin{document}\nHello\n\\include{chapitres/un}\n\\end{document}\n";
+        fs::write(base.join("Rapport/mon rapport.tex"), whole).unwrap();
+        fs::write(base.join("Rapport/chapitres/un.tex"), "\\chapter{One}\n\nThe first line.\n").unwrap();
+        fs::write(base.join("alone/a.tex"), "\\section{Alone}\nLe texte et la figure.\n").unwrap();
+        let files = |app: &App| {
+            let p = app.project.as_ref().unwrap();
+            (p.name(), p.active.clone().unwrap(), p.document().unwrap())
+        };
+        let name = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        // By double-clicking the chapter, and by opening the folder with the chapters.
+        let app = start_app(&base.join("Rapport/chapitres/un.tex"));
+        assert_eq!(files(&app), name("Rapport", "chapitres/un.tex", "mon rapport.tex"));
+        let app = start_app(&base.join("Rapport/chapitres"));
+        assert_eq!(files(&app), name("Rapport", "mon rapport.tex", "mon rapport.tex"));
+        assert!(app.toast.as_ref().is_some_and(|(text, error, _)| text.contains("“chapitres” belongs to") && !error));
+
+        // The document may also be further down.
+        let mut ui = open_file(&base);
+        let document = base.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(files(ui.state()), name(&document, "Rapport/mon rapport.tex", "Rapport/mon rapport.tex"));
+        if ui.state().texbin.is_some() {
+            let wait = |ui: &mut Harness<App>| {
+                let start = Instant::now();
+                while ui.state().compile_rx.is_some() && start.elapsed() < Duration::from_secs(90) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    ui.run_steps(1);
+                }
+                assert!(ui.state().compile_rx.is_none(), "timed out");
+            };
+            wait(&mut ui);
+            assert!(ui.state().errors.is_empty(), "{:?}", ui.state().errors);
+            assert_eq!(ui.state().pdf.as_ref().unwrap().pages.len(), 2);
+            // Between the chapter and the PDF.
+            assert!(ui.state_mut().select_file("Rapport/chapitres/un.tex"));
+            ui.run_steps(3);
+            ui.state_mut().cursor = (3, 1);
+            ui.state_mut().show_in_pdf(true);
+            let (page, area, _) = ui.state().pdf.as_ref().unwrap().flash.unwrap();
+            assert_eq!(page, 1);
+            assert!(ui.state_mut().select_file("alone/a.tex"));
+            ui.state_mut().show_in_source(1, area.left + 30.0, (area.top + area.bottom) / 2.0);
+            assert_eq!(files(ui.state()).1, "Rapport/chapitres/un.tex");
+            // A mistake in the chapter names the file, and can be repaired.
+            write(&mut ui, "\\chapter{One}\n\n\\textbff{x}\n");
+            ui.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+            ui.run_steps(2);
+            wait(&mut ui);
+            let problem = ui.state().errors[0].clone();
+            assert_eq!(problem.place, Some(("Rapport/chapitres/un.tex".to_owned(), 3)));
+            ui.state_mut().repair(&problem.fix.unwrap());
+            assert_eq!(buffer(&ui), "\\chapter{One}\n\n\\textbf{x}\n");
+        }
+
+        // A part without any document gets one answer instead of many errors.
+        let mut ui = open_file(&base.join("alone"));
+        assert!(ui.state().compile_rx.is_none());
+        let problems = ui.state().errors.clone();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].title, "This is only a part of a document");
+        ui.get_by_label("Make it a document").click();
+        ui.run_steps(3);
+        let text = fs::read_to_string(base.join("alone/a.tex")).unwrap();
+        assert_eq!(text, "\\documentclass[12pt,a4paper]{article}\n\\usepackage[french]{babel}\n\n\\begin{document}\n\n\\section{Alone}\nLe texte et la figure.\n\n\\end{document}\n");
+        assert!(ui.state().compile_rx.is_some());
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

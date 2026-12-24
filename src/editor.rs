@@ -338,7 +338,7 @@ impl App {
         }
         if find.project && find.hits_for.as_ref() != Some(&key) {
             find.hits.clear();
-            for (rel, text) in project.sources() {
+            for (rel, text) in project.texts(is_text) {
                 let mut from = 0;
                 let mut line = 1;
                 for m in search::find_all(&text, &find.query, find.match_case) {
@@ -410,7 +410,7 @@ impl App {
         };
         let mut total = 0;
         let mut failed = None;
-        for (rel, text) in project.sources() {
+        for (rel, text) in project.texts(is_text) {
             let (new, count) = search::replace_all(&text, &self.find.query, &self.find.with, self.find.match_case);
             if count == 0 {
                 continue;

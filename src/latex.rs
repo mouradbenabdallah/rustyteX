@@ -1,5 +1,6 @@
 // Knowledge about LaTeX sources: the outline, names defined in the project, and completion.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::search::fuzzy;
@@ -20,7 +21,33 @@ pub struct FileInfo {
     /// Citation keys with the title of the work.
     cites: Vec<(String, String)>,
     commands: Vec<String>,
+    /// What `\documentclass` names.
+    class: Option<String>,
+    /// Whether `\begin{document}` is here.
+    begins: bool,
+    /// The main document that this part names, as in `% !TeX root = ../main.tex`.
+    root: Option<String>,
+    pub french: bool,
 }
+
+impl FileInfo {
+    /// Whether this looks like a document, and not like a part of one.
+    pub fn is_document(&self) -> bool {
+        self.class.is_some() || self.begins
+    }
+
+    pub fn inputs(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().filter_map(|e| if let Entry::Input(file) = e { Some(file.as_str()) } else { None })
+    }
+
+    /// The main document, from the folder of this file.
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+}
+
+/// The sources of a project, by their names from its folder.
+pub type Files = BTreeMap<String, FileInfo>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heading {
@@ -79,6 +106,38 @@ fn argument(text: &str) -> Option<&str> {
     if rest.starts_with('{') { braced(rest) } else { None }
 }
 
+/// The options in `[…]`.
+fn options(text: &str) -> Option<&str> {
+    let text = text.trim_start().strip_prefix('[')?;
+    Some(&text[..text.bytes().take(LONGEST).position(|b| b == b']')?])
+}
+
+/// The value of a line such as `% !TeX root = ../main.tex`, which other editors use as well.
+fn named_root(line: &str) -> Option<&str> {
+    let rest = line.trim_start().trim_start_matches('%').trim_start();
+    let rest = rest.get(..4).filter(|start| start.eq_ignore_ascii_case("!tex")).map(|_| rest[4..].trim_start())?;
+    let (name, value) = rest.split_once('=')?;
+    name.trim().eq_ignore_ascii_case("root").then(|| value.trim()).filter(|v| !v.is_empty())
+}
+
+/// A name from the folder of the project, for one from `folder` inside it. None if it is outside.
+pub fn joined(folder: &str, name: &str) -> Option<String> {
+    let mut path: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    for part in name.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(path.pop()?),
+            part => path.push(part),
+        }
+    }
+    Some(path.join("/"))
+}
+
+/// The folder of a file. Empty for the folder of the project.
+pub fn folder_of(name: &str) -> &str {
+    name.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// A heading as plain text: `\emph{Big} \& small` becomes `Big & small`.
 fn plain(title: &str) -> String {
     let mut out = String::new();
@@ -118,7 +177,17 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
         }
         return info;
     }
+    info.french = crate::spell::is_french(text);
+    info.root = text.lines().take(10).find_map(named_root).map(str::to_owned);
+    // Printed as it is, so the commands inside mean nothing.
+    let mut literal: Option<String> = None;
     for (number, line) in text.lines().enumerate() {
+        if let Some(end) = &literal {
+            if line.contains(end.as_str()) {
+                literal = None;
+            }
+            continue;
+        }
         let line = code(line);
         for (at, _) in line.match_indices('\\') {
             let rest = &line[at + 1..];
@@ -133,11 +202,38 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
                 continue;
             }
             match name {
-                "input" | "include" | "subfile" => {
-                    if let Some(file) = argument(rest) {
-                        info.entries.push(Entry::Input(file.trim().trim_start_matches("./").to_owned()));
+                "input" | "include" | "subfile" | "subfileinclude" | "includestandalone" => {
+                    // TeX also understands `\input file`.
+                    let word = || rest.starts_with(' ').then(|| rest.split_whitespace().next()).flatten().filter(|_| name == "input");
+                    if let Some(file) = argument(rest).or_else(word) {
+                        info.entries.push(Entry::Input(file.trim().trim_matches('"').trim_start_matches("./").to_owned()));
                     }
                 }
+                "import" | "subimport" | "inputfrom" | "subinputfrom" | "includefrom" | "subincludefrom" => {
+                    let rest = rest.trim_start_matches('*').trim_start();
+                    if let Some(folder) = braced(rest) {
+                        if let Some(file) = argument(&rest[folder.len() + 2..]) {
+                            info.entries.push(Entry::Input(format!("{}/{}", folder.trim().trim_end_matches('/'), file.trim())));
+                        }
+                    }
+                }
+                "documentclass" | "documentstyle" if info.class.is_none() => {
+                    info.class = argument(rest).map(|class| class.trim().to_owned());
+                    if info.class.as_deref() == Some("subfiles") {
+                        info.root = options(rest).map(|root| root.trim().to_owned());
+                    }
+                }
+                "begin" => match argument(rest).unwrap_or("") {
+                    "document" => info.begins = true,
+                    block @ ("verbatim" | "verbatim*" | "Verbatim" | "lstlisting" | "minted" | "comment" | "filecontents" | "filecontents*") => {
+                        let end = format!("\\end{{{block}}}");
+                        if !rest.contains(&end) {
+                            literal = Some(end);
+                        }
+                        break;
+                    }
+                    _ => {}
+                },
                 "label" => info.labels.extend(argument(rest).map(str::to_owned)),
                 "bibitem" => info.cites.extend(argument(rest).map(|key| (key.to_owned(), String::new()))),
                 "newcommand" | "renewcommand" | "DeclareMathOperator" | "newcommandx" | "NewDocumentCommand" => {
@@ -155,27 +251,99 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
     info
 }
 
-/// All headings of the document that starts at `root`, following included files.
-pub fn outline(files: &BTreeMap<String, FileInfo>, root: &str) -> Vec<Heading> {
-    fn walk(files: &BTreeMap<String, FileInfo>, name: &str, seen: &mut HashSet<String>, out: &mut Vec<Heading>) {
-        let with_extension = format!("{name}.tex");
-        let Some((name, info)) = files.get_key_value(name).or_else(|| files.get_key_value(&with_extension)) else {
+/// The file that `input` means in the part `from` of a document in the folder `base`.
+fn find<'a>(files: &'a Files, base: &str, from: &str, input: &str) -> Option<&'a str> {
+    [base, folder_of(from)].iter().find_map(|folder| {
+        let path = joined(folder, input)?;
+        let (name, _) = files.get_key_value(&path).or_else(|| files.get_key_value(&format!("{path}.tex")))?;
+        Some(name.as_str())
+    })
+}
+
+/// All files of the document that starts at `root`, with its headings in their order.
+fn follow<'a>(files: &'a Files, root: &'a str) -> (HashSet<&'a str>, Vec<Heading>) {
+    /// TeX opens 15 files inside each other.
+    const DEEPEST: usize = 15;
+    fn walk<'a>(files: &'a Files, base: &str, name: &'a str, deep: usize, seen: &mut HashSet<&'a str>, out: &mut Vec<Heading>) {
+        let Some(info) = files.get(name).filter(|_| deep < DEEPEST && seen.insert(name)) else {
             return;
         };
-        if !seen.insert(name.clone()) {
-            return;
-        }
         for entry in &info.entries {
             match entry {
                 Entry::Heading(level, title, line) => {
-                    out.push(Heading { level: *level, title: title.clone(), file: name.clone(), line: *line });
+                    out.push(Heading { level: *level, title: title.clone(), file: name.to_owned(), line: *line });
                 }
-                Entry::Input(file) => walk(files, file, seen, out),
+                Entry::Input(file) => {
+                    if let Some(file) = find(files, base, name, file) {
+                        walk(files, base, file, deep + 1, seen, out);
+                    }
+                }
             }
         }
     }
-    let mut out = Vec::new();
-    walk(files, root, &mut HashSet::new(), &mut out);
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    walk(files, folder_of(root), root, 0, &mut seen, &mut out);
+    (seen, out)
+}
+
+/// The documents of a project, without files that are a part of another one. The best comes first.
+pub fn documents(files: &Files) -> Vec<&str> {
+    let sources = files.iter().filter(|(name, _)| crate::project::is_tex(name));
+    let whole: Vec<(&str, HashSet<&str>)> = sources
+        .filter_map(|(name, info)| {
+            let (parts, _) = follow(files, name);
+            // A main file may only consist of a preamble and a body.
+            let has = |test: &dyn Fn(&FileInfo) -> bool| parts.iter().any(|p| test(&files[*p]));
+            let is = info.is_document() || has(&|i| i.class.is_some() && !i.begins) && has(&|i| i.begins && i.class.is_none());
+            is.then_some((name.as_str(), parts))
+        })
+        .collect();
+    let mut inside = HashSet::new();
+    for (name, parts) in &whole {
+        // Files may include each other.
+        inside.extend(whole.iter().filter(|(other, others)| other != name && parts.contains(other) && !others.contains(name)).map(|(other, _)| *other));
+    }
+    let mut found: Vec<_> = whole.iter().filter(|(name, _)| !inside.contains(name)).collect();
+    const USUAL: [&str; 11] = ["main", "rapport", "report", "thes", "thès", "memoire", "mémoire", "pfe", "master", "document", "article"];
+    found.sort_by_key(|(name, parts)| {
+        let info = &files[*name];
+        let stem = name.rsplit('/').next().unwrap_or(name).to_lowercase();
+        let single = info.class.as_deref().is_some_and(|c| c == "standalone" || c == "subfiles");
+        let usual = USUAL.iter().position(|u| stem.starts_with(u)).unwrap_or(USUAL.len());
+        let begins = parts.iter().any(|p| files[*p].begins);
+        (single || !begins, *name != "main.tex", name.matches('/').count(), usual, Reverse(parts.len()), *name)
+    });
+    found.into_iter().map(|(name, _)| *name).collect()
+}
+
+/// The document that the open file belongs to. For other files, `last` if it is still there, or
+/// the most likely one. None if the project only has parts.
+pub fn document_of(files: &Files, active: Option<&str>, last: Option<&str>) -> Option<String> {
+    let all = documents(files);
+    let named = || {
+        let active = active?;
+        let root = joined(folder_of(active), files.get(active)?.root.as_deref()?)?;
+        [root.clone(), format!("{root}.tex")].into_iter().find(|root| files.contains_key(root))
+    };
+    if let Some(active) = active.filter(|a| all.contains(a)) {
+        return Some(active.to_owned());
+    }
+    if let Some(root) = named() {
+        return Some(root);
+    }
+    let with: Vec<&str> = active.map_or_else(Vec::new, |a| all.iter().copied().filter(|d| follow(files, d).0.contains(a)).collect());
+    let from = if with.is_empty() { all } else { with };
+    last.filter(|l| from.contains(l)).or_else(|| from.first().copied()).map(str::to_owned)
+}
+
+/// Whether the document that starts at `root` is in French.
+pub fn is_french(files: &Files, root: &str) -> bool {
+    follow(files, root).0.iter().any(|name| files[*name].french)
+}
+
+/// All headings of the document that starts at `root`, following included files.
+pub fn outline(files: &Files, root: &str) -> Vec<Heading> {
+    let (_, mut out) = follow(files, root);
     // Indent from the highest level that is used.
     let top = out.iter().map(|h| h.level).min().unwrap_or(0);
     for heading in &mut out {
@@ -384,6 +552,74 @@ pub fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn files(sources: &[(&str, &str)]) -> Files {
+        sources.iter().map(|(name, text)| ((*name).to_owned(), scan(text, false))).collect()
+    }
+
+    #[test]
+    fn finds_the_document_of_a_file() {
+        let (chapter, whole) = ("\\chapter{One}\nText", "\\documentclass{article}\\begin{document}x\\end{document}");
+        let report = files(&[
+            ("rapport.tex", "\\documentclass{report}\n\\input{reglages}\n\\begin{document}\n\\include{chapitres/un}\n\\input chapitres/deux \n\\end{document}"),
+            ("reglages.tex", "\\usepackage[french]{babel}"),
+            ("chapitres/un.tex", chapter),
+            ("chapitres/deux.tex", "\\begin{verbatim}\n\\documentclass{article}\n\\begin{document}\n\\section{No}\n\\end{verbatim}\n\\section{Yes}"),
+            ("chapitres/trois.tex", chapter),
+            ("annexe.tex", whole),
+        ]);
+        assert_eq!(documents(&report), ["rapport.tex", "annexe.tex"]);
+        for (active, last, expected) in [
+            (None, None, "rapport.tex"),
+            (Some("chapitres/un.tex"), None, "rapport.tex"),
+            (Some("chapitres/deux.tex"), Some("annexe.tex"), "rapport.tex"),
+            // Not included yet.
+            (Some("chapitres/trois.tex"), None, "rapport.tex"),
+            (Some("annexe.tex"), Some("rapport.tex"), "annexe.tex"),
+            (Some("refs.bib"), Some("annexe.tex"), "annexe.tex"),
+            (Some("refs.bib"), Some("gone.tex"), "rapport.tex"),
+        ] {
+            assert_eq!(document_of(&report, active, last).as_deref(), Some(expected), "{active:?} {last:?}");
+        }
+        assert!(is_french(&report, "rapport.tex") && !is_french(&report, "annexe.tex"));
+        let titles: Vec<_> = outline(&report, "rapport.tex").into_iter().map(|h| h.title).collect();
+        assert_eq!(titles, ["One", "Yes"]);
+
+        // main.tex is the main document, even if others come first in the alphabet.
+        let several = files(&[("a.tex", whole), ("main.tex", whole), ("old/main.tex", whole)]);
+        assert_eq!(documents(&several), ["main.tex", "a.tex", "old/main.tex"]);
+        // The preamble and the text may be in other files.
+        let split = files(&[("all.tex", "\\input{a}\\input{b}"), ("a.tex", "\\documentclass{book}"), ("b.tex", "\\begin{document}x\\end{document}")]);
+        assert_eq!(documents(&split), ["all.tex"]);
+        assert_eq!(document_of(&split, Some("a.tex"), None).as_deref(), Some("all.tex"));
+        // Names in a document start in its folder.
+        let deep = files(&[
+            ("PFE/Rapport/pfe.tex", "\\documentclass{report}\\begin{document}\\input{ch/un}\\import{ch/}{deux}\\input{../commun/fin}\\end{document}"),
+            ("PFE/Rapport/ch/un.tex", chapter),
+            ("PFE/Rapport/ch/deux.tex", chapter),
+            ("PFE/commun/fin.tex", chapter),
+        ]);
+        for name in ["PFE/Rapport/ch/un.tex", "PFE/Rapport/ch/deux.tex", "PFE/commun/fin.tex"] {
+            assert_eq!(document_of(&deep, Some(name), None).as_deref(), Some("PFE/Rapport/pfe.tex"));
+        }
+        assert_eq!(outline(&deep, "PFE/Rapport/pfe.tex").len(), 3);
+        // A part can name its document.
+        let named = files(&[
+            ("these.tex", "\\documentclass{book}\\begin{document}\\subfile{parts/one}\\end{document}"),
+            ("other.tex", whole),
+            ("parts/one.tex", "\\documentclass[../these.tex]{subfiles}\\begin{document}x\\end{document}"),
+            ("parts/two.tex", "% !TeX root = ../these\n\\chapter{Two}"),
+            ("parts/three.tex", "%!TEX ROOT=../../outside.tex\n"),
+        ]);
+        for name in ["parts/one.tex", "parts/two.tex"] {
+            assert_eq!(document_of(&named, Some(name), Some("other.tex")).as_deref(), Some("these.tex"));
+        }
+        assert_eq!(document_of(&named, Some("parts/three.tex"), None).as_deref(), Some("these.tex"));
+        // Nothing to compile, and files that include each other.
+        assert_eq!(document_of(&files(&[("a.tex", chapter)]), Some("a.tex"), None), None);
+        let circle = files(&[("a.tex", "\\documentclass{a}\\input{b}"), ("b.tex", "\\documentclass{a}\\input{a}")]);
+        assert_eq!(documents(&circle), ["a.tex", "b.tex"]);
+    }
 
     fn project() -> BTreeMap<String, FileInfo> {
         let main = "\\newcommand{\\R}{x}\n\\section{One \\& \\emph{two}}\\label{sec:one}\n\\input{parts/a}\n% \\section{No}\n\\section*{Last}";

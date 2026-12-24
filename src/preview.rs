@@ -147,8 +147,8 @@ impl App {
     }
 
     /// Opens the source line that printed a place in the PDF.
-    fn show_in_source(&mut self, page: usize, x: f32, y: f32) {
-        let found = self.sync.as_ref().and_then(|s| s.source_at(page, x, y)).map(|(file, line)| (file.to_owned(), line));
+    pub fn show_in_source(&mut self, page: usize, x: f32, y: f32) {
+        let found = self.sync.as_ref().and_then(|s| s.source_at(page, x, y)).and_then(|(file, line)| Some((latex::joined(&self.sync_folder, file)?, line)));
         let Some((file, line)) = found else {
             self.toast("This place has no matching source line.", false);
             return;
@@ -164,7 +164,10 @@ impl App {
             .project
             .as_ref()
             .and_then(|p| p.active.as_deref())
-            .and_then(|file| self.sync.as_ref()?.place_of(file, self.cursor.0));
+            .and_then(|file| {
+                let inside = if self.sync_folder.is_empty() { file } else { file.strip_prefix(self.sync_folder.as_str())?.strip_prefix('/')? };
+                self.sync.as_ref()?.place_of(inside, self.cursor.0)
+            });
         match (place, self.pdf.as_mut()) {
             (Some((page, area)), Some(pdf)) if page < pdf.pages.len() => {
                 self.show_pdf = true;

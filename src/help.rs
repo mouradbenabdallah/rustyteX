@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::format::need_package;
+use crate::latex::joined;
 use crate::project::{is_picture, is_text, list_tree};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,10 +41,70 @@ pub enum Change {
     /// Put a line before another one.
     Before { file: String, line: usize, old: String, new: String },
     Append { file: String, text: String },
+    /// Turn a part into a complete document that begins with `start`.
+    Document { file: String, start: String },
     /// Rewrite text files that are not in UTF-8.
     Encoding,
     /// Make a PNG from a picture that TeX cannot read, and use it.
     Picture { from: String, file: String, line: usize, old: String, new: String, to: String },
+}
+
+impl Problem {
+    /// Names the files from the folder of the project, for a document in `folder` inside it.
+    pub fn placed_in(mut self, folder: &str) -> Self {
+        if folder.is_empty() {
+            return self;
+        }
+        self.place = self.place.and_then(|(file, line)| Some((joined(folder, &file)?, line)));
+        self.fix = self.fix.and_then(|mut fix| {
+            match &mut fix.change {
+                Change::Package(_) | Change::Encoding => {}
+                Change::Line { file, .. } | Change::Before { file, .. } | Change::Append { file, .. } | Change::Document { file, .. } => {
+                    *file = joined(folder, file)?;
+                }
+                Change::Picture { from, file, to, .. } => {
+                    for name in [from, file, to] {
+                        *name = joined(folder, name)?;
+                    }
+                }
+            }
+            Some(fix)
+        });
+        self
+    }
+}
+
+/// The answer to a file that has no main document, instead of the many errors that LaTeX would find.
+pub fn only_a_part(file: &str, text: &str) -> Problem {
+    let code = without_comments(text);
+    let class = if code.contains("\\chapter") { "report" } else { "article" };
+    let mut start = format!("\\documentclass[12pt,a4paper]{{{class}}}\n");
+    let count = |words: &[&str]| code.split_whitespace().filter(|w| words.contains(&w.to_lowercase().as_str())).count();
+    if count(&["le", "la", "les", "des", "du", "une", "est", "et", "dans", "pour"]) > count(&["the", "of", "and", "is", "to", "in", "for", "with"]) {
+        start.push_str("\\usepackage[french]{babel}\n");
+    }
+    let mut used: HashSet<String> = HashSet::new();
+    for (at, _) in code.match_indices('\\') {
+        let name: String = code[at + 1..].chars().take_while(char::is_ascii_alphabetic).collect();
+        if name == "begin" {
+            used.extend(between(&code[at..], "{", "}").map(str::to_owned));
+        }
+        used.insert(format!("\\{name}"));
+    }
+    let needs = |names: &str| names.split_whitespace().any(|n| used.contains(n));
+    let mut packages: Vec<&str> = NEEDS.iter().chain(&MORE_NEEDS).filter(|(_, names)| needs(names)).map(|(package, _)| *package).collect();
+    // It changes commands of other packages, so it comes last.
+    packages.sort_by_key(|p| *p == "hyperref");
+    packages.dedup();
+    start.extend(packages.iter().map(|p| format!("\\usepackage{{{p}}}\n")));
+    Problem {
+        place: Some((file.to_owned(), 1)),
+        title: "This is only a part of a document".into(),
+        advice: "LaTeX needs a main file that begins with \\documentclass. If you have one, open the folder it is in. If not, turn this file into a document.".into(),
+        fix: Some(Fix { label: "Make it a document".into(), change: Change::Document { file: file.to_owned(), start } }),
+        warning: false,
+        raw: String::new(),
+    }
 }
 
 impl From<&str> for Problem {
@@ -913,7 +974,7 @@ impl Change {
     pub fn file<'a>(&'a self, main: &'a str) -> Option<&'a str> {
         match self {
             Self::Package(_) => Some(main),
-            Self::Line { file, .. } | Self::Before { file, .. } | Self::Append { file, .. } | Self::Picture { file, .. } => Some(file),
+            Self::Line { file, .. } | Self::Before { file, .. } | Self::Append { file, .. } | Self::Document { file, .. } | Self::Picture { file, .. } => Some(file),
             Self::Encoding => None,
         }
     }
@@ -933,6 +994,10 @@ impl Change {
             Self::Line { line, old, new, .. } | Self::Picture { line, old, new, .. } => with_line(text, *line, old, new, false),
             Self::Before { line, old, new, .. } => with_line(text, *line, old, new, true),
             Self::Append { text: more, .. } => Some(format!("{}{more}", text.trim_end())),
+            Self::Document { start, .. } => {
+                let text = text.replace("\\end{document}", "");
+                Some(format!("{start}\n\\begin{{document}}\n\n{}\n\n\\end{{document}}\n", text.trim()))
+            }
             Self::Encoding => None,
         }
     }
@@ -1072,6 +1137,25 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_part_becomes_a_document() {
+        let part = "% \\chapter{No}\n\\section{Été}\nThe text of the figure is \\textcolor{red}{red}, see \\url{http://a.b}.\n\\begin{tabularx}{5cm}{X}x\\end{tabularx}\n\\end{document}\n";
+        let problem = only_a_part("parts/a.tex", part);
+        let text = problem.fix.unwrap().change.apply(part).unwrap();
+        let start = "\\documentclass[12pt,a4paper]{article}\n\\usepackage{xcolor}\n\\usepackage{tabularx}\n\\usepackage{hyperref}\n\n\\begin{document}\n\n% \\chapter{No}\n";
+        assert!(text.starts_with(start), "{text}");
+        assert_eq!(text.matches("\\end{document}").count(), 1);
+        assert!(only_a_part("a.tex", "\\chapter{Un}").fix.is_some_and(|f| matches!(f.change, Change::Document { start, .. } if start.contains("{report}"))));
+        if let Some(texbin) = find_texbin() {
+            let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-part");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("a.tex"), text).unwrap();
+            let result = compile_in(&mut BuildFolder::new(), &dir, &dir.join("a.tex"), &texbin, &Default::default());
+            let _ = fs::remove_dir_all(dir);
+            assert!(result.ok, "{}", result.log);
+        }
     }
 
     #[test]
