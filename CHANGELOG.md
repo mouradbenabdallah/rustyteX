@@ -11,7 +11,9 @@
 - Template gallery with preview pictures
 - GitHub sync: commit, push, pull and clone from the app, using your installed Git
 - Work together: share a project with an invitation and see everyone's cursor; connections are encrypted end to end
-- Missing LaTeX packages are installed with one click
+- Missing LaTeX packages and fonts are installed with one click
+- Pictures and PDF figures of the project open in the app
+- Much faster compiling after small changes
 - The app helps to install Git when GitHub sync needs it
 - Faster start, and a softer switch between the light and dark theme
 - Ctrl+B is now bold; the file list opens and closes with Ctrl+Shift+E
