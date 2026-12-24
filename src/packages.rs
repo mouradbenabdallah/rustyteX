@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::compile::{personal_tree, quiet_command, tex_command};
+use crate::compile::{personal_fonts, personal_tree, quiet_command, tex_command};
 
 const TIMEOUT: Duration = Duration::from_secs(900);
 /// Packages for older versions of TeX Live, which the normal servers stop offering every spring.
@@ -32,6 +32,9 @@ pub fn missing(log: &str) -> Option<String> {
             // A package looks for a part of another one. Files of the project start with "./".
             return (!line.starts_with("./")).then(|| file.to_owned());
         }
+        if let Some(font) = between(line, "! Font file `", "' not found") {
+            return Some(font.to_owned());
+        }
         if let Some(language) = between(line, "Package babel Error: Unknown option '", "'") {
             return Some(named(language, ".ldf"));
         }
@@ -56,7 +59,7 @@ pub fn missing(log: &str) -> Option<String> {
 /// Files of the document itself, such as chapters and pictures, are not in any package.
 /// The name is passed to other programs, so only harmless characters are allowed.
 fn is_package_file(name: &str) -> bool {
-    const KINDS: [&str; 12] = [".sty", ".cls", ".def", ".clo", ".cfg", ".ldf", ".fd", ".bst", ".bbx", ".cbx", ".tfm", ".tex"];
+    const KINDS: [&str; 13] = [".pfb", ".sty", ".cls", ".def", ".clo", ".cfg", ".ldf", ".fd", ".bst", ".bbx", ".cbx", ".tfm", ".tex"];
     let harmless = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
     let kind = name == BIBER || KINDS.iter().any(|k| name.len() > k.len() && name.ends_with(k));
     kind && name.len() < 100 && name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(harmless)
@@ -105,6 +108,10 @@ fn run(program: &Path, args: &[&str], texbin: Option<&Path>) -> Result<(bool, St
         if let Some(tree) = personal_tree() {
             // Where tlmgr puts packages if the TeX folder is read-only.
             command.env("TEXMFHOME", tree.display().to_string().replace('\\', "/"));
+        }
+        if let Some(fonts) = personal_fonts().filter(|_| args.contains(&"--usermode")) {
+            let fonts = fonts.display().to_string().replace('\\', "/");
+            command.env("TEXMFVAR", &fonts).env("TEXMFCONFIG", &fonts);
         }
         command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stdout(out).stderr(err).spawn()
     };
@@ -256,7 +263,12 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
                 let output = tlmgr.run(&["search", "--global", "--file", &pattern])?;
                 package_with(&output, file).ok_or_else(unknown)?
             };
-            tlmgr.run(&["install", &package])?;
+            if file.ends_with(".pfb") {
+                // Also enters the font in TeX's list again, in case only that was missing.
+                tlmgr.run(&["install", "--reinstall", &package])?;
+            } else {
+                tlmgr.run(&["install", &package])?;
+            }
         }
         None => return Err("Install the package with the program you installed TeX with.".to_owned()),
     }
@@ -281,6 +293,7 @@ mod tests {
             ("./g.tex:4: Font \\x=yfrak10 not loadable: Metric (TFM) file or installed font not found.\n", "yfrak10.tfm"),
             ("Package tikz Error: I did not find the tikz library 'cd'. I looked for files\n", "tikzlibrarycd.code.tex"),
             ("C:/a/chemfig.tex:85: I can't find file `simplekv.tex'.\n", "simplekv.tex"),
+            ("! Font file `callig15.pfb' not found.\n", "callig15.pfb"),
             ("\n--- biber ---\nCould not run biber: not found\n", "biber"),
         ] {
             assert_eq!(missing(log).as_deref(), Some(file));
@@ -327,7 +340,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustytex-packages-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let main = dir.join("main.tex");
-        let text = "\\documentclass{article}\n\\usepackage{algorithm2e}\n\\usepackage{chemfig}\n\\begin{document}\n\
+        let text = "\\documentclass{article}\n\\usepackage{algorithm2e}\n\\usepackage{chemfig}\n\\usepackage[T1]{fontenc}\n\\usepackage{calligra}\n\\begin{document}\n{\\calligra Bonjour}\n\
             \\begin{algorithm}[H]\\KwData{x}\\end{algorithm}\n\\chemfig{A-B}\n\\end{document}\n";
         fs::write(&main, text).unwrap();
         let mut installed = Vec::new();

@@ -125,7 +125,7 @@ pub struct TableEditor {
 
 impl App {
     /// Whether the open file is LaTeX source that the tools understand.
-    fn can_format(&self) -> bool {
+    pub fn can_format(&self) -> bool {
         self.project.as_ref().and_then(|p| p.active.as_deref()).is_some_and(is_tex)
     }
 

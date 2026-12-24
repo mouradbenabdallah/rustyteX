@@ -652,6 +652,10 @@ impl App {
         egui::CentralPanel::default().frame(Frame::new().fill(p.editor)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let title_id = if self.focus { None } else { self.tab_bar(ui, p) };
+            if self.picture.is_some() && self.project.as_ref().is_some_and(|project| project.active.is_none()) {
+                self.picture_view(ui, p);
+                return;
+            }
             let Some(name) = self.project.as_ref().and_then(|project| project.active.clone()) else {
                 ui.add_space(ui.available_height() * 0.4);
                 ui.vertical_centered(|ui| {
@@ -661,12 +665,69 @@ impl App {
                 });
                 return;
             };
+            if self.goto.is_some() {
+                self.picture = None;
+            }
+            if self.picture.is_some() {
+                self.picture_view(ui, p);
+                return;
+            }
             self.toolbar(ui, p);
             self.find_bar(ui, p);
             self.symbol_panel(ui, p);
             self.update_matches();
             self.source(ui, p, &name, title_id);
         });
+    }
+
+    /// Shows a picture of the project instead of the text.
+    fn picture_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (Some(rel), Some(root)) = (self.picture.clone(), self.project.as_ref().map(|project| project.root.clone())) else {
+            return;
+        };
+        self.pictures.update(ui.ctx());
+        let shown = self.pictures.get(ui.ctx(), &root, &rel);
+        let (mut close, mut add) = (false, false);
+        let bar = Frame::new().fill(p.chrome).inner_margin(egui::Margin::symmetric(12, 0));
+        egui::Panel::top("picture_bar").exact_size(38.0).frame(bar).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(semibold(&rel));
+                if let crate::math::Shown::Ready { size, .. } = &shown {
+                    if !rel.to_ascii_lowercase().ends_with(".pdf") {
+                        ui.label(RichText::new(format!("{} × {} pixels", size.x, size.y)).color(p.muted));
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = crate::theme::icon_button(ui, crate::theme::icon::CLOSE, "Close picture", true).clicked();
+                    if self.can_format() {
+                        add = ui.button("Add to document").clicked();
+                    }
+                });
+            });
+        });
+        let space = ui.available_size() - egui::vec2(48.0, 48.0);
+        // It appears softly, once for every picture.
+        let opacity = ui.ctx().animate_bool_with_time(Id::unique(("picture", &rel)), matches!(shown, crate::math::Shown::Ready { .. }), 0.18);
+        ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                let height = match &shown {
+                    crate::math::Shown::Ready { size, .. } => size.y * (space.x / size.x).min(space.y / size.y).min(1.0),
+                    _ => 20.0,
+                };
+                ui.add_space(((space.y + 48.0 - height) / 2.0).max(24.0));
+                if matches!(shown, crate::math::Shown::Ready { .. }) {
+                    ui.multiply_opacity(opacity.max(0.02));
+                }
+                crate::view::picture_in(ui, p, shown, space);
+            });
+        });
+        if close || ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.picture = None;
+        }
+        if add {
+            self.picture = None;
+            self.insert_image_file(&root.join(&rel));
+        }
     }
 
     fn source(&mut self, ui: &mut egui::Ui, p: &Palette, name: &str, title_id: Option<Id>) {

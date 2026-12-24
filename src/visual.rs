@@ -488,7 +488,7 @@ pub struct Images {
 type Loaded = (PathBuf, Result<egui::ColorImage, String>);
 
 impl Images {
-    fn get(&mut self, ctx: &egui::Context, folder: &Path, name: &str) -> Shown {
+    pub fn get(&mut self, ctx: &egui::Context, folder: &Path, name: &str) -> Shown {
         let mut path = folder.join(name);
         if path.extension().is_none() {
             let found = ["pdf", "png", "jpg", "jpeg"].iter().map(|e| path.with_extension(e)).find(|p| p.is_file());
@@ -506,6 +506,15 @@ impl Images {
             ctx.request_repaint();
         });
         Shown::Waiting
+    }
+
+    /// Loads the picture again the next time, because the file may have changed.
+    pub fn forget(&mut self, path: &Path) {
+        self.done.remove(path);
+        // Pictures that were looked at a while ago need not stay in memory.
+        if self.done.len() > 24 {
+            self.done.clear();
+        }
     }
 
     /// Collects loaded pictures. Returns whether there were any.

@@ -43,11 +43,34 @@ fn problem_location(entry: &str) -> (Option<(&str, usize)>, &str) {
     (None, entry.trim_start_matches("! "))
 }
 
+/// Draws a picture as large as it fits, but not larger than it is. Returns its size in pixels.
+pub fn picture_in(ui: &mut egui::Ui, p: &Palette, shown: crate::math::Shown, space: egui::Vec2) -> Option<egui::Vec2> {
+    match shown {
+        crate::math::Shown::Ready { texture, size, .. } => {
+            let scale = (space.x / size.x).min(space.y / size.y).min(1.0);
+            let (rect, _) = ui.allocate_exact_size(size * scale, Sense::hover());
+            // Printed on paper, so transparent parts are white.
+            ui.painter().rect_filled(rect, 0.0, egui::Color32::WHITE);
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(texture.id(), rect, whole, egui::Color32::WHITE);
+            Some(size)
+        }
+        crate::math::Shown::Waiting => {
+            ui.add(egui::Spinner::new().size(18.0));
+            None
+        }
+        crate::math::Shown::Failed(message) => {
+            ui.label(RichText::new(message).color(p.muted));
+            None
+        }
+    }
+}
+
 /// One full-width row of the file tree.
 fn tree_row(ui: &mut egui::Ui, p: &Palette, item: &TreeItem, collapsed: bool, selected: bool, height: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &item.name));
-    let usable = item.is_dir || is_text(&item.name);
+    let usable = item.is_dir || is_text(&item.name) || project::is_picture(&item.name);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered() && usable);
     let row = rect.shrink2(vec2(6.0, 0.0));
@@ -479,11 +502,16 @@ impl App {
                         if openness <= 0.01 {
                             continue;
                         }
-                        let selected = project.active.as_deref() == Some(item.rel.as_str());
+                        let selected = self.picture.as_ref().or(project.active.as_ref()) == Some(&item.rel);
                         let collapsed = project.collapsed.contains(&item.rel);
                         let row = ui.push_id(&item.rel, |ui| tree_row(ui, p, item, collapsed, selected, ROW_HEIGHT * openness));
                         if row.inner.clicked() {
                             clicked = Some((item.rel.clone(), item.is_dir));
+                        }
+                        if !item.is_dir && project::is_picture(&item.rel) {
+                            row.inner.on_hover_ui(|ui| {
+                                picture_in(ui, p, self.pictures.get(ui.ctx(), &project.root, &item.rel), vec2(220.0, 180.0));
+                            });
                         }
                     }
                     if project.items.is_empty() {
@@ -1579,6 +1607,41 @@ mod tests {
         ui.state_mut().packages.look("Output written on main.pdf");
         ui.run_steps(2);
         assert!(ui.query_by_label("This document needs lettrine").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pictures_open_in_a_viewer_and_can_be_inserted() {
+        let (dir, mut ui) = open_document("picture", "world");
+        fs::create_dir_all(dir.join("images")).unwrap();
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 30, 30])).save(dir.join("images/plot.png")).unwrap();
+        fs::write(dir.join("images/broken.png"), "no picture").unwrap();
+        ui.state_mut().project.as_mut().unwrap().refresh();
+        let wait = |ui: &mut Harness<App>, label: &str| {
+            for _ in 0..200 {
+                ui.run_steps(1);
+                if ui.query_by_label(label).is_some() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("{label} did not appear");
+        };
+        ui.run_steps(20);
+        ui.get_by_role_and_label(Role::ListItem, "broken.png").click();
+        wait(&mut ui, "This image cannot be shown");
+        ui.get_by_role_and_label(Role::ListItem, "plot.png").click();
+        wait(&mut ui, "40 × 20 pixels");
+        // The document stays open behind it, and the picture goes to the cursor.
+        ui.get_by_role_and_label(Role::Button, "Add to document").click();
+        ui.run_steps(5);
+        assert!(source(&ui).contains("\\includegraphics") && source(&ui).contains("images/plot.png"), "{}", source(&ui));
+        assert!(ui.state().picture.is_none());
+        ui.get_by_role_and_label(Role::ListItem, "plot.png").click();
+        wait(&mut ui, "40 × 20 pixels");
+        ui.key_press(Key::Escape);
+        ui.run_steps(3);
+        assert!(ui.state().picture.is_none());
         let _ = fs::remove_dir_all(dir);
     }
 

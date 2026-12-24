@@ -188,6 +188,11 @@ pub fn personal_tree() -> Option<PathBuf> {
     Some(base.join("rustyteX").join("texmf"))
 }
 
+/// Where TeX keeps its list of fonts when the TeX folder is read-only.
+pub fn personal_fonts() -> Option<PathBuf> {
+    Some(personal_tree()?.with_file_name("texmf-var"))
+}
+
 /// A program of the TeX installation, set up to find the others and all packages.
 pub fn tex_command(program: &Path, texbin: &Path) -> Command {
     let mut command = quiet_command(program);
@@ -196,7 +201,44 @@ pub fn tex_command(program: &Path, texbin: &Path) -> Command {
         // The comma separates it from the standard folders that follow.
         command.env("TEXMFAUXTREES", format!("{},", tree.display()).replace('\\', "/"));
     }
+    if let Some(fonts) = personal_fonts().filter(|f| f.join("fonts/map/pdftex/updmap/pdftex.map").is_file()) {
+        command.env("TEXMFVAR", fonts.display().to_string().replace('\\', "/"));
+    }
     command
+}
+
+/// Says which fonts are missing after the PDF could not be written, because XeTeX does not.
+fn missing_fonts(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path) -> Vec<String> {
+    let report = out_dir.join("__fonts.log");
+    let run = |program: &str, args: &[&std::ffi::OsStr]| -> Option<String> {
+        let out = File::create(&report).ok()?;
+        let err = out.try_clone().ok()?;
+        let mut command = tex_command(&texbin.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)), texbin);
+        command.args(args).current_dir(project).stdin(Stdio::null()).stdout(out).stderr(err);
+        wait_with_timeout(&mut command.spawn().ok()?);
+        Some(read_lossy(&report))
+    };
+    let mut output_arg = std::ffi::OsString::from("-output-directory=");
+    output_arg.push(out_dir);
+    let pages = out_dir.join(root_rel.file_name().unwrap_or_default()).with_extension("xdv");
+    let pdf = out_dir.join("__fonts.pdf");
+    let xelatex = ["-no-pdf".as_ref(), "-interaction=nonstopmode".as_ref(), output_arg.as_os_str(), root_rel.as_os_str()];
+    let text = run("xelatex", &xelatex).and_then(|_| run("xdvipdfmx", &["-vv".as_ref(), "-o".as_ref(), pdf.as_os_str(), pages.as_os_str()]));
+    for file in [&report, &pages, &pdf] {
+        let _ = fs::remove_file(file);
+    }
+    fonts_in(&text.unwrap_or_default())
+}
+
+fn fonts_in(report: &str) -> Vec<String> {
+    let mut fonts: Vec<String> = Vec::new();
+    for line in report.lines() {
+        let name = line.split_once("Could not locate a virtual/physical font for TFM \"").and_then(|(_, rest)| rest.split('"').next());
+        if let Some(name) = name.filter(|n| !fonts.iter().any(|f| f == n)) {
+            fonts.push(name.to_owned());
+        }
+    }
+    fonts
 }
 
 /// Runs BibTeX or Biber when the first pass shows that the document needs it.
@@ -298,6 +340,10 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
     let mut log = read_lossy(log_path);
     if timed_out {
         log.push_str("\nCompilation timed out.\n");
+    } else if log.contains("Cannot proceed without .vf or \"physical\" font") {
+        for font in missing_fonts(texbin, project, out_dir, root_rel) {
+            log.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
+        }
     }
     (code, log, timed_out)
 }
@@ -534,6 +580,14 @@ mod tests {
         assert!(needs_rerun("No file main.toc."));
         assert!(needs_rerun("Label(s) may have changed. Rerun to get cross-references right."));
         assert!(!needs_rerun("Output written on main.pdf (1 page)."));
+    }
+
+    #[test]
+    fn names_missing_fonts() {
+        let report = "xdvipdfmx:warning: Could not locate a virtual/physical font for TFM \"callig15\".\n\
+            xdvipdfmx:warning: >> There are no valid font mapping entry for this font.\n";
+        assert_eq!(fonts_in(&report.repeat(2)), ["callig15"]);
+        assert!(fonts_in("").is_empty());
     }
 
     #[test]

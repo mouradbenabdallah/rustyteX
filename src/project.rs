@@ -634,6 +634,12 @@ pub fn is_ignored(name: &str, is_dir: bool) -> bool {
     JUNK_EXTS.contains(&ext.as_str())
 }
 
+/// Pictures that the app can show.
+pub fn is_picture(name: &str) -> bool {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "pdf")
+}
+
 pub fn is_text(name: &str) -> bool {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(
@@ -827,6 +833,7 @@ mod tests {
         assert!(!is_ignored("main.tex", false));
         assert!(is_text("chapter1.tex"));
         assert!(!is_text("figure.png"));
+        assert!(is_picture("images/Figure.PNG") && !is_picture("main.tex"));
     }
 
     #[test]

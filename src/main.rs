@@ -414,6 +414,9 @@ struct App {
     git: sync::GitPanel,
     share: Option<share::Share>,
     packages: tools::Packages,
+    /// The picture shown instead of the text, relative to the project.
+    picture: Option<String>,
+    pictures: visual::Images,
     /// Shared with the thread that compiles.
     build: Arc<std::sync::Mutex<compile::BuildFolder>>,
     /// Previews in the template gallery.
@@ -489,6 +492,8 @@ impl App {
             git: Default::default(),
             share: None,
             packages: Default::default(),
+            picture: None,
+            pictures: Default::default(),
             build: Arc::new(std::sync::Mutex::new(compile::BuildFolder::new())),
             template_images: HashMap::new(),
             sync: None,
@@ -640,6 +645,8 @@ impl App {
 
     /// Forgets everything that belongs to the project that was open.
     fn reset_document(&mut self) {
+        self.picture = None;
+        self.pictures = Default::default();
         self.sync = None;
         self.git = Default::default();
         self.recompile = false;
@@ -707,10 +714,19 @@ impl App {
             return false;
         };
         if p.active.as_deref() == Some(rel) {
+            self.picture = None;
             return true;
         }
+        self.picture = None;
+        if project::is_picture(rel) {
+            if let Some(path) = self.project.as_ref().map(|p| p.root.join(rel)) {
+                self.pictures.forget(&path);
+            }
+            self.picture = Some(rel.to_owned());
+            return false;
+        }
         if !is_text(rel) {
-            self.toast("This file is not a text document and cannot be edited.", false);
+            self.toast("rustyteX cannot show this kind of file.", false);
             return false;
         }
         let path = p.root.join(rel);
