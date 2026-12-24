@@ -1745,6 +1745,20 @@ mod tests {
     }
 
     #[test]
+    fn table_is_found_again_when_the_text_moved() {
+        let (dir, mut ui) = open_document("moved", "world");
+        let table = "\\begin{tabular}{l}\na \\\\\n\\end{tabular}";
+        ui.state_mut().project.as_mut().unwrap().buffer = format!("{table}é");
+        ui.state_mut().edit_table_at(0);
+        ui.run_steps(3);
+        ui.state_mut().project.as_mut().unwrap().buffer = format!("ééé {table}é");
+        ui.get_by_label("Save").click();
+        ui.run_steps(3);
+        assert!(source(&ui).starts_with("ééé \\begin{tabular}{l}\n  \\toprule") && source(&ui).ends_with("\\end{tabular}é"), "{}", source(&ui));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn app_starts_on_the_welcome_page() {
         let cfg = Config { check_updates: false, last_project: Some(std::env::temp_dir()), ..Default::default() };
         assert!(App::new(&egui::Context::default(), cfg, None).project.is_none());

@@ -118,6 +118,8 @@ pub struct TableEditor {
     table: Table,
     /// The table being edited, or None for a new one.
     replace: Option<Range<usize>>,
+    /// Its source, to notice when it changed or moved while the dialog was open.
+    source: String,
     /// Cell to put the cursor in on the next frame.
     focus: Option<(usize, usize)>,
     /// Cell with the cursor.
@@ -240,12 +242,12 @@ impl App {
                 let existing = Table::at(text, at.start);
                 let inside = existing.is_some() || table::inside(text, at.start);
                 self.dialog = match existing {
-                    Some((table, range)) => Dialog::Table(TableEditor::new(table, Some(range))),
+                    Some((table, range)) => Dialog::Table(TableEditor::new(table, Some(range), text)),
                     None if inside => {
                         self.toast("This table uses features that only the source editor can change", false);
                         return;
                     }
-                    None => Dialog::Table(TableEditor::new(Table::new(3, 3), None)),
+                    None => Dialog::Table(TableEditor::new(Table::new(3, 3), None, text)),
                 };
             }
         }
@@ -256,7 +258,7 @@ impl App {
         let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
         let begin = text[at..].find("\\begin{tabular}").map(|i| at + i);
         if let Some((table, range)) = begin.and_then(|at| Table::at(text, at + "\\begin{tabular}".len())) {
-            self.dialog = Dialog::Table(TableEditor::new(table, Some(range)));
+            self.dialog = Dialog::Table(TableEditor::new(table, Some(range), text));
         }
     }
 
@@ -582,7 +584,7 @@ impl App {
         let Some(project) = self.project.as_ref() else {
             return;
         };
-        if self.texbin.is_none() || project.buffer.get(formula.range.clone()).is_none() {
+        if self.texbin.is_none() || !formula.fits(&project.buffer) {
             return;
         }
         let ctx = ui.ctx();
@@ -688,6 +690,15 @@ impl App {
             });
         });
         if insert {
+            let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
+            if let Some(range) = editor.replace.clone().filter(|r| text.get(r.clone()) != Some(&editor.source)) {
+                // Someone else wrote in the file meanwhile.
+                let Some(start) = text.match_indices(&editor.source).map(|(at, _)| at).min_by_key(|at| at.abs_diff(range.start)) else {
+                    self.toast("The table was changed or deleted in the meantime. Copy your cells and open it again.", true);
+                    return true;
+                };
+                editor.replace = Some(start..start + editor.source.len());
+            }
             let edit = match editor.replace.clone() {
                 Some(range) => format::insert(range, &format!("{}\u{1}", editor.table.to_latex(false))),
                 None => {
@@ -702,8 +713,9 @@ impl App {
 }
 
 impl TableEditor {
-    fn new(table: Table, replace: Option<Range<usize>>) -> Self {
-        Self { table, replace, focus: Some((0, 0)), current: (0, 0) }
+    fn new(table: Table, replace: Option<Range<usize>>, text: &str) -> Self {
+        let source = replace.clone().and_then(|r| text.get(r)).unwrap_or("").to_owned();
+        Self { table, replace, source, focus: Some((0, 0)), current: (0, 0) }
     }
 
     fn grid(&mut self, ui: &mut egui::Ui) {

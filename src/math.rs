@@ -28,6 +28,13 @@ pub struct Formula {
     pub environment: Option<String>,
 }
 
+impl Formula {
+    /// Whether the places still exist in a text that may have changed since they were found.
+    pub fn fits(&self, text: &str) -> bool {
+        text.get(self.range.clone()).is_some() && text.get(self.body.clone()).is_some()
+    }
+}
+
 pub const ENVIRONMENTS: [&str; 7] = ["equation", "align", "gather", "multline", "displaymath", "math", "eqnarray"];
 
 /// All complete formulas in a text.

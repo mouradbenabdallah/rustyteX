@@ -88,7 +88,7 @@ fn parse_status(text: &str) -> Status {
         if let Some(head) = line.strip_prefix("# branch.head ") {
             status.branch = head.to_owned();
         } else if let Some(counts) = line.strip_prefix("# branch.ab ") {
-            let mut numbers = counts.split(' ').filter_map(|n| n[1..].parse().ok());
+            let mut numbers = counts.split(' ').filter_map(|n| n.get(1..)?.parse().ok());
             status.ahead = numbers.next().unwrap_or(0);
             status.behind = numbers.next().unwrap_or(0);
             status.published = true;

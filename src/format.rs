@@ -162,7 +162,7 @@ pub fn next_item(text: &str, at: usize) -> Option<Edit> {
     let end = after.trim_start().strip_prefix("\\end{")?;
     let close = text.len() - end.len() + end.find('}')? + 1;
     let environment = text[line.end..close].trim();
-    Some(Edit::marked(line.start..close, &format!("{environment_indent}{environment}\n\u{1}", environment_indent = &indent[..indent.len().saturating_sub(2)])))
+    Some(Edit::marked(line.start..close, &format!("{environment_indent}{environment}\n\u{1}", environment_indent = indent.char_indices().rev().nth(1).map_or("", |(i, _)| &indent[..i]))))
 }
 
 /// Inserts text such as `\cite{}` with the cursor at the mark `\u{1}`.
@@ -282,6 +282,9 @@ mod tests {
         assert_eq!(text, "\\begin{itemize}\n  \\item one\n  \\item \n\\end{itemize}\n");
         let edit = next_item(&text, at + 9).unwrap();
         assert_eq!(edit.apply(&text), "\\begin{itemize}\n  \\item one\n\\end{itemize}\n\n");
+        // Spaces copied from web pages take two bytes.
+        let copied = "\u{a0} \\item \n\\end{itemize}";
+        assert!(next_item(copied, 9).is_some());
         assert!(next_item("plain", 2).is_none() && next_item("\\itemsep x", 9).is_none());
         assert!(next_item("\\item \\ref{a}", 12).is_none(), "not inside braces");
     }
