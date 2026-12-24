@@ -235,11 +235,9 @@ fn write_pdf(texbin: &Path, project: &Path, folder: &mut BuildFolder, job: &str)
     if !folder.plain_pictures {
         let ready = fs::read(&pages).ok().and_then(|p| folder.pictures.replace(&p, project));
         let target = out_dir.join("__ready.xdv");
-        if ready.is_some_and(|ready| fs::write(&target, ready).is_ok()) {
-            if run(&options, &target)?.0 {
-                return Ok(());
-            }
-            // Something is wrong with the document or with our pictures: do it the usual way.
+        // If this fails, something is wrong with the document or with our pictures: do it the usual way.
+        if ready.is_some_and(|ready| fs::write(&target, ready).is_ok()) && run(&options, &target)?.0 {
+            return Ok(());
         }
     }
     let (success, mut text) = run(&options, &pages)?;
