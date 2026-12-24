@@ -115,7 +115,7 @@ fn read_all(text: &str, random: &mut Random) -> (Duration, &'static str) {
         sync.place_of("main.tex", 3);
     });
     timed("log", &mut || {
-        super::extract_errors(text);
+        super::help::problems(text, std::path::Path::new("no-such-folder"), "main.tex");
         packages::missing(text);
     });
     timed("language", &mut || {

@@ -207,7 +207,7 @@ pub struct Suggestion {
     pub insert: String,
 }
 
-const COMMANDS: &str = "\\section{} \\subsection{} \\subsubsection{} \\chapter{} \\part{} \\paragraph{} \\textbf{} \
+pub const COMMANDS: &str = "\\section{} \\subsection{} \\subsubsection{} \\chapter{} \\part{} \\paragraph{} \\textbf{} \
     \\textit{} \\emph{} \\underline{} \\texttt{} \\textsc{} \\text{} \\begin{} \\end{} \\label{} \\ref{} \\eqref{} \
     \\pageref{} \\autoref{} \\cref{} \\cite{} \\citep{} \\citet{} \\footnote{} \\caption{} \\includegraphics{} \
     \\input{} \\include{} \\usepackage{} \\documentclass{} \\title{} \\author{} \\date{} \\url{} \\href{}{} \\item \
@@ -223,15 +223,15 @@ const COMMANDS: &str = "\\section{} \\subsection{} \\subsubsection{} \\chapter{}
     \\Theta \\Lambda \\Xi \\Pi \\Sigma \\Phi \\Psi \\Omega \\small \\large \\Large \\tiny \\color{} \\textcolor{}{} \
     \\frametitle{} \\pause \\sin \\cos \\tan \\log \\ln \\exp \\min \\max";
 
-const ENVIRONMENTS: &str = "document itemize enumerate description figure table tabular tabularx equation equation* \
+pub const ENVIRONMENTS: &str = "document itemize enumerate description figure table tabular tabularx equation equation* \
     align align* gather gather* cases matrix pmatrix bmatrix center flushleft flushright quote quotation abstract \
     verbatim lstlisting minipage theorem lemma proof definition frame block columns tikzpicture thebibliography";
 
-const PACKAGES: &str = "amsmath amssymb amsthm babel biblatex booktabs caption cleveref enumitem fancyhdr float \
+pub const PACKAGES: &str = "amsmath amssymb amsthm babel biblatex booktabs caption cleveref enumitem fancyhdr float \
     fontspec geometry graphicx hyperref listings mathtools microtype multirow natbib polyglossia setspace siunitx \
     subcaption tabularx tikz titlesec tocloft todonotes xcolor";
 
-const CLASSES: &str = "article report book beamer letter memoir";
+pub const CLASSES: &str = "article report book beamer letter memoir";
 
 /// Where the word before the cursor starts, and what it should be.
 fn wanted(text: &str, cursor: usize) -> Option<(usize, Wanted)> {

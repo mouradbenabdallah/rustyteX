@@ -9,6 +9,7 @@ mod compile;
 mod editor;
 mod format;
 mod git;
+mod help;
 mod highlight;
 mod latex;
 mod math;
@@ -17,6 +18,7 @@ mod packages;
 mod pictures;
 mod preview;
 mod project;
+mod report;
 mod search;
 mod share;
 mod spell;
@@ -230,7 +232,7 @@ impl ProjectState {
             }
             let path = root.join(&rel);
             let small = fs::metadata(&path).is_ok_and(|m| m.len() <= LARGEST);
-            let text = small.then(|| fs::read_to_string(&path).ok()).flatten()?;
+            let text = small.then(|| read_text(&path).ok()).flatten()?;
             Some((rel, text))
         })
     }
@@ -291,6 +293,8 @@ enum Dialog {
     Share(share::ShareForm),
     /// Confirms replacing in all files.
     ReplaceAll,
+    /// The text of a report, which the user can change.
+    Report(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -312,6 +316,7 @@ enum TopAction {
     Save,
     ExportPdf,
     About,
+    Report,
     Quit,
     Compile,
     Palette,
@@ -357,8 +362,8 @@ struct App {
     dialog: Dialog,
     show_log: bool,
     log: String,
-    errors: Vec<String>,
-    compile_rx: Option<Receiver<CompileResult>>,
+    errors: Vec<help::Problem>,
+    compile_rx: Option<Receiver<(CompileResult, Vec<help::Problem>)>>,
     compile_started: Option<Instant>,
     compile_msg: String,
     pdf: Option<PdfState>,
@@ -576,7 +581,7 @@ impl App {
             };
             let path = p.root.join(&rel);
             // Another program changed the file while the user typed: keep that version as well.
-            let other = fs::read(&path).ok().filter(|now| *now != p.saved.as_bytes() && *now != p.buffer.as_bytes());
+            let other = fs::read(&path).ok().filter(|now| help::decode(now).0 != p.saved && *now != p.buffer.as_bytes());
             let kept = other.and_then(|bytes| {
                 let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 store::rescue(&p.root, &rel, &format!("other-{time}"), &bytes)
@@ -637,7 +642,7 @@ impl App {
             .map(|i| i.rel.clone());
         if let Some(rel) = first {
             let path = p.root.join(&rel);
-            match fs::read_to_string(&path) {
+            match read_text(&path) {
                 Ok(text) => {
                     p.tabs.push(editor::Tab::new(&rel));
                     p.active = Some(rel);
@@ -760,7 +765,7 @@ impl App {
             return false;
         }
         let path = p.root.join(rel);
-        let text = match fs::read_to_string(&path) {
+        let text = match read_text(&path) {
             Ok(t) => t,
             Err(e) => {
                 self.toast(format!("Could not read {}: {e}", path.display()), true);
@@ -822,7 +827,7 @@ impl App {
         }
         let Some(texbin) = self.texbin.clone() else {
             let msg = format!("No TeX engine found. {NO_TEX_HELP}");
-            self.errors = vec![msg.clone()];
+            self.errors = vec![msg.clone().into()];
             self.log = msg;
             self.show_log = true;
             self.bottom_tab = BottomTab::Problems;
@@ -843,7 +848,9 @@ impl App {
             let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
             folder.shared = shared;
             let result = compile_in(&mut folder, &project_root, &root_file, &texbin);
-            let _ = tx.send(result);
+            let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
+            let found = help::problems(&result.log, &project_root, &main);
+            let _ = tx.send((result, found));
             ctx2.request_repaint();
         });
         self.compile_rx = Some(rx);
@@ -851,18 +858,13 @@ impl App {
     }
 
     fn poll_compile(&mut self) {
-        let res = match self.compile_rx.as_ref().map(Receiver::try_recv) {
+        let (res, found) = match self.compile_rx.as_ref().map(Receiver::try_recv) {
             Some(Ok(result)) => result,
             // The thread failed. Without an answer, the button would stay disabled for good.
-            Some(Err(mpsc::TryRecvError::Disconnected)) => CompileResult {
-                ok: false,
-                status: -1,
-                passes: 0,
-                log: "! rustyteX could not finish the compilation. Try again.".into(),
-                pdf: None,
-                sync: None,
-                elapsed_ms: 0,
-            },
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                let log = "rustyteX could not finish the compilation. Try again.".to_owned();
+                (CompileResult { ok: false, status: -1, passes: 0, log: log.clone(), pdf: None, sync: None, elapsed_ms: 0 }, vec![log.into()])
+            }
             _ => return,
         };
         self.compile_rx = None;
@@ -870,8 +872,9 @@ impl App {
         self.log = res.log.clone();
         self.packages.look(&self.log);
         if res.ok {
-            self.errors.clear();
-            if self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
+            let had_errors = self.errors.iter().any(|p| !p.warning);
+            self.errors = found;
+            if had_errors && self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
                 self.show_log = false;
             }
             self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
@@ -888,7 +891,7 @@ impl App {
                         self.render_want = None;
                     }
                     Err(e) => {
-                        self.errors = vec![e.clone()];
+                        self.errors = vec![e.clone().into()];
                         self.show_log = true;
             self.bottom_tab = BottomTab::Problems;
                         self.compile_msg = "PDF preview failed".into();
@@ -901,9 +904,9 @@ impl App {
             self.bottom_tab = BottomTab::Problems;
             }
         } else {
-            let mut errs = extract_errors(&res.log);
-            if errs.is_empty() {
-                errs.push(format!("Compilation failed (exit status {}). Open the log for details.", res.status));
+            let mut errs = found;
+            if errs.iter().all(|p| p.warning) {
+                errs.push(format!("Compilation failed (exit status {}). Open the log for details.", res.status).into());
             }
             self.errors = errs;
             if !self.quiet || self.packages.missing.is_some() {
@@ -1068,6 +1071,7 @@ impl App {
             }
             TopAction::ExportPdf => self.export_pdf(),
             TopAction::About => self.show_about = true,
+            TopAction::Report => self.open_report(),
             TopAction::Compile => {
                 self.recompile = false;
                 self.start_compile(ctx);
@@ -1292,6 +1296,11 @@ impl App {
             Dialog::Clone(form) => {
                 if self.clone_dialog(ctx, form) {
                     self.dialog = dlg;
+                }
+            }
+            Dialog::Report(text) => {
+                if self.report_dialog(ctx, text) {
+                    self.dialog = Dialog::Report(std::mem::take(text));
                 }
             }
             Dialog::ReplaceAll => {
@@ -1569,48 +1578,9 @@ impl App {
     }
 }
 
-fn is_error_line(trimmed: &str) -> bool {
-    let file_line_error = {
-        let mut parts = trimmed.splitn(3, ':');
-        match (parts.next(), parts.next()) {
-            (Some(file), Some(line)) => {
-                (file.ends_with(".tex") || file.ends_with(".sty") || file.ends_with(".cls") || file.ends_with(".ltx"))
-                    && line.trim().parse::<u32>().is_ok()
-            }
-            _ => false,
-        }
-    };
-    trimmed.contains(": error:")
-        || file_line_error
-        || trimmed.starts_with("! ")
-        || trimmed.starts_with("! LaTeX Error")
-        || trimmed.starts_with("! Package")
-        || trimmed.contains("Fatal error occurred")
-}
-
-fn extract_errors(log: &str) -> Vec<String> {
-    let lines: Vec<&str> = log.lines().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < lines.len() && out.len() < 8 {
-        let trimmed = lines[i].trim();
-        if is_error_line(trimmed) {
-            let mut entry = trimmed.to_string();
-            if i + 1 < lines.len() {
-                let next = lines[i + 1].trim();
-                if !next.is_empty() && !is_error_line(next) && next.len() < 160 && !next.starts_with("See the LaTeX manual") {
-                    entry.push_str(" — ");
-                    entry.push_str(next);
-                    i += 1;
-                }
-            }
-            if !out.contains(&entry) {
-                out.push(entry);
-            }
-        }
-        i += 1;
-    }
-    out
+/// Text files from older programs may not be in UTF-8.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    Ok(help::decode(&fs::read(path)?).0)
 }
 
 fn main() -> eframe::Result {
@@ -1680,14 +1650,6 @@ mod tests {
         let (tops, height) = page_column(&[a4, slide, a4]);
         assert_eq!(tops, [12.0, 866.0, 1178.0]);
         assert_eq!(height, 2032.0);
-    }
-
-    #[test]
-    fn extracts_tex_errors() {
-        let log = "This is XeTeX\n./main.tex:12: Undefined control sequence.\n! LaTeX Error: File `foo.sty' not found.\nSee the LaTeX manual.\n";
-        let errs = extract_errors(log);
-        assert!(errs.iter().any(|e| e.contains("Undefined control sequence")));
-        assert!(errs.iter().any(|e| e.contains("File `foo.sty' not found")));
     }
 
     #[test]

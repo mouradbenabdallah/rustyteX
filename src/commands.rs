@@ -83,6 +83,7 @@ impl App {
         add("Open folder", "Ctrl+O", TopAction::OpenFolder);
         add("Import ZIP", "", TopAction::ImportZip);
         add("Clone from GitHub", "", TopAction::Clone);
+        add("Report a problem", "", TopAction::Report);
         add("About rustyteX", "", TopAction::About);
         if let Some(project) = &self.project {
             for item in project.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)) {

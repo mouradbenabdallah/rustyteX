@@ -177,7 +177,7 @@ impl App {
             return edit.insert.chars().count();
         }
         let path = project.root.join(&document);
-        let Ok(mut text) = fs::read_to_string(&path) else {
+        let Ok(mut text) = read_text(&path) else {
             return 0;
         };
         if let Some(edit) = format::need_package(&text, package) {

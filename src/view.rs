@@ -27,22 +27,6 @@ pub fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
     clicked
 }
 
-/// Splits "./main.tex:5: message" into the file, line and message.
-fn problem_location(entry: &str) -> (Option<(&str, usize)>, &str) {
-    let mut from = 0;
-    while let Some(i) = entry[from..].find(':') {
-        let colon = from + i;
-        let rest = &entry[colon + 1..];
-        if let Some((line, message)) = rest.split_once(':') {
-            if let Ok(line) = line.trim().parse::<usize>() {
-                return (Some((entry[..colon].trim_start_matches("./"), line)), message.trim());
-            }
-        }
-        from = colon + 1;
-    }
-    (None, entry.trim_start_matches("! "))
-}
-
 /// Draws a picture as large as it fits, but not larger than it is. Returns its size in pixels.
 pub fn picture_in(ui: &mut egui::Ui, p: &Palette, shown: crate::math::Shown, space: egui::Vec2) -> Option<egui::Vec2> {
     match shown {
@@ -313,6 +297,9 @@ impl App {
                     });
                     ui.menu_button("Help", |ui| {
                         ui.set_min_width(170.0);
+                        if menu_item(ui, "Report a problem…", "") {
+                            action = Some(TopAction::Report);
+                        }
                         if menu_item(ui, "About rustyteX", "") {
                             action = Some(TopAction::About);
                         }
@@ -438,8 +425,11 @@ impl App {
                 } else if self.errors.is_empty() {
                     ui.label(small(self.compile_msg.clone(), p.muted));
                 } else {
-                    let n = self.errors.len();
-                    let text = small(format!("{n} problem{}", if n == 1 { "" } else { "s" }), p.error);
+                    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+                    let text = match self.errors.iter().filter(|e| !e.warning).count() {
+                        0 => small(format!("{}, {}", self.compile_msg, count(self.errors.len(), "warning")), p.muted),
+                        n => small(count(n, "problem"), p.error),
+                    };
                     if ui.add(egui::Label::new(text).sense(Sense::click())).clicked() {
                         self.bottom_tab = BottomTab::Problems;
                         self.show_log = !self.show_log;
@@ -552,6 +542,8 @@ impl App {
         let mut open = self.show_log && !self.focus;
         let mut close = false;
         let mut install = false;
+        let mut repair = None;
+        let mut report = false;
         let mut goto = None;
         egui::Panel::bottom("bottom_panel")
             .resizable(true)
@@ -601,9 +593,15 @@ impl App {
                                 ui.label(RichText::new("No problems").color(p.muted));
                             }
                             for entry in &self.errors {
-                                if let Some(target) = problem_row(ui, p, entry) {
-                                    goto = Some(target);
+                                match problem_row(ui, p, entry) {
+                                    Some(Asked::Show(file, line)) => goto = Some((file, line)),
+                                    Some(Asked::Fix(fix)) => repair = Some(fix),
+                                    None => {}
                                 }
+                            }
+                            if self.errors.iter().any(|e| !e.warning) {
+                                ui.add_space(4.0);
+                                report = ui.link(RichText::new("This does not help? Report a problem").size(12.0)).clicked();
                             }
                         }
                         BottomTab::Search => {
@@ -654,6 +652,12 @@ impl App {
         }
         if install {
             self.install_packages();
+        }
+        if let Some(fix) = repair {
+            self.repair(&fix);
+        }
+        if report {
+            self.open_report();
         }
     }
 
@@ -856,28 +860,104 @@ fn outline_list(ui: &mut egui::Ui, p: &Palette, project: &ProjectState, line: us
     clicked
 }
 
-/// One problem. Returns its file and line when clicked.
-fn problem_row(ui: &mut egui::Ui, p: &Palette, entry: &str) -> Option<(String, usize)> {
-    let (location, message) = problem_location(entry);
-    // TeX prints the unknown command on a separate line.
-    let message = message.replace(". — <recently read> ", ": ");
+impl App {
+    /// Makes a repair that the user chose, and compiles again.
+    pub fn repair(&mut self, fix: &crate::help::Fix) {
+        use crate::help::{convert_picture, decode, old_encodings, Change};
+        self.write_shared();
+        if !self.save_active() {
+            return;
+        }
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
+        let root = project.root.clone();
+        let result = (|| -> Result<(), String> {
+            if fix.change == Change::Encoding {
+                for path in old_encodings(&root) {
+                    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+                    let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
+                    store::rescue(&root, &rel, "original", &bytes).ok_or("Could not keep a copy of the old file.")?;
+                    store::write(&path, decode(&bytes).0.as_bytes()).map_err(|e| e.to_string())?;
+                }
+                return Ok(());
+            }
+            if let Change::Picture { from, to, .. } = &fix.change {
+                convert_picture(&root.join(from), &root.join(to))?;
+            }
+            let main = project.document().unwrap_or_default();
+            let file = fix.change.file(&main).unwrap_or_default().to_owned();
+            let gone = "The text has changed. Recompile and try again.";
+            if project.active.as_ref() == Some(&file) {
+                project.buffer = fix.change.apply(&project.buffer).ok_or(gone)?;
+            } else {
+                let path = root.join(&file);
+                let text = read_text(&path).map_err(|e| e.to_string())?;
+                let new = fix.change.apply(&text).ok_or(gone)?;
+                store::write(&path, new.as_bytes()).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        project.refresh();
+        self.text_changed();
+        match result {
+            Ok(()) => {
+                self.toast(format!("Done: {}", fix.label), false);
+                self.recompile = true;
+            }
+            Err(message) => self.toast(message, true),
+        }
+    }
+}
+
+/// What the user did in the list of problems.
+enum Asked {
+    Show(String, usize),
+    Fix(crate::help::Fix),
+}
+
+fn problem_row(ui: &mut egui::Ui, p: &Palette, problem: &crate::help::Problem) -> Option<Asked> {
+    let mut asked = None;
     let width = ui.available_width();
+    let button = problem.fix.as_ref().map(|fix| {
+        let text = ui.painter().layout_no_wrap(fix.label.clone(), FontId::proportional(13.0), p.text);
+        vec2(text.size().x.min(width * 0.4) + 22.0, 26.0)
+    });
     let mut job = LayoutJob::default();
-    job.wrap.max_width = width - 34.0;
-    job.append(&message, 0.0, TextFormat::simple(FontId::proportional(13.0), p.text));
-    if let Some((file, line)) = location {
-        job.append(&format!("{file}, line {line}"), 12.0, TextFormat::simple(FontId::proportional(12.0), p.muted));
+    job.wrap.max_width = width - 34.0 - button.map_or(0.0, |b| b.x + 10.0);
+    let title = egui::FontFamily::Name("semibold".into());
+    job.append(&problem.title, 0.0, TextFormat::simple(FontId::new(13.0, title), p.text));
+    if let Some((file, line)) = &problem.place {
+        job.append(&format!("{file},\u{a0}line\u{a0}{line}"), 12.0, TextFormat::simple(FontId::proportional(12.0), p.muted));
+    }
+    if !problem.advice.is_empty() {
+        job.append(&format!("\n{}", problem.advice), 0.0, TextFormat { line_height: Some(19.0), ..TextFormat::simple(FontId::proportional(13.0), p.muted) });
     }
     let galley = ui.painter().layout_job(job);
-    let sense = if location.is_some() { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y + 8.0), sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, entry));
-    let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered() && location.is_some());
+    let sense = if problem.place.is_some() { Sense::click() } else { Sense::hover() };
+    let height = galley.size().y.max(button.map_or(0.0, |b| b.y)) + 10.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &problem.title));
+    let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered() && problem.place.is_some());
     ui.painter().rect_filled(rect.expand2(vec2(4.0, 0.0)), CornerRadius::same(4), p.hover.gamma_multiply(hover));
-    ui.painter().text(rect.left_top() + vec2(9.0, 12.0), Align2::CENTER_CENTER, icon::ERROR, icon_font(15.0), p.error);
-    ui.painter().galley(rect.left_top() + vec2(26.0, 4.0), galley, p.text);
-    let (file, line) = location?;
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked().then(|| (file.to_string(), line))
+    let color = if problem.warning { p.muted } else { p.error };
+    ui.painter().text(rect.left_top() + vec2(9.0, 13.0), Align2::CENTER_CENTER, icon::ERROR, icon_font(15.0), color);
+    ui.painter().galley(rect.left_top() + vec2(26.0, 5.0), galley, p.text);
+    if let Some((fix, size)) = problem.fix.as_ref().zip(button) {
+        let place = Rect::from_min_size(pos2(rect.right() - size.x - 4.0, rect.top() + 5.0), size);
+        // Not with `put`, which would move the next row up to the button.
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        if child.add_sized(size, egui::Button::new(&fix.label).truncate()).clicked() {
+            asked = Some(Asked::Fix(fix.clone()));
+        }
+    }
+    let response = if problem.raw.is_empty() { response } else { response.on_hover_text(&problem.raw) };
+    if let Some((file, line)) = &problem.place {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            asked = Some(Asked::Show(file.clone(), *line));
+        }
+    }
+    asked
 }
 
 #[cfg(test)]
@@ -886,13 +966,6 @@ mod tests {
     use crate::preview::GLIDE_TIME;
     use eframe::egui::{Event, Key, Modifiers, Role};
     use std::time::Instant;
-
-    #[test]
-    fn finds_problem_locations() {
-        assert_eq!(problem_location("./main.tex:5: Undefined control sequence."), (Some(("main.tex", 5)), "Undefined control sequence."));
-        assert_eq!(problem_location("C:/a b/x.sty:12: Oops: again"), (Some(("C:/a b/x.sty", 12)), "Oops: again"));
-        assert_eq!(problem_location("! LaTeX Error: File `x' not found."), (None, "LaTeX Error: File `x' not found."));
-    }
 
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
@@ -944,12 +1017,44 @@ mod tests {
     #[test]
     fn clicking_a_problem_moves_the_cursor_to_its_line() {
         let (dir, mut ui) = open_app("problem");
-        ui.state_mut().errors = vec!["./main.tex:3: Something is wrong".into()];
+        ui.state_mut().errors = vec![crate::help::Problem { place: Some(("main.tex".into(), 3)), .."Something is wrong".into() }];
         ui.state_mut().show_log = true;
         ui.run_steps(60);
-        ui.get_by_label("./main.tex:3: Something is wrong").click();
+        ui.get_by_label("Something is wrong").click();
         ui.run_steps(10);
         assert_eq!(ui.state().cursor, (3, 1));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_problem_is_repaired_with_one_click() {
+        let (dir, mut ui) = open_app("repair");
+        let change = |file: &str, old: &str, new: &str| crate::help::Change::Line { file: file.into(), line: 1, old: old.into(), new: new.into() };
+        let fix = |label: &str, change| Some(crate::help::Fix { label: label.into(), change });
+        let problems = [
+            crate::help::Problem { fix: fix("Repair two", change("main.tex", "two", "deux")), .."Here".into() },
+            crate::help::Problem { fix: fix("Repair hello", change("parts/intro.tex", "Hello", "Salut")), .."Elsewhere".into() },
+        ];
+        ui.state_mut().errors = problems.to_vec();
+        ui.state_mut().show_log = true;
+        ui.run_steps(30);
+        ui.get_by_label("Repair two").click();
+        ui.run_steps(3);
+        assert_eq!(buffer(&ui), "one\ndeux\nthree\nfour\n");
+        ui.state_mut().errors = problems.to_vec();
+        ui.state_mut().show_log = true;
+        ui.run_steps(30);
+        ui.get_by_label("Repair hello").click();
+        ui.run_steps(3);
+        assert_eq!(fs::read_to_string(dir.join("parts/intro.tex")).unwrap(), "Salut\n");
+        ui.state_mut().errors = problems.to_vec();
+        ui.run_steps(5);
+        ui.get_by_label("This does not help? Report a problem").click();
+        ui.run_steps(5);
+        assert!(matches!(&ui.state().dialog, Dialog::Report(text) if text.contains("rustyteX") && !text.contains(&*dir.to_string_lossy())));
+        ui.get_by_label("Cancel").click();
+        ui.run_steps(3);
+        assert!(matches!(ui.state().dialog, Dialog::None));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1896,7 +2001,7 @@ mod tests {
         ui.state_mut().render_rx = Some(mpsc::channel().1);
         ui.state_mut().render_pending = Some((1, 50));
         ui.run_steps(2);
-        assert!(ui.state().compile_rx.is_none() && ui.state().errors[0].contains("Try again"));
+        assert!(ui.state().compile_rx.is_none() && ui.state().errors[0].title.contains("Try again"));
         assert!(ui.state().render_pending != Some((1, 50)) && ui.state().pdf.as_ref().unwrap().errors.contains_key(&1));
         let _ = fs::remove_dir_all(dir);
     }
