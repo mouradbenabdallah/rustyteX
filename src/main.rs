@@ -3,6 +3,7 @@
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod collab;
 mod commands;
 mod compile;
 mod editor;
@@ -15,6 +16,7 @@ mod pdf;
 mod preview;
 mod project;
 mod search;
+mod share;
 mod spell;
 mod symbols;
 mod synctex;
@@ -283,6 +285,7 @@ enum Dialog {
     Table(tools::TableEditor),
     Git,
     Clone(sync::CloneForm),
+    Share(share::ShareForm),
     /// Confirms replacing in all files.
     ReplaceAll,
 }
@@ -331,6 +334,7 @@ enum TopAction {
     Tool(tools::Tool),
     Git,
     Clone,
+    Share,
 }
 
 /// Asks TeX for its version without making the window wait. Starting TeX once in the background
@@ -407,6 +411,7 @@ struct App {
     show_thumbs: bool,
     tools: tools::Tools,
     git: sync::GitPanel,
+    share: Option<share::Share>,
     /// Previews in the template gallery.
     template_images: HashMap<Template, egui::TextureHandle>,
     sync: Option<SyncTex>,
@@ -478,6 +483,7 @@ impl App {
             show_thumbs: false,
             tools: Default::default(),
             git: Default::default(),
+            share: None,
             template_images: HashMap::new(),
             sync: None,
             recompile: false,
@@ -689,6 +695,7 @@ impl App {
 
     /// Shows `rel` in the editor. Returns whether it is now the active file.
     fn select_file(&mut self, rel: &str) -> bool {
+        self.write_shared();
         let Some(p) = self.project.as_ref() else {
             return false;
         };
@@ -737,6 +744,7 @@ impl App {
             return;
         }
         self.quiet = std::mem::take(&mut self.recompile);
+        self.write_shared();
         if !self.save_active() {
             return;
         }
@@ -1036,6 +1044,7 @@ impl App {
                 None => self.close_project(),
             },
             TopAction::Tool(tool) => self.run_tool(tool),
+            TopAction::Share => self.dialog = Dialog::Share(share::ShareForm::new(&self.cfg)),
             TopAction::Git => self.open_git(ctx),
             TopAction::Clone => self.dialog = Dialog::Clone(sync::CloneForm::new()),
             TopAction::Quit => {
@@ -1124,6 +1133,16 @@ impl App {
                 self.handle_action(action, ctx);
             }
         }
+        if let Some(name) = self.project.as_ref().and_then(|p| p.active.clone()).filter(|_| self.share.is_some()) {
+            if ctx.memory(|m| m.has_focus(editor::editor_id(&name))) {
+                if pressed(shift, Key::Z) || pressed(ctrl, Key::Y) {
+                    self.undo_shared(ctx, true);
+                }
+                if pressed(ctrl, Key::Z) {
+                    self.undo_shared(ctx, false);
+                }
+            }
+        }
         if pressed(shift, Key::Tab) {
             self.next_tab(-1);
         }
@@ -1192,6 +1211,11 @@ impl App {
             Dialog::Git => {
                 if self.git_dialog(ctx) {
                     self.dialog = Dialog::Git;
+                }
+            }
+            Dialog::Share(form) => {
+                if self.share_dialog(ctx, form) {
+                    self.dialog = dlg;
                 }
             }
             Dialog::Clone(form) => {
@@ -1414,6 +1438,7 @@ impl App {
         self.update_spelling(&ctx);
         self.update_formulas(&ctx);
         self.update_git(&ctx);
+        self.update_share(&ctx);
 
         self.animate_theme(&ctx);
         self.show(ui, &ctx);
@@ -1492,10 +1517,18 @@ fn main() -> eframe::Result {
         println!("rustyteX {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if let Some(at) = args.iter().position(|a| a == "--relay") {
+        if let Err(e) = collab::run_relay(args.get(at + 1).map(String::as_str)) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("rustyteX {} — native offline LaTeX editor", env!("CARGO_PKG_VERSION"));
         println!();
         println!("Usage: rustytex [FILE.tex | PROJECT_FOLDER] [--version] [--help]");
+        println!("       rustytex --relay [ADDRESS:PORT]   connect people who work together over the internet");
         println!();
         println!("Environment variables:");
         println!("  TEXBIN   folder containing xelatex (default: the included TeX, or an installed one)");

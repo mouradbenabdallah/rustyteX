@@ -485,7 +485,7 @@ mod tests {
                     if let (Some(folder), Some(pdf)) = (previews, result.as_ref().and_then(|r| r.pdf.clone())) {
                         let page = crate::pdf::render_page(std::sync::Arc::new(pdf), 0, 280).unwrap();
                         let [width, height] = page.size.map(|n| n as u32);
-                        let colors: Vec<u8> = page.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+                        let colors: Vec<u8> = page.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
                         let path = folder.join(format!("{t:?}.png"));
                         image::save_buffer(path, &colors, width, height, image::ExtendedColorType::Rgb8).unwrap();
                     }

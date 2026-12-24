@@ -141,18 +141,11 @@ pub mod icon {
     pub const CODE: &str = "\u{e1bc}";
     pub const BRANCH: &str = "\u{e278}";
     pub const PEOPLE: &str = "\u{e68e}";
-    pub const ARROW_UP: &str = "\u{e08e}";
-    pub const ARROW_DOWN: &str = "\u{e03e}";
-    pub const SYNC: &str = "\u{e094}";
     pub const TRASH: &str = "\u{e4a6}";
     pub const ALIGN_LEFT: &str = "\u{e484}";
     pub const ALIGN_CENTER: &str = "\u{e480}";
     pub const ALIGN_RIGHT: &str = "\u{e486}";
-    pub const CHECK: &str = "\u{e182}";
-    pub const COPY: &str = "\u{e1ca}";
     pub const DRAW: &str = "\u{e806}";
-    pub const SEARCH: &str = "\u{e30c}";
-    pub const LAYOUT: &str = "\u{e6d6}";
 }
 
 pub fn semibold_family() -> FontFamily {

@@ -140,6 +140,9 @@ impl App {
                 if theme::theme_switch(ui, self.cfg.dark, self.darkness).clicked() {
                     self.switch_theme();
                 }
+                if self.project.is_some() && self.people_button(ui) {
+                    action = Some(TopAction::Share);
+                }
                 if self.project.is_some() && self.git_button(ui) {
                     action = Some(TopAction::Git);
                 }
@@ -185,6 +188,9 @@ impl App {
                         }
                         if open && menu_item(ui, "Export PDF…", "Ctrl+E") {
                             action = Some(TopAction::ExportPdf);
+                        }
+                        if open && menu_item(ui, "Work together…", "") {
+                            action = Some(TopAction::Share);
                         }
                         if open && menu_item(ui, "Sync with GitHub…", "") {
                             action = Some(TopAction::Git);
@@ -687,7 +693,7 @@ pub fn template_gallery(
                     ui.painter().rect_filled(card, CornerRadius::same(6), v.widgets.hovered.weak_bg_fill);
                     // The page keeps its shape and is lifted a little under the pointer.
                     let room = card.shrink(12.0 - 3.0 * hover);
-                    let size = image.size_vec2();
+                    let size = image.resolution_vec2();
                     let page = Rect::from_center_size(card.center(), size * (room.width() / size.x).min(room.height() / size.y));
                     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     ui.painter().image(image.id(), page, whole, egui::Color32::WHITE);
@@ -714,6 +720,9 @@ fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>)
     }
     if welcome_row(ui, p, icon::ZIP, "Import ZIP", None).clicked() {
         *action = Some(TopAction::ImportZip);
+    }
+    if welcome_row(ui, p, icon::PEOPLE, "Join a shared project", None).clicked() {
+        *action = Some(TopAction::Share);
     }
     if welcome_row(ui, p, icon::BRANCH, "Clone from GitHub", None).clicked() {
         *action = Some(TopAction::Clone);
@@ -1528,6 +1537,65 @@ mod tests {
         ui.run_steps(5);
         assert!(!ui.state().cfg.visual);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_windows_write_together() {
+        let (dir, mut ann) = open_document("ann", "world");
+        ann.state_mut().save_active();
+        let wake: collab::Wake = std::sync::Arc::new(|| {});
+        let files = ann.state().files_for_test();
+        let session = collab::host("Demo", "Ann", files, None, wake.clone()).unwrap();
+        let port = session.invitation.address.rsplit(':').next().unwrap().to_owned();
+        let address = session.invitation.to_string().replacen(&session.invitation.address, &format!("127.0.0.1:{port}"), 1);
+        ann.state_mut().begin_session(session, true);
+        let (other, mut ben) = open_app("ben");
+        let session = collab::join(collab::Invitation::parse(&address).unwrap(), "Ben", wake).unwrap();
+        ben.state_mut().begin_session(session, false);
+
+        let both = |ann: &mut Harness<App>, ben: &mut Harness<App>, done: &dyn Fn(&App, &App) -> bool, what: &str| {
+            for _ in 0..200 {
+                ann.run_steps(1);
+                ben.run_steps(1);
+                if done(ann.state(), ben.state()) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            panic!("{what}: {:?} / {:?}", source(ann), source(ben));
+        };
+        let text = |app: &App| app.project.as_ref().unwrap().buffer.clone();
+        both(&mut ann, &mut ben, &|_, b| text(b) == DOCUMENT && b.project.as_ref().unwrap().root.ends_with("Demo (shared)") || text(b) == DOCUMENT, "opening");
+        let copy = ben.state().project.as_ref().unwrap().root.clone();
+        assert!(copy != other && copy.join("parts/intro.tex").is_file());
+
+        // Both type at the same time, at different places.
+        let at = DOCUMENT.find("Hello").unwrap();
+        ben.state_mut().goto = Some(editor::Goto::Range(at..at, true));
+        ben.run_steps(5);
+        ann.event(Event::Text("moon".into()));
+        ben.event(Event::Text("Oh! ".into()));
+        both(&mut ann, &mut ben, &|a, b| text(a).contains("Oh! Hello moon\n") && text(a) == text(b), "typing");
+        // Undo takes back only what Ann wrote.
+        ann.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        both(&mut ann, &mut ben, &|a, b| text(a).contains("Oh! Hello world\n") && text(a) == text(b), "undo");
+        // Each sees where the other is.
+        assert_eq!(ann.state().share.as_ref().unwrap().people.values().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Ben"]);
+        // A picture that Ben adds appears in Ann's project, and changes in closed files are saved.
+        ben.event(Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([4, 4], egui::Color32::RED))));
+        both(&mut ann, &mut ben, &|a, b| dir.join("images/image-1.png").is_file() && text(a) == text(b), "picture");
+        ben.state_mut().select_file("parts/intro.tex");
+        ben.run_steps(3);
+        ben.state_mut().project.as_mut().unwrap().buffer = "Changed by Ben\n".into();
+        ben.state_mut().text_changed();
+        both(&mut ann, &mut ben, &|_, _| fs::read_to_string(dir.join("parts/intro.tex")).unwrap() == "Changed by Ben\n", "closed file");
+        // When Ann stops sharing, Ben keeps the copy.
+        ann.state_mut().share = None;
+        both(&mut ann, &mut ben, &|_, b| b.share.is_none(), "end");
+        assert!(copy.join("images/image-1.png").is_file());
+        for dir in [dir, other, copy] {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

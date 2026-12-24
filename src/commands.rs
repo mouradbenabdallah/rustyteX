@@ -64,6 +64,7 @@ impl App {
             add(if self.cfg.visual { "Use code editor" } else { "Use visual editor" }, "", TopAction::ToggleVisual);
             add("Export PDF", "Ctrl+E", TopAction::ExportPdf);
             add("Export project as ZIP", "", TopAction::ExportZip);
+            add("Work together", "", TopAction::Share);
             add("Sync with GitHub", "", TopAction::Git);
             add("New file", "Ctrl+N", TopAction::NewFile);
             add("Save", "Ctrl+S", TopAction::Save);

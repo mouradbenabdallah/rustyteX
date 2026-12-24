@@ -14,7 +14,10 @@ publish = false
 eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "clipboard", "links"] }
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+getrandom = "0.4"
+operational-transform = "0.6"
 rfd = "0.18"
+snow = "0.10"
 spellbook = "0.4.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

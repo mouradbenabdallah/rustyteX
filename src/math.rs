@@ -246,7 +246,7 @@ fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<
         }
         let picture = pdf::render_page(bytes.clone(), this, ((width + 2.0) * PIXELS_PER_POINT) as u32).map(|page| Picture {
             size: page.size,
-            ink: page.rgba.chunks_exact(4).map(|p| 255 - p[1]).collect(),
+            ink: page.rgba.as_chunks::<4>().0.iter().map(|p| 255 - p[1]).collect(),
             width: width + 2.0,
             height: height + depth + 2.0,
             depth: depth + 1.0,

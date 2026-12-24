@@ -393,6 +393,10 @@ pub struct Config {
     pub live_preview: bool,
     /// Show the visual editor instead of the source code.
     pub visual: bool,
+    /// Shown to others in shared projects.
+    pub name: String,
+    /// Address of a relay for sharing over the internet.
+    pub relay: String,
     pub spelling: Language,
 }
 
@@ -406,6 +410,8 @@ impl Default for Config {
             check_updates: true,
             live_preview: true,
             visual: false,
+            name: String::new(),
+            relay: String::new(),
             spelling: Language::Auto,
         }
     }
@@ -415,6 +421,8 @@ impl Default for Config {
 const NO_UPDATES: &str = "no-update-check";
 const NO_LIVE_PREVIEW: &str = "no-live-preview";
 const VISUAL: &str = "visual-editor";
+const NAME: &str = "name=";
+const RELAY: &str = "relay=";
 const SPELLING: &str = "spelling=";
 
 pub fn config_path() -> Option<PathBuf> {
@@ -448,11 +456,14 @@ pub fn load_config() -> Config {
     cfg.check_updates = !text.lines().any(|l| l.trim() == NO_UPDATES);
     cfg.live_preview = !text.lines().any(|l| l.trim() == NO_LIVE_PREVIEW);
     cfg.visual = text.lines().any(|l| l.trim() == VISUAL);
+    let setting = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").trim().to_owned();
+    cfg.name = setting(NAME);
+    cfg.relay = setting(RELAY);
     let language = text.lines().find_map(|l| Language::from_code(l.trim().strip_prefix(SPELLING)?));
     cfg.spelling = language.unwrap_or(cfg.spelling);
     let mut projs: Vec<PathBuf> = lines
         .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES && *l != NO_LIVE_PREVIEW && *l != VISUAL && !l.starts_with(SPELLING))
+        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES && *l != NO_LIVE_PREVIEW && *l != VISUAL && !l.starts_with(NAME) && !l.starts_with(RELAY) && !l.starts_with(SPELLING))
         .map(PathBuf::from)
         .collect();
     cfg.last_project = projs.first().cloned();
@@ -487,6 +498,11 @@ pub fn save_config(cfg: &Config) {
     if cfg.visual {
         out.push_str(VISUAL);
         out.push('\n');
+    }
+    for (name, value) in [(NAME, &cfg.name), (RELAY, &cfg.relay)] {
+        if !value.is_empty() {
+            out.push_str(&format!("{name}{}\n", value.replace(['\r', '\n'], " ")));
+        }
     }
     out.push_str(&format!("{SPELLING}{}\n", cfg.spelling.code()));
     let mut paths: Vec<String> = Vec::new();

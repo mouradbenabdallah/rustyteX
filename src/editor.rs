@@ -394,6 +394,7 @@ impl App {
 
     /// Replaces in every file of the project. The user has confirmed this.
     pub fn replace_in_project(&mut self) {
+        self.write_shared();
         if !self.save_active() {
             return;
         }
@@ -848,6 +849,15 @@ impl App {
                 }
             }
 
+            if let Some(share) = &self.share {
+                let count = project.buffer.chars().count();
+                for (person_id, person) in share.people.iter().filter(|(_, p)| p.path == name) {
+                    let range = person.range.start.min(count)..person.range.end.min(count);
+                    let caret = galley.pos_from_cursor(CCursor::new(range.end)).translate(origin.to_vec2());
+                    let selected = if range.is_empty() { Vec::new() } else { range_rects(galley, origin, &range) };
+                    crate::share::paint_cursor(ui, *person_id, person, caret, &selected);
+                }
+            }
             if visual {
                 let tables = visual::paint(ui, galley, origin, &self.tools.visual.placed, &setting);
                 if response.clicked() {
@@ -926,7 +936,7 @@ impl App {
                 word = Some(());
             }
             if let Some(formula) = formula.as_ref().filter(|f| response.has_focus() && f.range.end <= project.buffer.len()) {
-                let ends = to_chars(&project.buffer, &[formula.range.clone()]);
+                let ends = to_chars(&project.buffer, std::slice::from_ref(&formula.range));
                 let rects = range_rects(galley, origin, &ends[0]);
                 formula_place = Some((rects[0], rects[rects.len() - 1].bottom()));
             }

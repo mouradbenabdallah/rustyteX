@@ -588,7 +588,7 @@ pub fn layout(
     let mut add = |range: Range<usize>, format: TextFormat, leading_space: f32, wrap_indent: f32| {
         if !range.is_empty() {
             let byte_range = egui::text::ByteIndex(range.start)..egui::text::ByteIndex(range.end);
-            job.sections.push(LayoutSection { leading_space, wrap_indent, byte_range: byte_range.into(), format });
+            job.sections.push(LayoutSection { leading_space, wrap_indent, byte_range, format });
         }
     };
     let code = TextFormat {
@@ -710,7 +710,7 @@ pub fn layout(
         job.sections.push(LayoutSection {
             leading_space: 0.0,
             wrap_indent: 0.0,
-            byte_range: (egui::text::ByteIndex(0)..egui::text::ByteIndex(0)).into(),
+            byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(0),
             format,
         });
     }

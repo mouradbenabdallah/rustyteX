@@ -186,7 +186,7 @@ pub fn inside(text: &str, position: usize) -> bool {
 
 /// Escapes characters that would break a table, but keeps LaTeX and formulas.
 fn escape(text: &str) -> String {
-    let formulas = text.matches('$').count() % 2 == 0;
+    let formulas = text.matches('$').count().is_multiple_of(2);
     let mut out = String::new();
     let mut math = false;
     let mut escaped = false;

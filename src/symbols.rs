@@ -23,7 +23,7 @@ pub fn all() -> &'static [Symbol] {
     static SYMBOLS: OnceLock<Vec<Symbol>> = OnceLock::new();
     SYMBOLS.get_or_init(|| {
         let shapes = include_bytes!("../assets/symbols/shapes.bin").chunks_exact(POINTS * 2);
-        let point = |p: &[u8]| pos2(p[0] as f32 / 255.0, p[1] as f32 / 255.0);
+        let point = |p: &[u8; 2]| pos2(p[0] as f32 / 255.0, p[1] as f32 / 255.0);
         include_str!("../assets/symbols/symbols.tsv")
             .lines()
             .zip(shapes)
@@ -35,7 +35,7 @@ pub fn all() -> &'static [Symbol] {
                     glyph: fields.next()?,
                     words: fields.next()?,
                     ams: fields.next() == Some("ams"),
-                    shape: shape.chunks_exact(2).map(point).collect(),
+                    shape: shape.as_chunks::<2>().0.iter().map(point).collect(),
                 })
             })
             .collect()
@@ -138,7 +138,7 @@ mod tests {
         let forall = [line(&[(0.0, 0.0), (45.0, 100.0), (88.0, 2.0)]), line(&[(20.0, 42.0), (70.0, 41.0)])];
         assert!(commands(recognize(&forall))[..3].contains(&"\\forall"), "{:?}", commands(recognize(&forall)));
         let infinity: Vec<_> = (0..=60).map(|i| i as f32 / 60.0 * std::f32::consts::TAU).map(|t| pos2(60.0 * t.sin(), 25.0 * (2.0 * t).sin())).collect();
-        assert!(commands(recognize(&[infinity.clone()]))[..3].contains(&"\\infty"), "{:?}", commands(recognize(&[infinity])));
+        assert!(commands(recognize(std::slice::from_ref(&infinity)))[..3].contains(&"\\infty"), "{:?}", commands(recognize(&[infinity])));
         assert!(recognize(&[]).is_empty());
         assert_eq!(recognize(&[line(&[(5.0, 5.0)])]).len(), 12, "a dot must not crash");
     }
