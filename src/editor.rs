@@ -415,7 +415,7 @@ impl App {
             if count == 0 {
                 continue;
             }
-            if let Err(e) = fs::write(project.root.join(&rel), &new) {
+            if let Err(e) = store::write(&project.root.join(&rel), new.as_bytes()) {
                 failed = Some(format!("Could not save {rel}: {e}"));
                 continue;
             }
@@ -563,7 +563,7 @@ impl App {
             return;
         };
         let cursor = byte_at(&project.buffer, self.caret);
-        let Some(item) = completion.items.get(completion.selected).filter(|_| completion.start <= cursor) else {
+        let Some(item) = completion.items.get(completion.selected).filter(|_| project.buffer.get(completion.start..cursor).is_some()) else {
             return;
         };
         let stop = item.insert.find('\u{0}').unwrap_or(item.insert.len());
@@ -1061,7 +1061,7 @@ impl App {
             if typed {
                 word = Some(());
             }
-            if let Some(formula) = formula.as_ref().filter(|f| response.has_focus() && f.range.end <= project.buffer.len()) {
+            if let Some(formula) = formula.as_ref().filter(|f| response.has_focus() && f.fits(&project.buffer)) {
                 let ends = to_chars(&project.buffer, std::slice::from_ref(&formula.range));
                 let rects = range_rects(galley, origin, &ends[0]);
                 formula_place = Some((rects[0], rects[rects.len() - 1].bottom()));

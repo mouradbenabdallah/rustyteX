@@ -46,10 +46,13 @@ fn code(line: &str) -> &str {
     line
 }
 
+/// Longest argument that is looked at, so that a missing brace in a very long line costs little.
+const LONGEST: usize = 2000;
+
 /// The text between the brace at the start of `text` and the one that closes it.
 fn braced(text: &str) -> Option<&str> {
     let mut depth = 0;
-    for (i, c) in text.char_indices() {
+    for (i, c) in text.char_indices().take(LONGEST) {
         match c {
             '{' => depth += 1,
             '}' => depth -= 1,
@@ -63,11 +66,15 @@ fn braced(text: &str) -> Option<&str> {
     None
 }
 
+fn shortened(text: &str) -> &str {
+    text.char_indices().nth(200).map_or(text, |(i, _)| &text[..i])
+}
+
 /// The first `{…}` argument, after an optional star and `[…]`.
 fn argument(text: &str) -> Option<&str> {
     let mut rest = text.strip_prefix('*').unwrap_or(text).trim_start();
     if rest.starts_with('[') {
-        rest = rest[rest.find(']')? + 1..].trim_start();
+        rest = rest[rest.bytes().take(LONGEST).position(|b| b == b']')? + 1..].trim_start();
     }
     if rest.starts_with('{') { braced(rest) } else { None }
 }
@@ -119,7 +126,7 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
             let (name, rest) = rest.split_at(len);
             if let Some((_, level)) = HEADINGS.iter().find(|(h, _)| *h == name) {
                 // A title may continue on the next line; show what is on this one.
-                let title = argument(rest).or_else(|| rest.trim_start_matches('*').strip_prefix('{'));
+                let title = argument(rest).or_else(|| rest.trim_start_matches('*').strip_prefix('{').map(shortened));
                 if let Some(title) = title {
                     info.entries.push(Entry::Heading(*level, plain(title), number + 1));
                 }

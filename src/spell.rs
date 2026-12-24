@@ -184,7 +184,7 @@ impl Speller {
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let _ = fs::write(path, words.join("\n") + "\n");
+            let _ = crate::store::write(&path, (words.join("\n") + "\n").as_bytes());
         }
     }
 }

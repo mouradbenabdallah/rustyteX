@@ -28,6 +28,13 @@ pub struct Formula {
     pub environment: Option<String>,
 }
 
+impl Formula {
+    /// Whether the places still exist in a text that may have changed since they were found.
+    pub fn fits(&self, text: &str) -> bool {
+        text.get(self.range.clone()).is_some() && text.get(self.body.clone()).is_some()
+    }
+}
+
 pub const ENVIRONMENTS: [&str; 7] = ["equation", "align", "gather", "multline", "displaymath", "math", "eqnarray"];
 
 /// All complete formulas in a text.
@@ -82,11 +89,22 @@ pub fn formulas(text: &str) -> Vec<Formula> {
 
 /// Where `close` ends the formula. Formulas cannot contain blank lines.
 fn closing(text: &str, from: usize, close: &str) -> Option<usize> {
+    // The same start again means that the end of this one is missing.
+    let open = match close {
+        "\\)" => "\\(".to_owned(),
+        "\\]" => "\\[".to_owned(),
+        _ => close.replacen("\\end", "\\begin", 1),
+    };
+    // Longer ones are a missing end rather than a formula.
+    const LONGEST: usize = 20_000;
     let mut i = from;
-    while i < text.len() {
+    while i < text.len().min(from + LONGEST) {
         let rest = &text[i..];
         if rest.starts_with(close) {
             return Some(i);
+        }
+        if rest.starts_with(&open) {
+            return None;
         }
         let c = rest.chars().next()?;
         if c == '\n' && rest[1..].split('\n').next().is_some_and(|line| line.trim().is_empty()) {
@@ -386,5 +404,9 @@ mod tests {
         assert!(fraction.ink.iter().any(|a| *a > 200));
         assert_eq!(out[1].as_ref().err().map(String::as_str), Some("Undefined control sequence."));
         assert!(out[2].as_ref().unwrap().width > 8.0);
+        // A missing `$` can make a formula of a whole paragraph. Larger pictures would end the program.
+        let long = render(&texbin, "", &[("abc+".repeat(400) + "d", false)]);
+        let long = long[0].as_ref().unwrap();
+        assert!(long.width > 5000.0 && long.size[0] <= 4096, "{} {:?}", long.width, long.size);
     }
 }

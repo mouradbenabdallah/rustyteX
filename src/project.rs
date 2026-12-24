@@ -449,7 +449,7 @@ pub fn load_config() -> Config {
         cfg.dark = v.trim() != "0";
     }
     if let Some(v) = lines.next() {
-        if let Ok(size) = v.trim().parse::<f32>() {
+        if let Some(size) = v.trim().parse::<f32>().ok().filter(|s| s.is_finite()) {
             cfg.font_size = size.clamp(10.0, 28.0);
         }
     }
@@ -522,7 +522,7 @@ pub fn save_config(cfg: &Config) {
         out.push_str(&p);
         out.push('\n');
     }
-    let _ = fs::write(path, out);
+    let _ = crate::store::write(&path, out.as_bytes());
 }
 
 pub fn default_workspace() -> PathBuf {

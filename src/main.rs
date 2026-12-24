@@ -20,6 +20,7 @@ mod project;
 mod search;
 mod share;
 mod spell;
+mod store;
 mod symbols;
 mod synctex;
 mod sync;
@@ -429,6 +430,8 @@ struct App {
     quiet: bool,
     /// When the welcome page appeared, for its entrance animation.
     welcome_since: Instant,
+    /// The user was told that the text cannot be saved, so closing again closes the window.
+    warned: bool,
 }
 
 impl App {
@@ -504,6 +507,7 @@ impl App {
             quiet: false,
             // At the start the page is there at once, without the animation.
             welcome_since: Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now),
+            warned: false,
         };
         if app.cfg.check_updates {
             app.start_update_check(ctx);
@@ -571,14 +575,27 @@ impl App {
                 return true;
             };
             let path = p.root.join(&rel);
-            match fs::write(&path, p.buffer.as_bytes()) {
+            // Another program changed the file while the user typed: keep that version as well.
+            let other = fs::read(&path).ok().filter(|now| *now != p.saved.as_bytes() && *now != p.buffer.as_bytes());
+            let kept = other.and_then(|bytes| {
+                let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                store::rescue(&p.root, &rel, &format!("other-{time}"), &bytes)
+            });
+            match store::write(&path, p.buffer.as_bytes()) {
                 Ok(()) => {
                     p.saved = p.buffer.clone();
                     p.last_edit = None;
                     self.git.refresh = true;
+                    if let Some(kept) = kept {
+                        self.toast(format!("Another program also changed {rel}. Its version is in {}", kept.display()), true);
+                    }
                 }
                 Err(e) => {
-                    let msg = format!("Could not save {}: {e}", path.display());
+                    // Try again after a while.
+                    p.last_edit = Some(Instant::now());
+                    let copy = store::rescue(&p.root, &rel, &std::process::id().to_string(), p.buffer.as_bytes());
+                    let copy = copy.map_or(String::new(), |c| format!(" Your text is kept in {}", c.display()));
+                    let msg = format!("Could not save {}: {e}.{copy}", path.display());
                     self.toast(msg, true);
                     return false;
                 }
@@ -834,9 +851,19 @@ impl App {
     }
 
     fn poll_compile(&mut self) {
-        let msg = self.compile_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        let Some(res) = msg else {
-            return;
+        let res = match self.compile_rx.as_ref().map(Receiver::try_recv) {
+            Some(Ok(result)) => result,
+            // The thread failed. Without an answer, the button would stay disabled for good.
+            Some(Err(mpsc::TryRecvError::Disconnected)) => CompileResult {
+                ok: false,
+                status: -1,
+                passes: 0,
+                log: "! rustyteX could not finish the compilation. Try again.".into(),
+                pdf: None,
+                sync: None,
+                elapsed_ms: 0,
+            },
+            _ => return,
         };
         self.compile_rx = None;
         self.compile_started = None;
@@ -888,9 +915,13 @@ impl App {
     }
 
     fn poll_render(&mut self, ctx: &egui::Context) {
-        let msg = self.render_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        let Some(msg) = msg else {
-            return;
+        let msg = match (self.render_rx.as_ref().map(Receiver::try_recv), self.render_pending) {
+            (Some(Ok(msg)), _) => msg,
+            // The thread failed. The other pages must still appear.
+            (Some(Err(mpsc::TryRecvError::Disconnected)), Some(key)) => {
+                RenderMsg { seq: self.render_seq, key, result: Err("This page is damaged.".into()) }
+            }
+            _ => return,
         };
         self.render_rx = None;
         self.render_pending = None;
@@ -1089,7 +1120,6 @@ impl App {
             TopAction::Git => self.open_git(ctx),
             TopAction::Clone => self.dialog = Dialog::Clone(sync::CloneForm::new()),
             TopAction::Quit => {
-                self.save_active();
                 save_config(&self.cfg);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -1445,7 +1475,12 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.update(ui);
+        // Whatever goes wrong while drawing, the text is saved first.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.update(ui)));
+        if let Err(cause) = result {
+            self.rescue_after_failure();
+            std::panic::resume_unwind(cause);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1455,8 +1490,33 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn rescue_after_failure(&mut self) {
+        self.write_shared();
+        let saved = self.save_active();
+        let place = self.toast.take().filter(|_| !saved).map_or("Your text is saved.".into(), |(message, ..)| message);
+        if !cfg!(test) {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("rustyteX")
+                .set_description(format!("rustyteX has to close because of a mistake in the program. {place}"))
+                .show();
+        }
+    }
+
+    /// Keeps the window open once if the text cannot be saved.
+    fn check_closing(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.warned && !self.save_active() {
+            self.warned = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if let Some((message, ..)) = &mut self.toast {
+                message.push_str(". Close the window again to leave anyway.");
+            }
+        }
+    }
+
     fn update(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.check_closing(&ctx);
         self.shortcuts(&ctx);
         self.poll_compile();
         self.update_packages(&ctx);
@@ -1576,6 +1636,7 @@ fn main() -> eframe::Result {
         println!("  TEXBIN   folder containing xelatex (default: the included TeX, or an installed one)");
         return Ok(());
     }
+    store::note_crashes();
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
     // Opening a file starts the app in the file's folder, where Windows would also look for programs
     // and libraries.
@@ -1603,6 +1664,9 @@ fn main() -> eframe::Result {
         Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, load_config(), open)))),
     )
 }
+
+#[cfg(test)]
+mod random_tests;
 
 #[cfg(test)]
 mod tests {

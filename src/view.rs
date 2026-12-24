@@ -1810,6 +1810,111 @@ mod tests {
         }
     }
 
+    /// Typing must work at every place, also next to letters of several bytes.
+    #[test]
+    fn typing_in_formulas_keeps_the_window_open() {
+        let (dir, mut ui) = open_document("typing", "world");
+        // The app draws a box for letters that its fonts do not have; tests would stop.
+        ui.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+        // Without TeX there would be no preview; here only its preparation matters.
+        ui.state_mut().texbin = Some(dir.clone());
+        for (text, typed) in [("$x|$", "é"), ("$\\text{|}$", "é"), ("$|aé$", "x"), ("$|x$-ième", ""), ("$|abc$-ième", ""), ("$|aé$", "→")] {
+            let at = text.find('|').unwrap();
+            let start = text[..at].chars().count();
+            ui.state_mut().project.as_mut().unwrap().buffer = text.replace('|', "");
+            ui.state_mut().text_changed();
+            ui.state_mut().goto = Some(editor::Goto::Range(start..start, true));
+            ui.run_steps(5);
+            if typed.is_empty() {
+                for _ in 0..3 {
+                    ui.key_press(Key::Delete);
+                    ui.run_steps(1);
+                }
+            } else {
+                ui.event(Event::Text(typed.into()));
+                ui.run_steps(3);
+                assert_eq!(source(&ui), text.replace('|', typed));
+            }
+        }
+        // Random keys, in the code and the visual editor.
+        let mut random = crate::random_tests::Random(3);
+        for round in 0..24 {
+            ui.state_mut().cfg.visual = round % 2 == 1;
+            ui.state_mut().project.as_mut().unwrap().buffer = random.text(30);
+            ui.state_mut().text_changed();
+            for _ in 0..12 {
+                let count = source(&ui).chars().count();
+                let (a, b) = (random.below(count + 1), random.below(count + 1));
+                let end = if random.below(2) == 0 { a } else { b };
+                ui.state_mut().goto = Some(editor::Goto::Range(a.min(end)..a.max(end), true));
+                ui.run_steps(2);
+                match random.below(6) {
+                    0 => ui.key_press(Key::Backspace),
+                    1 => ui.key_press(Key::Enter),
+                    2 => ui.key_press(Key::Tab),
+                    3 => ui.key_press_modifiers(Modifiers::COMMAND, Key::Z),
+                    _ => ui.event(Event::Text(["é", "$", "\\be", "x", "→", "{", "👩‍👩‍👧"][random.below(7)].into())),
+                }
+                ui.run_steps(2);
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn text_is_kept_when_saving_fails() {
+        let (dir, mut ui) = open_document("fail", "world");
+        assert!(ui.state_mut().save_active());
+        // Another program changes the file while the user types.
+        fs::write(dir.join("main.tex"), "from outside").unwrap();
+        ui.state_mut().project.as_mut().unwrap().buffer = "mine".into();
+        assert!(ui.state_mut().save_active());
+        assert_eq!(fs::read_to_string(dir.join("main.tex")).unwrap(), "mine");
+        let kept = |prefix: &str| -> Vec<String> {
+            let name = format!("{}-{prefix}", dir.file_name().unwrap().to_string_lossy());
+            let files = fs::read_dir(store::recovery_folder().unwrap()).into_iter().flatten().flatten();
+            files.filter(|f| f.file_name().to_string_lossy().starts_with(&name)).map(|f| fs::read_to_string(f.path()).unwrap()).collect()
+        };
+        assert_eq!(kept("main-other"), ["from outside"]);
+        // The file cannot be written any more.
+        fs::remove_file(dir.join("main.tex")).unwrap();
+        fs::create_dir(dir.join("main.tex")).unwrap();
+        ui.state_mut().project.as_mut().unwrap().buffer = "written later".into();
+        assert!(!ui.state_mut().save_active());
+        assert!(kept("main").contains(&"written later".to_owned()));
+        ui.state_mut().rescue_after_failure();
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(store::recovery_folder().unwrap());
+    }
+
+    #[test]
+    fn a_failed_thread_does_not_block_the_window() {
+        let (dir, mut ui) = open_app("thread");
+        let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 2];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.state_mut().compile_rx = Some(mpsc::channel().1);
+        ui.state_mut().render_rx = Some(mpsc::channel().1);
+        ui.state_mut().render_pending = Some((1, 50));
+        ui.run_steps(2);
+        assert!(ui.state().compile_rx.is_none() && ui.state().errors[0].contains("Try again"));
+        assert!(ui.state().render_pending != Some((1, 50)) && ui.state().pdf.as_ref().unwrap().errors.contains_key(&1));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn table_is_found_again_when_the_text_moved() {
+        let (dir, mut ui) = open_document("moved", "world");
+        let table = "\\begin{tabular}{l}\na \\\\\n\\end{tabular}";
+        ui.state_mut().project.as_mut().unwrap().buffer = format!("{table}é");
+        ui.state_mut().edit_table_at(0);
+        ui.run_steps(3);
+        ui.state_mut().project.as_mut().unwrap().buffer = format!("ééé {table}é");
+        ui.get_by_label("Save").click();
+        ui.run_steps(3);
+        assert!(source(&ui).starts_with("ééé \\begin{tabular}{l}\n  \\toprule") && source(&ui).ends_with("\\end{tabular}é"), "{}", source(&ui));
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn app_starts_on_the_welcome_page() {
         let cfg = Config { check_updates: false, last_project: Some(std::env::temp_dir()), ..Default::default() };
