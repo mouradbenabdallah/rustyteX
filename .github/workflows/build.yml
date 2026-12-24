@@ -1,198 +1,41 @@
-name: Build
-
+name: Diagnose
 on:
   push:
-  pull_request:
-
 permissions:
   contents: read
-
+  actions: read
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      # Link the C runtime statically so no Visual C++ redistributable is needed.
-      RUSTFLAGS: -C target-feature=+crt-static
-      TINYTEX_VERSION: v2026.12.04
-      TINYTEX_SHA256: 4637f6112755e605ff26c2144e64b3e2642148d9d294838e493ab812c047811b
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
-      - name: Prepare the TeX that ships with the app
-        run: |
-          mkdir dist-tex && cd dist-tex
-          curl -sSfL --retry 3 -o tinytex.exe "https://github.com/rstudio/tinytex-releases/releases/download/$TINYTEX_VERSION/TinyTeX-windows-$TINYTEX_VERSION.exe"
-          echo "$TINYTEX_SHA256 *tinytex.exe" | sha256sum -c
-          ./tinytex.exe -y > /dev/null
-          rm tinytex.exe
-      - name: Add common LaTeX packages
-        shell: pwsh
-        run: |
-          $env:PATH = "$PWD/dist-tex/TinyTeX/bin/windows;$env:PATH"
-          tlmgr update --self
-          tlmgr install collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
-          if ($LASTEXITCODE -ne 0) { throw 'tlmgr failed' }
-          Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
-      - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" cargo test --release --locked
-      - run: cargo build --release --locked
-      - run: cargo install cargo-about --locked --features cli
-      - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
-      - name: Build the installer and portable ZIP
-        run: |
-          version=$(cargo pkgid | sed 's/.*[#@]//')
-          choco install innosetup -y --no-progress
-          mkdir -p dist
-          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" packaging/windows.iss
-          cp LICENSE LICENSE.txt
-          app=portable/rustyteX
-          mkdir -p "$app/resources"
-          cp target/release/rustytex.exe LICENSE.txt THIRD-PARTY-LICENSES.html "$app"
-          cp -r dist-tex/TinyTeX "$app/resources/"
-          (cd portable && 7z a -bso0 "../dist/rustyteX-$version-windows-x64-portable.zip" rustyteX)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: packages-windows
-          path: dist/*
-          if-no-files-found: error
-      - &collect-tests
-        name: Collect the test program for the next job
-        run: |
-          mkdir tests
-          file=$(cargo test --release --locked --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1 | sed 's/\\\\/\//g')
-          cp "$file" tests/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tests-windows
-          path: tests/*
-          if-no-files-found: error
-
-  # A computer without any developer tools or TeX, on which someone installs the app.
-  windows-new-user:
-    needs: windows
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    steps:
       - uses: actions/download-artifact@v4
-        with:
-          name: packages-windows
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: tests-windows
-          path: tests
-      - name: Install
-        run: |
-          $setup = Get-ChildItem dist/*-setup.exe
-          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER' -Wait
-          $app = "$env:LOCALAPPDATA/Programs/rustyteX"
-          if (-not (Test-Path "$app/rustytex.exe")) { throw 'rustytex.exe was not installed' }
-          if (-not (Test-Path "$app/resources/TinyTeX/bin/windows/xelatex.exe")) { throw 'TeX was not installed' }
-          $command = (Get-ItemProperty 'HKCU:/Software/Classes/rustyteX.tex/shell/open/command').'(default)'
-          if ($command -notlike '*rustytex.exe*') { throw "Wrong file association: $command" }
-          $p = Start-Process "$app/rustytex.exe" -ArgumentList '--version' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "rustytex.exe exited with $($p.ExitCode)" }
-          # Next to the app, the tests find the same TeX as the app does.
-          Copy-Item (Get-ChildItem tests/*.exe)[0] "$app/tests.exe"
-          "APP=$app" >> $env:GITHUB_ENV
-      - name: Compile documents
-        run: |
-          & "$env:APP/tests.exe" compile::
-          if ($LASTEXITCODE -ne 0) { throw 'The installed TeX does not work' }
-      - name: Install missing LaTeX packages from the app
-        run: |
-          & "$env:APP/tests.exe" --ignored installs --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Packages could not be installed' }
-      - name: Uninstall
-        run: |
-          Remove-Item "$env:APP/tests.exe"
-          Start-Process "$env:APP/unins000.exe" -ArgumentList '/VERYSILENT' -Wait
-          # The uninstaller finishes in a second process.
-          for ($i = 0; $i -lt 60 -and (Test-Path "$env:APP/resources"); $i++) { Start-Sleep 1 }
-          if (Test-Path "$env:APP/rustytex.exe") { throw 'The app was not removed' }
-          if (Test-Path "$env:APP/resources") { throw 'TeX was not removed' }
-
+        with: {pattern: '*-windows', path: d, run-id: 51480480142, github-token: '${{ github.token }}'}
+      - run: |
+          note() { m=$(tail -c 3500 "$2" | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}'); echo "::notice title=$1::$m"; }
+          powershell -c "Start-Process (Get-ChildItem d/packages-windows/*-setup.exe) -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER' -Wait"
+          app="$(cygpath "$LOCALAPPDATA")/Programs/rustyteX"; cp d/tests-windows/*.exe "$app/tests.exe"
+          B="$app/resources/TinyTeX/bin/windows"
+          { ls "$app" "$app/resources"; printf '\\documentclass{article}\\begin{document}x\\end{document}\n' > a.tex
+          for i in 1 2; do s=$(date +%s); PATH="$B:$PATH" "$B/xelatex.exe" -interaction=nonstopmode a.tex | tail -4; echo "run $i: $(( $(date +%s)-s )) s"; done; } > o1.txt 2>&1 || true
+          note first o1.txt
+          s=$(date +%s); "$app/tests.exe" compile:: > o2.txt 2>&1 || true; echo "$(( $(date +%s)-s )) s" >> o2.txt; note compile o2.txt
+          grep -n -A12 panicked o2.txt | cut -c1-600 > o3.txt || true; note panics o3.txt
+          "$app/tests.exe" --ignored installs --nocapture > o4.txt 2>&1 || true; note packages o4.txt
   fedora:
     runs-on: ubuntu-latest
     container: fedora:latest
-    steps:
-      - run: >
-          dnf install -y git rust cargo gcc rpm-build desktop-file-utils
-          texlive-xetex texlive-bibtex texlive-collection-latexrecommended texlive-collection-fontsrecommended
-          texlive-enumitem texlive-titlesec
-      - uses: actions/checkout@v4
-      - run: desktop-file-validate packaging/rustytex.desktop
-      - run: cargo test --release --locked
-      - run: cargo build --release --locked
-      - run: cargo install cargo-generate-rpm --locked
-      - run: cargo install cargo-about --locked --features cli
-      - run: ~/.cargo/bin/cargo-about about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
-      - run: ~/.cargo/bin/cargo-generate-rpm
-      - uses: actions/upload-artifact@v4
-        with:
-          name: packages-fedora
-          path: target/generate-rpm/*.rpm
-          if-no-files-found: error
-      - *collect-tests
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tests-fedora
-          path: tests/*
-          if-no-files-found: error
-
-  # A fresh Fedora on which someone installs the package.
-  fedora-new-user:
-    needs: fedora
-    runs-on: ubuntu-latest
-    container: fedora:latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/download-artifact@v4
-        with:
-          name: packages-fedora
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: tests-fedora
-          path: tests
-      - name: Install
-        run: |
-          dnf install -y ./dist/*.rpm
-          rustytex --version
-          test -x /usr/bin/xelatex || { echo 'TeX was not installed'; exit 1; }
-          chmod +x tests/*
-      - name: Compile documents
-        run: |
-          ./tests/rustytex-* compile::
-      - name: Install missing LaTeX packages from the app
-        run: ./tests/rustytex-* --ignored installs --nocapture
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows-new-user, fedora-new-user]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          pattern: packages-*
-          merge-multiple: true
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          # A tag such as v3.0.0-test1 publishes a test version, which is not offered as an update.
-          version=${TAG#v}
-          version=${version%%-*}
-          [ "$TAG" = "v$version" ] && kind=--latest || kind=--prerelease
-          grep -qx "version = \"$version\"" Cargo.toml || { echo "Tag $TAG does not match Cargo.toml"; exit 1; }
-          awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          (cd dist && sha256sum -- * > SHA256SUMS.txt)
-          gh release create "$TAG" dist/* --verify-tag --title "rustyteX ${TAG#v}" --notes-file notes.md $kind
+        with: {pattern: '*-fedora', path: d, run-id: 51480480142, github-token: '${{ github.token }}'}
+      - run: |
+          note() { m=$(tail -c 3500 "$2" | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}'); echo "::notice title=$1::$m"; }
+          dnf install -y ./d/packages-fedora/*.rpm > /dev/null 2>&1; chmod +x d/tests-fedora/*
+          ./d/tests-fedora/rustytex-* --ignored installs --nocapture > o1.txt 2>&1 || true; note packages o1.txt
+          grep -n 'installing\|panicked\|rror' o1.txt | cut -c1-500 > o2.txt || true; note short o2.txt
+          { for f in algorithm2e.sty ifoddpage.sty relsize.sty chemfig.sty simplekv.tex IEEEtran.bst ngerman.ldf apa.bbx; do echo "$f: $(dnf -q repoquery --whatprovides "tex($f)" 2>&1 | tail -1)"; done; dnf install -y 'tex(no-such.sty)'; echo "exit $?"; } > o3.txt 2>&1 || true; note provides o3.txt
