@@ -52,28 +52,69 @@ jobs:
           cp target/release/rustytex.exe LICENSE.txt THIRD-PARTY-LICENSES.html "$app"
           cp -r dist-tex/TinyTeX "$app/resources/"
           (cd portable && 7z a -bso0 "../dist/rustyteX-$version-windows-x64-portable.zip" rustyteX)
-      - name: Install, check and uninstall
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: dist/*
+          if-no-files-found: error
+      - &collect-tests
+        name: Collect the test program for the next job
+        run: |
+          mkdir tests
+          file=$(cargo test --release --locked --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1 | sed 's/\\\\/\//g')
+          cp "$file" tests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-windows
+          path: tests/*
+          if-no-files-found: error
+
+  # A computer without any developer tools or TeX, on which someone installs the app.
+  windows-new-user:
+    needs: windows
+    runs-on: windows-latest
+    defaults:
+      run:
         shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-windows
+          path: tests
+      - name: Install
         run: |
           $setup = Get-ChildItem dist/*-setup.exe
           Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER' -Wait
           $app = "$env:LOCALAPPDATA/Programs/rustyteX"
           if (-not (Test-Path "$app/rustytex.exe")) { throw 'rustytex.exe was not installed' }
+          if (-not (Test-Path "$app/resources/TinyTeX/bin/windows/xelatex.exe")) { throw 'TeX was not installed' }
           $command = (Get-ItemProperty 'HKCU:/Software/Classes/rustyteX.tex/shell/open/command').'(default)'
           if ($command -notlike '*rustytex.exe*') { throw "Wrong file association: $command" }
           $p = Start-Process "$app/rustytex.exe" -ArgumentList '--version' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "rustytex.exe exited with $($p.ExitCode)" }
-          # Run the document tests with the TeX that was just installed.
-          $env:TEXBIN = "$app/resources/TinyTeX/bin/windows"
-          if (-not (Test-Path "$env:TEXBIN/xelatex.exe")) { throw 'TeX was not installed' }
-          cargo test --release --locked compile::
+          # Next to the app, the tests find the same TeX as the app does.
+          Copy-Item (Get-ChildItem tests/*.exe)[0] "$app/tests.exe"
+          "APP=$app" >> $env:GITHUB_ENV
+      - name: Compile documents
+        run: |
+          & "$env:APP/tests.exe" compile::
           if ($LASTEXITCODE -ne 0) { throw 'The installed TeX does not work' }
-          Start-Process "$app/unins000.exe" -ArgumentList '/VERYSILENT' -Wait
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/*
-          if-no-files-found: error
+      - name: Install missing LaTeX packages from the app
+        run: |
+          & "$env:APP/tests.exe" --ignored installs --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Packages could not be installed' }
+      - name: Uninstall
+        run: |
+          Remove-Item "$env:APP/tests.exe"
+          Start-Process "$env:APP/unins000.exe" -ArgumentList '/VERYSILENT' -Wait
+          # The uninstaller finishes in a second process.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$env:APP/resources"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$env:APP/rustytex.exe") { throw 'The app was not removed' }
+          if (Test-Path "$env:APP/resources") { throw 'TeX was not removed' }
 
   fedora:
     runs-on: ubuntu-latest
@@ -91,19 +132,47 @@ jobs:
       - run: cargo install cargo-about --locked --features cli
       - run: ~/.cargo/bin/cargo-about about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
       - run: ~/.cargo/bin/cargo-generate-rpm
-      - name: Install the package and run it
-        run: |
-          dnf install -y target/generate-rpm/*.rpm
-          rustytex --version
       - uses: actions/upload-artifact@v4
         with:
-          name: fedora
+          name: packages-fedora
           path: target/generate-rpm/*.rpm
           if-no-files-found: error
+      - *collect-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-fedora
+          path: tests/*
+          if-no-files-found: error
+
+  # A fresh Fedora on which someone installs the package.
+  fedora-new-user:
+    needs: fedora
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-fedora
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-fedora
+          path: tests
+      - name: Install
+        run: |
+          dnf install -y ./dist/*.rpm
+          rustytex --version
+          test -x /usr/bin/xelatex || { echo 'TeX was not installed'; exit 1; }
+          chmod +x tests/*
+      - name: Compile documents
+        run: |
+          ./tests/rustytex-* compile::
+      - name: Install missing LaTeX packages from the app
+        run: ./tests/rustytex-* --ignored installs --nocapture
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, fedora]
+    needs: [windows-new-user, fedora-new-user]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -112,6 +181,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: packages-*
           merge-multiple: true
       - name: Publish the release
         env:

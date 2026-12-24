@@ -522,6 +522,7 @@ impl App {
         let p = &self.colors();
         let mut open = self.show_log && !self.focus;
         let mut close = false;
+        let mut install = false;
         let mut goto = None;
         egui::Panel::bottom("bottom_panel")
             .resizable(true)
@@ -566,7 +567,8 @@ impl App {
                 egui::ScrollArea::vertical().id_salt(("bottom", self.bottom_tab)).auto_shrink([false, false]).show(ui, |ui| {
                     Frame::new().inner_margin(Margin { left: 12, right: 12, top: 2, bottom: 10 }).show(ui, |ui| match self.bottom_tab {
                         BottomTab::Problems => {
-                            if self.errors.is_empty() {
+                            install |= self.packages.show(ui, p, self.texbin.as_deref());
+                            if self.errors.is_empty() && self.packages.missing.is_none() {
                                 ui.label(RichText::new("No problems").color(p.muted));
                             }
                             for entry in &self.errors {
@@ -620,6 +622,9 @@ impl App {
             if self.select_file(&file) {
                 self.goto = Some(editor::Goto::Line(line));
             }
+        }
+        if install {
+            self.install_packages();
         }
     }
 
@@ -1536,6 +1541,44 @@ mod tests {
         ui.get_by_label("Visual editor").click();
         ui.run_steps(5);
         assert!(!ui.state().cfg.visual);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn offers_to_install_a_missing_package() {
+        let (dir, mut ui) = open_document("package", "Hello");
+        let texbin = dir.join("tex");
+        fs::create_dir_all(&texbin).unwrap();
+        ui.state_mut().texbin = Some(texbin.clone());
+        ui.state_mut().packages.look("! LaTeX Error: File `lettrine.sty' not found.");
+        ui.state_mut().show_log = true;
+        ui.state_mut().bottom_tab = BottomTab::Problems;
+        ui.run_steps(30);
+        ui.get_by_label("This document needs lettrine");
+        if !packages::has_dnf() {
+            // Without a package manager there is nothing to click.
+            assert!(ui.query_by_role_and_label(Role::Button, "Install").is_none());
+        }
+        // A package manager that always fails: the reason is shown and can be tried again.
+        let tlmgr = if cfg!(windows) { ("tlmgr.bat", "@echo No connection\r\n@exit /b 1\r\n") } else { ("tlmgr", "#!/bin/sh\necho No connection\nexit 1\n") };
+        fs::write(texbin.join(tlmgr.0), tlmgr.1).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(texbin.join(tlmgr.0), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        ui.run_steps(2);
+        ui.get_by_role_and_label(Role::Button, "Install").click();
+        for _ in 0..200 {
+            ui.run_steps(1);
+            if ui.query_by_label("No connection").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        ui.get_by_label("No connection");
+        ui.get_by_role_and_label(Role::Button, "Try again");
+        // Once the document compiles, the message is gone.
+        ui.state_mut().packages.look("Output written on main.pdf");
+        ui.run_steps(2);
+        assert!(ui.query_by_label("This document needs lettrine").is_none());
         let _ = fs::remove_dir_all(dir);
     }
 

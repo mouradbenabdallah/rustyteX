@@ -847,3 +847,112 @@ fn draw_pad(ui: &mut egui::Ui, p: &Palette, tools: &mut Tools, size: egui::Vec2)
         tools.recognized.clear();
     }
 }
+
+/// Installing a LaTeX package that the open document needs.
+#[derive(Default)]
+pub struct Packages {
+    /// A file that TeX did not find, but that is in some package.
+    pub missing: Option<String>,
+    working: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    error: Option<String>,
+    /// The user agreed to install what this document needs, until it compiles.
+    agreed: bool,
+    tried: Vec<String>,
+}
+
+impl Packages {
+    /// Reads the log of a finished compilation.
+    pub fn look(&mut self, log: &str) {
+        let missing = crate::packages::missing(log);
+        if missing != self.missing {
+            self.error = None;
+        }
+        if missing.is_none() {
+            self.agreed = false;
+            self.tried.clear();
+        }
+        self.missing = missing;
+    }
+
+    /// Asks whether to install the missing package. Returns whether the user agreed.
+    pub fn show(&self, ui: &mut egui::Ui, p: &theme::Palette, texbin: Option<&Path>) -> bool {
+        let (Some(file), Some(texbin)) = (&self.missing, texbin) else {
+            return false;
+        };
+        let name = crate::packages::title(file);
+        let installer = crate::packages::installer(texbin);
+        let mut agreed = false;
+        egui::Frame::new().fill(p.raised).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(theme::semibold(format!("This document needs {name}")));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.working.is_some() {
+                        ui.label(RichText::new("Installing…").color(p.muted));
+                        ui.add(egui::Spinner::new().size(14.0));
+                    } else if installer.is_some() {
+                        let label = if self.error.is_some() { "Try again" } else { "Install" };
+                        agreed = theme::primary_button(ui, true, label).clicked();
+                    }
+                });
+            });
+            let note = match installer {
+                Some(crate::packages::Installer::Tlmgr(_)) => {
+                    "It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs."
+                }
+                Some(crate::packages::Installer::Dnf) => {
+                    "It is not installed yet. Fedora can download it, with anything else this document needs, and may ask for your password."
+                }
+                None => "It is not installed yet. Install it with the program you installed TeX with.",
+            };
+            ui.label(RichText::new(note).color(p.muted));
+            if let Some(error) = &self.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(error).color(p.error));
+            }
+        });
+        ui.add_space(8.0);
+        agreed
+    }
+}
+
+impl App {
+    /// Installs what the document needs, now that the user agreed.
+    pub fn install_packages(&mut self) {
+        self.packages.agreed = true;
+        self.packages.error = None;
+        self.packages.tried.clear();
+    }
+
+    pub fn update_packages(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.packages.working.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.packages.working = None;
+            match result {
+                // Compiling again shows whether something else is missing.
+                Ok(()) => self.recompile = self.project.is_some(),
+                Err(e) => {
+                    self.packages.error = Some(e);
+                    self.packages.agreed = false;
+                }
+            }
+            return;
+        }
+        let busy = self.packages.working.is_some() || self.compile_rx.is_some() || self.recompile;
+        let (false, true, Some(file), Some(texbin)) = (busy, self.packages.agreed, self.packages.missing.clone(), self.texbin.clone()) else {
+            return;
+        };
+        if self.packages.tried.contains(&file) {
+            self.packages.agreed = false;
+            self.packages.error = Some(format!("{file} was installed, but TeX still does not find it."));
+            return;
+        }
+        self.packages.tried.push(file.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::packages::install(&texbin, &file));
+            ctx.request_repaint();
+        });
+        self.packages.working = Some(rx);
+    }
+}

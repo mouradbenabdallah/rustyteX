@@ -11,7 +11,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
-use crate::compile::{quiet_command, wait_with_timeout, xelatex_name};
+use crate::compile::{tex_command, wait_with_timeout, xelatex_name};
 use crate::pdf;
 
 /// Pixels per PDF point in rendered formulas; enough for large text on dense screens.
@@ -201,7 +201,7 @@ fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<
     if fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join("f.tex"), source)).is_err() {
         return fail("Could not write a temporary file.");
     }
-    let run = quiet_command(&texbin.join(xelatex_name()))
+    let run = tex_command(&texbin.join(xelatex_name()), texbin)
         .args(["-interaction=nonstopmode", "-no-shell-escape", "f.tex"])
         .current_dir(&dir)
         .stdin(Stdio::null())

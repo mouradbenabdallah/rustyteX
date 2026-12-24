@@ -13,6 +13,7 @@ mod highlight;
 mod latex;
 mod math;
 mod pdf;
+mod packages;
 mod preview;
 mod project;
 mod search;
@@ -412,6 +413,7 @@ struct App {
     tools: tools::Tools,
     git: sync::GitPanel,
     share: Option<share::Share>,
+    packages: tools::Packages,
     /// Previews in the template gallery.
     template_images: HashMap<Template, egui::TextureHandle>,
     sync: Option<SyncTex>,
@@ -484,6 +486,7 @@ impl App {
             tools: Default::default(),
             git: Default::default(),
             share: None,
+            packages: Default::default(),
             template_images: HashMap::new(),
             sync: None,
             recompile: false,
@@ -802,9 +805,10 @@ impl App {
         self.compile_rx = None;
         self.compile_started = None;
         self.log = res.log.clone();
+        self.packages.look(&self.log);
         if res.ok {
             self.errors.clear();
-            if self.bottom_tab == BottomTab::Problems {
+            if self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
                 self.show_log = false;
             }
             self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
@@ -839,7 +843,7 @@ impl App {
                 errs.push(format!("Compilation failed (exit status {}). Open the log for details.", res.status));
             }
             self.errors = errs;
-            if !self.quiet {
+            if !self.quiet || self.packages.missing.is_some() {
                 self.show_log = true;
                 self.bottom_tab = BottomTab::Problems;
             }
@@ -1419,6 +1423,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         self.poll_compile();
+        self.update_packages(&ctx);
         self.poll_render(&ctx);
         self.autosave(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));

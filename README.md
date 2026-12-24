@@ -28,7 +28,8 @@ TeX is included on Windows and installed automatically on Fedora.
 - **Toolbar, table editor and symbol search;** you can also draw a symbol to find it
 - **Formula preview** while you type, and pictures added by pasting them
 - **Work together** on one project, with everyone's cursor visible ([how it works](#work-together))
-- **GitHub sync:** commit, push and pull without leaving the app
+- **GitHub sync:** commit, push and pull without leaving the app; it needs [Git](https://git-scm.com), and the app helps you install it
+- **Missing LaTeX packages** are installed with one click
 - **Continuous PDF preview:** scroll through the whole document, zoom, and keep your place when you recompile
 - **Citations and references** resolved automatically with BibTeX or Biber and repeated XeTeX runs
 - **Live preview** that updates shortly after you stop typing
@@ -69,12 +70,8 @@ else to install. The installer is not code-signed, so Windows may show a warning
 To open files by double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
 If you prefer not to install anything, unpack the `portable.zip` instead.
 
-The included TeX has the most common LaTeX packages. If a document needs another one
-(`File 'name.sty' not found`), add it in PowerShell:
-
-```
-& "$env:LOCALAPPDATA\Programs\rustyteX\resources\TinyTeX\bin\windows\tlmgr.bat" install name
-```
+The included TeX has the most common LaTeX packages. If a document needs another one, rustyteX
+tells you and installs it when you press *Install*.
 
 ### Fedora
 
@@ -84,11 +81,8 @@ Download the `.rpm` file, then:
 sudo dnf install ./rustytex-*.x86_64.rpm
 ```
 
-This also installs a basic TeX Live. If a document needs more LaTeX packages:
-
-```
-sudo dnf install texlive-scheme-medium
-```
+This also installs a basic TeX Live. If a document needs another LaTeX package, rustyteX tells you
+and lets Fedora install it when you press *Install*.
 
 ## Use
 

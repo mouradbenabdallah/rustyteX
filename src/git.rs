@@ -1,7 +1,7 @@
 // Git and GitHub: status, commit, push, pull and clone, through the installed git program.
 // Git's own credential manager signs the user in, so passwords never pass through this app.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::compile::quiet_command;
@@ -35,8 +35,21 @@ pub enum State {
     Ready(Status),
 }
 
+/// Git is not in the PATH of programs that were already running when it was installed.
+fn program() -> PathBuf {
+    let places = [("ProgramFiles", "Git/cmd/git.exe"), ("LOCALAPPDATA", "Programs/Git/cmd/git.exe")];
+    let in_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|p| p.join(format!("git{}", std::env::consts::EXE_SUFFIX)).is_file()));
+    let known = places.iter().filter_map(|(var, sub)| Some(PathBuf::from(std::env::var_os(var)?).join(sub)));
+    known.filter(|_| cfg!(windows) && !in_path).find(|p| p.is_file()).unwrap_or_else(|| "git".into())
+}
+
+pub fn installed() -> bool {
+    run(&std::env::temp_dir(), &["--version"]).is_ok()
+}
+
 fn run(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let output = quiet_command(Path::new("git"))
+    let output = quiet_command(&program())
         .args(["-c", "core.quotepath=off"])
         .args(args)
         .current_dir(folder)

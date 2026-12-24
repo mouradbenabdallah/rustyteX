@@ -14,6 +14,8 @@ pub struct GitPanel {
     /// Look at the folder again, because files may have changed.
     pub refresh: bool,
     looking: Option<Receiver<State>>,
+    /// When the window last checked whether Git was installed in the meantime.
+    looked: Option<Instant>,
     working: Option<Receiver<Result<&'static str, String>>>,
     /// What is happening right now.
     step: &'static str,
@@ -32,12 +34,15 @@ pub struct CloneForm {
     error: Option<String>,
     working: Option<Receiver<Result<PathBuf, String>>>,
     first: bool,
+    git: bool,
+    looked: Instant,
+    installing: Option<Receiver<Result<(), String>>>,
 }
 
 impl CloneForm {
     pub fn new() -> Self {
         let location = project::default_workspace().display().to_string();
-        Self { address: String::new(), location, error: None, working: None, first: true }
+        Self { address: String::new(), location, error: None, working: None, first: true, git: git::installed(), looked: Instant::now(), installing: None }
     }
 }
 
@@ -47,6 +52,28 @@ fn labeled(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String) -> egu
     let response = ui.add(edit).labelled_by(name);
     ui.add_space(6.0);
     response
+}
+
+/// Explains how to get Git. Returns whether the user wants to install it from here.
+fn get_git(ui: &mut egui::Ui, idle: bool) -> bool {
+    ui.label("Syncing with GitHub needs the free program Git, which is not installed yet.");
+    ui.add_space(10.0);
+    if packages::has_dnf() {
+        let install = primary_button(ui, idle, "Install Git").clicked();
+        ui.add_space(6.0);
+        ui.label(RichText::new("Fedora may ask for your password.").weak());
+        return install;
+    }
+    if cfg!(windows) {
+        if primary_button(ui, true, "Download Git").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab("https://git-scm.com/download/win"));
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Run the installer and keep its suggested settings. This window continues by itself afterwards.").weak());
+    } else {
+        ui.label("Install it with the package manager of your system. This window continues by itself afterwards.");
+    }
+    false
 }
 
 fn plural(count: usize, one: &str) -> String {
@@ -166,13 +193,16 @@ impl App {
                     ui.add(egui::Spinner::new().size(16.0));
                 }
                 Some(State::NoGit) => {
-                    ui.label("This needs the program Git, which is not installed.");
-                    ui.add_space(6.0);
-                    if cfg!(windows) {
-                        ui.hyperlink_to("Download Git for Windows", "https://git-scm.com/download/win");
-                    } else {
-                        ui.label(RichText::new("sudo dnf install git").monospace());
+                    let idle = self.git.working.is_none();
+                    if get_git(ui, idle) {
+                        self.git_work(ui.ctx(), "Installing Git…", |_| packages::dnf(&["git-core"]).map(|_| "Git is installed"));
                     }
+                    // Continue by itself once Git is there.
+                    if idle && self.git.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                        self.git.looked = Some(Instant::now());
+                        self.git.refresh = true;
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_secs(2));
                 }
                 Some(State::NoRepository) => self.connect_form(ui, true),
                 Some(State::Ready(status)) => self.git_status(ui, &status),
@@ -383,6 +413,9 @@ impl App {
         }
         let mut close = false;
         let mut start = false;
+        if !form.git {
+            return self.clone_without_git(ctx, form);
+        }
         theme::dialog(ctx, "Clone").show(ctx, |ui| {
             theme::dialog_title(ui, "Clone from GitHub", 460.0);
             let address = labeled(ui, "Address", "https://github.com/name/project", &mut form.address);
@@ -425,6 +458,39 @@ impl App {
                 }
             }
         }
+        !close
+    }
+
+    /// Shown instead of the form until Git is installed.
+    fn clone_without_git(&mut self, ctx: &egui::Context, form: &mut CloneForm) -> bool {
+        if let Some(result) = form.installing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            form.installing = None;
+            form.error = result.err();
+        }
+        if form.installing.is_none() && form.looked.elapsed() > Duration::from_secs(2) {
+            form.looked = Instant::now();
+            form.git = git::installed();
+        }
+        ctx.request_repaint_after(Duration::from_secs(2));
+        let mut close = false;
+        theme::dialog(ctx, "Clone").show(ctx, |ui| {
+            theme::dialog_title(ui, "Clone from GitHub", 460.0);
+            if get_git(ui, form.installing.is_none()) {
+                let (tx, rx) = mpsc::channel();
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(packages::dnf(&["git-core"]));
+                    ctx.request_repaint();
+                });
+                form.error = None;
+                form.installing = Some(rx);
+            }
+            if let Some(error) = &form.error {
+                ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+            }
+            ui.add_space(14.0);
+            theme::dialog_buttons(ui, |ui| close = ui.button("Cancel").clicked());
+        });
         !close
     }
 

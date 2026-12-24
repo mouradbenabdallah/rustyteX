@@ -178,6 +178,27 @@ fn tex_path(texbin: &Path) -> std::ffi::OsString {
         .unwrap_or_else(|_| texbin.as_os_str().to_owned())
 }
 
+/// Packages that were installed from the app when the TeX folder is read-only.
+pub fn personal_tree() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?
+    };
+    Some(base.join("rustyteX").join("texmf"))
+}
+
+/// A program of the TeX installation, set up to find the others and all packages.
+pub fn tex_command(program: &Path, texbin: &Path) -> Command {
+    let mut command = quiet_command(program);
+    command.env("PATH", tex_path(texbin));
+    if let Some(tree) = personal_tree().filter(|t| t.is_dir()) {
+        // The comma separates it from the standard folders that follow.
+        command.env("TEXMFAUXTREES", format!("{},", tree.display()).replace('\\', "/"));
+    }
+    command
+}
+
 /// Runs BibTeX or Biber when the first pass shows that the document needs it.
 /// Returns the tool's output, or None if the document has no bibliography.
 fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Option<String> {
@@ -199,10 +220,9 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) ->
     let log_path = out_dir.join("__bib.log");
     let outcome = File::create(&log_path).and_then(|out| {
         let err = out.try_clone()?;
-        let mut child = quiet_command(&program)
+        let mut child = tex_command(&program, texbin)
             .arg(job)
             .current_dir(out_dir)
-            .env("PATH", tex_path(texbin))
             .env("BIBINPUTS", &search)
             .env("BSTINPUTS", &search)
             .stdin(Stdio::null())
@@ -253,7 +273,7 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
         Err(e) => return (None, format!("Could not open log file: {e}"), false),
     };
     let output_arg = format!("-output-directory={}", out_dir.display());
-    let mut child = match quiet_command(&texbin.join(xelatex_name()))
+    let mut child = match tex_command(&texbin.join(xelatex_name()), texbin)
         .args([
             "-interaction=nonstopmode",
             "-halt-on-error",
@@ -264,7 +284,8 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
         ])
         .arg(root_rel)
         .current_dir(project)
-        .env("PATH", tex_path(texbin))
+        // Otherwise TeX breaks messages in the middle of file names.
+        .env("max_print_line", "10000")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out_file))
         .stderr(Stdio::from(err_file))
