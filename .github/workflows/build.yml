@@ -41,7 +41,7 @@ jobs:
           tlmgr install collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
           if ($LASTEXITCODE -ne 0) { throw 'tlmgr failed' }
           Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
-      - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" cargo test --release --locked
+      - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" bash .github/test.sh
       - run: cargo build --release --locked
       - run: cargo install cargo-about@0.9.3 --locked --features cli
       - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
@@ -134,7 +134,7 @@ jobs:
         with:
           persist-credentials: false
       - run: desktop-file-validate packaging/rustytex.desktop
-      - run: cargo test --release --locked
+      - run: bash .github/test.sh
       - run: cargo build --release --locked
       - run: cargo install cargo-generate-rpm@0.21.1 --locked
       - run: cargo install cargo-about@0.9.3 --locked --features cli
