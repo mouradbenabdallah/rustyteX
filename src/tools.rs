@@ -63,6 +63,7 @@ pub const TOOLS: [&[(&str, &str, &str, Tool)]; 5] = [
 
 #[derive(Default)]
 pub struct Tools {
+    pub colored: crate::highlight::Cache,
     pub symbols_open: bool,
     query: String,
     category: usize,

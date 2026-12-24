@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::FontId;
+use eframe::egui::{Color32, FontId};
 
 use crate::math::ENVIRONMENTS;
 use crate::theme::Palette;
@@ -125,6 +125,24 @@ pub fn prose(text: &str) -> Vec<Range<usize>> {
         start += len;
     }
     out
+}
+
+/// The colored text of the last frame, which is usually still right.
+#[derive(Default)]
+pub struct Cache {
+    key: Option<(bool, FontId, [Color32; 6], f32)>,
+    job: LayoutJob,
+}
+
+impl Cache {
+    pub fn layout(&mut self, text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
+        let key = Some((latex, font.clone(), [p.text, p.command, p.argument, p.math, p.comment, p.muted], wrap_width));
+        if self.key != key || self.job.text != text {
+            self.job = layout(text, latex, font, p, wrap_width);
+            self.key = key;
+        }
+        self.job.clone()
+    }
 }
 
 pub fn layout(text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {

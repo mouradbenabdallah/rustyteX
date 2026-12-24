@@ -13,7 +13,7 @@ use eframe::egui::{
 use super::*;
 use crate::theme::{icon, icon_button, icon_font, semibold, Palette, ACCENT};
 use crate::view::{ease_out, menu_item, BAR_HEIGHT};
-use crate::{format, highlight, latex, search, visual};
+use crate::{format, latex, search, visual};
 
 /// Rows shown in the completion list.
 const VISIBLE_SUGGESTIONS: usize = 8;
@@ -793,7 +793,7 @@ impl App {
                     let job = tools.visual_layout(ui.ctx(), text.as_str(), &setting, darkness);
                     return ui.fonts_mut(|fonts| fonts.layout_job(job));
                 }
-                let job = highlight::layout(text.as_str(), latex, font.clone(), p, width);
+                let job = tools.colored.layout(text.as_str(), latex, font.clone(), p, width);
                 ui.fonts_mut(|fonts| fonts.layout_job(job))
             };
             let output = ui

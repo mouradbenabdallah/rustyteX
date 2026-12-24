@@ -207,27 +207,39 @@ pub fn tex_command(program: &Path, texbin: &Path) -> Command {
     command
 }
 
-/// Says which fonts are missing after the PDF could not be written, because XeTeX does not.
-fn missing_fonts(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path) -> Vec<String> {
-    let report = out_dir.join("__fonts.log");
-    let run = |program: &str, args: &[&std::ffi::OsStr]| -> Option<String> {
-        let out = File::create(&report).ok()?;
-        let err = out.try_clone().ok()?;
-        let mut command = tex_command(&texbin.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)), texbin);
-        command.args(args).current_dir(project).stdin(Stdio::null()).stdout(out).stderr(err);
-        wait_with_timeout(&mut command.spawn().ok()?);
-        Some(read_lossy(&report))
+/// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
+/// are pictures. Returns what went wrong.
+fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Result<(), String> {
+    let report = out_dir.join("__pdf.log");
+    let run = |options: &[&str]| -> Result<(bool, String), String> {
+        let start = || {
+            let out = File::create(&report)?;
+            let err = out.try_clone()?;
+            let program = texbin.join(format!("xdvipdfmx{}", std::env::consts::EXE_SUFFIX));
+            let mut command = tex_command(&program, texbin);
+            command.args(options).arg("-o").arg(out_dir.join(format!("{job}.pdf"))).arg(out_dir.join(format!("{job}.xdv")));
+            command.current_dir(project).stdin(Stdio::null()).stdout(out).stderr(err).spawn()
+        };
+        let mut child = start().map_err(|e| format!("Could not start xdvipdfmx: {e}"))?;
+        let (code, timed_out) = wait_with_timeout(&mut child);
+        let mut text = read_lossy(&report);
+        if timed_out {
+            text.push_str("\nWriting the PDF timed out.\n");
+        }
+        Ok((code == Some(0) && !timed_out, text))
     };
-    let mut output_arg = std::ffi::OsString::from("-output-directory=");
-    output_arg.push(out_dir);
-    let pages = out_dir.join(root_rel.file_name().unwrap_or_default()).with_extension("xdv");
-    let pdf = out_dir.join("__fonts.pdf");
-    let xelatex = ["-no-pdf".as_ref(), "-interaction=nonstopmode".as_ref(), output_arg.as_os_str(), root_rel.as_os_str()];
-    let text = run("xelatex", &xelatex).and_then(|_| run("xdvipdfmx", &["-vv".as_ref(), "-o".as_ref(), pdf.as_os_str(), pages.as_os_str()]));
-    for file in [&report, &pages, &pdf] {
-        let _ = fs::remove_file(file);
+    // The same options that XeTeX uses.
+    let (success, mut text) = run(&["-q", "-E"])?;
+    if success {
+        return Ok(());
     }
-    fonts_in(&text.unwrap_or_default())
+    if text.contains("Cannot proceed without .vf or \"physical\" font") {
+        // It names the font only when asked for details.
+        for font in fonts_in(&run(&["-vv", "-E"])?.1) {
+            text.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
+        }
+    }
+    Err(text)
 }
 
 fn fonts_in(report: &str) -> Vec<String> {
@@ -317,6 +329,8 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
     let output_arg = format!("-output-directory={}", out_dir.display());
     let mut child = match tex_command(&texbin.join(xelatex_name()), texbin)
         .args([
+            // The PDF is written once, after the last run.
+            "-no-pdf",
             "-interaction=nonstopmode",
             "-halt-on-error",
             "-file-line-error",
@@ -340,10 +354,6 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
     let mut log = read_lossy(log_path);
     if timed_out {
         log.push_str("\nCompilation timed out.\n");
-    } else if log.contains("Cannot proceed without .vf or \"physical\" font") {
-        for font in missing_fonts(texbin, project, out_dir, root_rel) {
-            log.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
-        }
     }
     (code, log, timed_out)
 }
@@ -536,6 +546,14 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
         before = after;
         if !(changed || new_bibliography) {
             break;
+        }
+    }
+    if success {
+        let _ = fs::remove_file(out_dir.join(format!("{job}.pdf")));
+        if let Err(reason) = write_pdf(texbin, project, out_dir, &job) {
+            last_log.push_str(&reason);
+            last_status = -1;
+            success = false;
         }
     }
     if let Some(bib) = bib_log {
