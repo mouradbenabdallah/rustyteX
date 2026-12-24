@@ -61,6 +61,8 @@ pub struct ShareForm {
     error: Option<String>,
     working: Option<Receiver<Result<(Session, Files), String>>>,
     use_relay: bool,
+    /// Number and size of the files that would be shared.
+    contents: Option<(usize, u64)>,
 }
 
 type Files = Vec<(String, Vec<u8>)>;
@@ -70,7 +72,7 @@ impl ShareForm {
         let user = || std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
         let name = if cfg.name.is_empty() { user() } else { cfg.name.clone() };
         let relay = cfg.relay.clone();
-        Self { name, use_relay: !relay.is_empty(), relay, invitation: String::new(), error: None, working: None }
+        Self { name, use_relay: !relay.is_empty(), relay, invitation: String::new(), error: None, working: None, contents: None }
     }
 }
 
@@ -85,7 +87,9 @@ fn stays_inside(root: &Path, path: &Path) -> bool {
     let (Some(folder), Ok(root)) = (existing.and_then(|p| p.canonicalize().ok()), root.canonicalize()) else {
         return false;
     };
-    folder.starts_with(root) && !path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+    // Not into hidden folders such as `.git` either, which Windows also knows under other names.
+    let hidden = |folder: &Path| folder.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    folder.strip_prefix(root).is_ok_and(|inside| !hidden(inside)) && !path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
 }
 
 fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
@@ -98,6 +102,14 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 impl App {
+    /// Number and size of the documents and pictures in the project folder.
+    fn shareable_size(&self) -> (usize, u64) {
+        let root = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
+        let files = list_tree(&root).into_iter().filter(|i| !i.is_dir && safe_path(&i.rel));
+        let sizes = files.filter_map(|i| Some(fs::metadata(root.join(i.rel)).ok()?.len())).filter(|size| *size <= collab::LARGEST_FILE as u64);
+        sizes.fold((0, 0), |(count, total), size| (count + 1, total + size))
+    }
+
     fn shareable_files(&self) -> Files {
         let Some(project) = self.project.as_ref() else {
             return Vec::new();
@@ -181,6 +193,10 @@ impl App {
                 if self.project.is_some() {
                     ui.add_space(6.0);
                     ui.label(semibold("Share this project"));
+                    let (count, size) = *form.contents.get_or_insert_with(|| self.shareable_size());
+                    let folder = self.project.as_ref().map(|p| project::short_path(&p.root)).unwrap_or_default();
+                    let what = format!("Everyone who joins gets the {count} documents and pictures in {folder} ({:.1} MB).", size as f64 / 1e6);
+                    ui.label(RichText::new(what).color(p.muted));
                     ui.add_space(4.0);
                     ui.checkbox(&mut form.use_relay, "Let people outside my network join, through a relay");
                     if form.use_relay {
@@ -247,6 +263,11 @@ impl App {
             }
             if form.use_relay && self.cfg.relay.is_empty() {
                 form.error = Some("Enter the address of the relay.".into());
+                return;
+            }
+            let (count, size) = self.shareable_size();
+            if count > collab::MOST_FILES || size > collab::LARGEST_PROJECT {
+                form.error = Some("This folder has too many or too large files to share. Move the project into a folder of its own.".into());
                 return;
             }
             let project = self.project.as_ref().map(ProjectState::name).unwrap_or_default();
@@ -329,7 +350,13 @@ impl App {
             return;
         }
         self.send_typing();
+        let started = Instant::now();
         loop {
+            // Keep the window alive while a lot arrives.
+            if started.elapsed() > Duration::from_millis(12) {
+                ctx.request_repaint();
+                break;
+            }
             let Some(share) = self.share.as_mut() else {
                 return;
             };
@@ -440,7 +467,7 @@ impl App {
             return;
         };
         let range = self.selection.clone().unwrap_or(self.caret..self.caret);
-        let cursor = (project.active.clone().unwrap_or_default(), range.start, range.end);
+        let cursor = (project.active.clone().filter(|p| safe_path(p)).unwrap_or_default(), range.start, range.end);
         if cursor == share.cursor {
             return;
         }
@@ -461,6 +488,9 @@ impl App {
         };
         match message {
             Message::Welcome { project, files, .. } => {
+                if files > collab::MOST_FILES as u64 || !share.session.hosting && !share.root.as_os_str().is_empty() {
+                    return Err("It sent something that is not allowed.".into());
+                }
                 share.missing = files;
                 if !share.session.hosting {
                     let name = project::sanitize_project_name(&project).unwrap_or_else(|_| "Project".into());
@@ -489,6 +519,9 @@ impl App {
             Message::Edit { path, op, .. } => {
                 let doc = share.docs.get_mut(&path).ok_or("A file is missing.")?;
                 let op = doc.receive(op)?;
+                if doc.text.len() > collab::LARGEST_FILE {
+                    return Err("A file became too large.".into());
+                }
                 self.show_change(ctx, &path, &op);
             }
             Message::Accepted { path } => {
@@ -498,6 +531,9 @@ impl App {
             }
             Message::Cursor { id, name, path, from, to } => {
                 let new = !share.people.contains_key(&id);
+                if new && share.people.len() >= collab::MOST_PEOPLE {
+                    return Ok(());
+                }
                 let color = COLORS[share.colors % COLORS.len()];
                 share.colors += usize::from(new);
                 let limit = |n: u64| usize::try_from(n).unwrap_or(0).min(collab::LARGEST_FILE);
@@ -521,7 +557,7 @@ impl App {
                 }
             }
             Message::Refused { reason } => return Err(reason),
-            Message::Hello { .. } => {}
+            Message::Hello { .. } | Message::Pulse => {}
         }
         Ok(())
     }
@@ -543,21 +579,42 @@ impl App {
         if !safe_path(&path) {
             return Err("It sent a file that is not allowed.".into());
         }
+        if share.root.as_os_str().is_empty() {
+            return Err("It sent something that is not allowed.".into());
+        }
+        let others = share.pictures.iter().filter(|(p, _)| **p != path);
+        let size: u64 = others.clone().filter_map(|(_, stamp)| Some(stamp.as_ref()?.0)).sum();
+        if bytes.len() > collab::LARGEST_FILE || others.count() >= collab::MOST_FILES || size + bytes.len() as u64 > collab::LARGEST_PROJECT {
+            return Err("The project became too large.".into());
+        }
         let mut renamed = None;
+        let (stem, extension) = path.rsplit_once('.').unwrap_or((&path, "tex"));
+        let other_name = format!("{stem}-mine.{extension}");
+        let file = share.root.join(&path);
+        if !share.docs.contains_key(&path) && !share.pictures.contains_key(&path) && stays_inside(&share.root, &file) && file.is_file() {
+            // A file that is not shared, because of its size or encoding, must not be lost.
+            fs::rename(&file, share.root.join(&other_name)).map_err(|e| format!("Could not keep your {path}: {e}"))?;
+            renamed = Some(other_name.clone());
+        }
         if is_text(&path) {
             let text = String::from_utf8(bytes.clone()).map_err(|_| "It sent a damaged file.")?;
             if let Some(mine) = share.docs.get(&path).filter(|d| d.text != text) {
                 // Someone else made a file with this name first. Keep this one under another name.
-                let (stem, extension) = path.rsplit_once('.').unwrap_or((&path, "tex"));
-                let name = format!("{stem}-mine.{extension}");
-                write_file(&share.root, &name, mine.text.as_bytes())?;
-                renamed = Some(name);
+                write_file(&share.root, &other_name, mine.text.as_bytes())?;
+                renamed = Some(other_name);
             }
             share.docs.insert(path.clone(), Doc::new(text, revision));
         }
-        write_file(&share.root, &path, &bytes)?;
-        share.pictures.insert(path.clone(), stamp(&share.root.join(&path)));
         let arriving = share.missing > 0;
+        if let Err(e) = write_file(&share.root, &path, &bytes) {
+            if arriving {
+                return Err(e);
+            }
+            // One bad file from a guest does not end the session for everyone.
+            self.toast(e, true);
+            return Ok(());
+        }
+        share.pictures.insert(path.clone(), stamp(&share.root.join(&path)));
         if !arriving {
             if let Some(project) = self.project.as_mut() {
                 if project.active.as_ref() == Some(&path) {
@@ -692,5 +749,22 @@ pub fn paint_cursor(ui: &egui::Ui, id: u64, person: &Person, caret: Rect, select
         let flag = Rect::from_min_size(egui::pos2(x, top), galley.size() + vec2(10.0, 3.0));
         ui.painter().rect_filled(flag, CornerRadius::same(3), person.color.gamma_multiply(shown));
         ui.painter().galley(flag.min + vec2(5.0, 1.5), galley, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_from_others_stay_in_visible_folders() {
+        let root = project::unique_dir(&std::env::temp_dir(), "rustytex-inside");
+        fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        fs::create_dir_all(root.join("images")).unwrap();
+        assert!(stays_inside(&root, &root.join("images/new/a.png")));
+        assert!(!stays_inside(&root, &root.join(".git/hooks/a.tex")));
+        assert!(!stays_inside(&root, &root.join("images/../../a.tex")));
+        assert!(write_file(&root, "images/a.tex", b"x").is_ok() && write_file(&root, "../a.tex", b"x").is_err());
+        let _ = fs::remove_dir_all(root);
     }
 }
