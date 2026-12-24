@@ -41,7 +41,7 @@ use eframe::egui::{self, RichText};
 use compile::{compile_in, find_texbin, pick_root, tex_version, CompileResult};
 use commands::CommandPalette;
 use latex::{FileInfo, Heading};
-use pdf::{PageInfo, RenderedPage};
+use pdf::{Document, PageInfo, RenderKey};
 use spell::{Language, Speller};
 use synctex::SyncTex;
 use tools::Tool;
@@ -65,24 +65,30 @@ enum Zoom {
     Custom(f32),
 }
 
-type RenderKey = (usize, u32);
+/// What a compilation produced, and its PDF opened for the preview.
+type Compiled = (CompileResult, Option<Result<Document, String>>);
 
-struct RenderMsg {
-    seq: u64,
-    key: RenderKey,
-    result: Result<RenderedPage, String>,
-}
+/// Page pictures that are not near the visible area are kept up to this many bytes.
+const PICTURE_MEMORY: usize = 64 << 20;
 
 struct PdfState {
     bytes: Arc<Vec<u8>>,
     pages: Vec<PageInfo>,
+    /// See `Document`.
+    looks: Vec<u64>,
+    /// Missing in tests without a real PDF.
+    painter: Option<pdf::Painter>,
     /// Page at the reading position, shown in the toolbar.
     page: usize,
     zoom: Zoom,
     last_scale: f32,
-    /// Rendered pages near the visible area, with the pixel width they were rendered for.
+    /// Rendered pages, with the pixel width they were rendered for.
     textures: HashMap<usize, (u32, egui::TextureHandle)>,
+    /// Pages with a texture, the ones seen last at the end.
+    seen: Vec<usize>,
     errors: HashMap<usize, (u32, String)>,
+    /// When the scale last changed.
+    scaled: Instant,
     offset: egui::Vec2,
     /// Whether the scale is moving towards the chosen zoom.
     zooming: bool,
@@ -97,6 +103,7 @@ struct PdfState {
     shown: HashMap<usize, Instant>,
     /// Images from before the last compilation, shown while the new ones fade in.
     previous: HashMap<usize, egui::TextureHandle>,
+    /// Small pictures of all pages, also shown until the sharp ones are ready.
     thumbs: HashMap<usize, egui::TextureHandle>,
     /// Thumbnails that are up to date.
     thumbs_done: HashSet<usize>,
@@ -107,20 +114,32 @@ struct PdfState {
 }
 
 impl PdfState {
-    fn new(bytes: Vec<u8>) -> Result<Self, String> {
-        let pages = pdf::inspect(Arc::new(bytes.clone()))?;
-        Ok(Self::with_pages(bytes, pages))
+    /// Shows a document. If it replaces an older version, the reader's place stays.
+    fn new(mut document: Document, old: Option<&PdfState>, ctx: &egui::Context) -> Self {
+        let mut state = Self::with_pages(Vec::new(), std::mem::take(&mut document.pages));
+        state.bytes = document.bytes.clone();
+        state.looks = std::mem::take(&mut document.looks);
+        if let Some(old) = old {
+            state.keep_view_of(old);
+        }
+        let missing = (0..state.pages.len()).filter(|page| !state.thumbs_done.contains(page)).collect();
+        state.painter = Some(pdf::Painter::new(&document, ctx, missing, state.page));
+        state
     }
 
     fn with_pages(bytes: Vec<u8>, pages: Vec<PageInfo>) -> Self {
         Self {
             bytes: Arc::new(bytes),
             pages,
+            looks: Vec::new(),
+            painter: None,
             page: 0,
             zoom: Zoom::Fit,
             last_scale: 1.0,
             textures: HashMap::new(),
+            seen: Vec::new(),
             errors: HashMap::new(),
+            scaled: Instant::now(),
             offset: egui::Vec2::ZERO,
             zooming: false,
             anchor: None,
@@ -144,20 +163,87 @@ impl PdfState {
         self.anchor = old.anchor;
         self.glide = old.glide;
         self.jump = old.jump;
-        self.thumbs = old.thumbs.clone();
         self.thumb_page = old.thumb_page;
         self.page = old.page.min(self.pages.len() - 1);
+        let exists = |page: &usize| *page < self.pages.len();
+        let same = |page: usize| self.looks.get(page).is_some_and(|look| old.looks.get(page) == Some(look));
+        self.thumbs = old.thumbs.iter().filter(|(page, _)| exists(page)).map(|(page, image)| (*page, image.clone())).collect();
+        self.thumbs_done = old.thumbs_done.iter().copied().filter(|page| same(*page)).collect();
         // Show the old images until the new ones are ready. Width 0 marks them as outdated.
-        self.textures = old.textures.iter().map(|(page, (_, image))| (*page, (0, image.clone()))).collect();
+        let width = |page: usize, width: u32| if same(page) { width } else { 0 };
+        self.textures = old.textures.iter().filter(|(page, _)| exists(page)).map(|(page, (px, image))| (*page, (width(*page, *px), image.clone()))).collect();
+        self.seen = old.seen.iter().copied().filter(exists).collect();
         self.shown = old.shown.clone();
+        self.scaled = old.scaled;
     }
 
     fn is_current(&self, (page, px): RenderKey) -> bool {
-        if px == preview::THUMB_PX {
+        if px == pdf::THUMB_PX {
             return self.thumbs_done.contains(&page);
         }
         self.textures.get(&page).is_some_and(|(w, _)| *w == px)
             || self.errors.get(&page).is_some_and(|(w, _)| *w == px)
+    }
+
+    /// Whether to wait with drawing, because the size of the page still changes.
+    fn is_resizing(&self, page: usize) -> bool {
+        self.zooming || self.scaled.elapsed() < RENDER_DEBOUNCE && self.textures.get(&page).is_some_and(|(w, _)| *w != 0)
+    }
+
+    /// Asks for pictures, most important first.
+    fn ask(&self, wanted: Vec<RenderKey>) {
+        if let Some(painter) = &self.painter {
+            painter.ask(wanted, self.page);
+        }
+    }
+
+    /// Picks up the pictures that were drawn in the background.
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Some(((page, px), result)) = self.painter.as_ref().and_then(pdf::Painter::take) {
+            let texture = result.map(|image| ctx.load_texture(format!("pdf-page-{page}-{px}"), image, egui::TextureOptions::LINEAR));
+            match texture {
+                Ok(texture) if px == pdf::THUMB_PX => {
+                    self.thumbs.insert(page, texture);
+                    self.thumbs_done.insert(page);
+                }
+                Ok(texture) => {
+                    self.errors.remove(&page);
+                    // The reader may have left the page meanwhile, so it is the first to go.
+                    if !self.seen.contains(&page) {
+                        self.seen.insert(0, page);
+                    }
+                    // Width 0 marks an image from before the last compilation: fade to the new one.
+                    if let Some((0, old)) = self.textures.insert(page, (px, texture)) {
+                        self.previous.insert(page, old);
+                        self.shown.insert(page, Instant::now());
+                    }
+                }
+                Err(_) if px == pdf::THUMB_PX => {
+                    self.thumbs_done.insert(page);
+                }
+                Err(e) => {
+                    self.errors.insert(page, (px, e));
+                }
+            }
+        }
+    }
+
+    /// Forgets the pictures that were not seen for the longest time. The `near` ones stay.
+    fn forget_pictures(&mut self, near: std::ops::RangeInclusive<usize>) {
+        self.previous.retain(|page, _| near.contains(page));
+        let textures = &self.textures;
+        self.seen.retain(|page| !near.contains(page) && textures.contains_key(page));
+        let mut free = PICTURE_MEMORY;
+        let first = self.seen.iter().rposition(|page| {
+            let size = textures[page].1.byte_size();
+            free = free.saturating_sub(size);
+            free == 0
+        });
+        for page in self.seen.drain(..first.map_or(0, |i| i + 1)) {
+            self.textures.remove(&page);
+            self.shown.remove(&page);
+        }
+        self.seen.extend(near.filter(|page| self.textures.contains_key(page)));
     }
 }
 
@@ -356,18 +442,13 @@ struct App {
     show_log: bool,
     log: String,
     errors: Vec<String>,
-    compile_rx: Option<Receiver<CompileResult>>,
+    compile_rx: Option<Receiver<Compiled>>,
     compile_started: Option<Instant>,
     compile_msg: String,
     pdf: Option<PdfState>,
     texbin: Option<PathBuf>,
     /// Name and version of the engine, filled in by a background thread.
     tex_version: Arc<OnceLock<String>>,
-    render_rx: Option<Receiver<RenderMsg>>,
-    render_seq: u64,
-    render_pending: Option<RenderKey>,
-    render_want: Option<RenderKey>,
-    render_want_since: Instant,
     cursor: (usize, usize),
     toast: Option<(String, bool, Instant)>,
     show_about: bool,
@@ -451,11 +532,6 @@ impl App {
             pdf: None,
             texbin,
             tex_version,
-            render_rx: None,
-            render_seq: 0,
-            render_pending: None,
-            render_want: None,
-            render_want_since: Instant::now(),
             cursor: (1, 1),
             toast: None,
             show_about: false,
@@ -660,9 +736,6 @@ impl App {
         self.focus = false;
         self.presentation = None;
         self.pdf = None;
-        self.render_rx = None;
-        self.render_pending = None;
-        self.render_want = None;
         self.errors.clear();
         self.log.clear();
         self.show_log = false;
@@ -810,17 +883,18 @@ impl App {
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
-            let result = compile_in(&mut folder, &project_root, &root_file, &texbin);
-            let _ = tx.send(result);
+            let mut result = compile_in(&mut folder, &project_root, &root_file, &texbin);
+            let document = result.pdf.take().map(Document::open);
+            let _ = tx.send((result, document));
             ctx2.request_repaint();
         });
         self.compile_rx = Some(rx);
         self.compile_started = Some(Instant::now());
     }
 
-    fn poll_compile(&mut self) {
+    fn poll_compile(&mut self, ctx: &egui::Context) {
         let msg = self.compile_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        let Some(res) = msg else {
+        let Some((res, document)) = msg else {
             return;
         };
         self.compile_rx = None;
@@ -833,17 +907,11 @@ impl App {
                 self.show_log = false;
             }
             self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
-            if let Some(bytes) = res.pdf {
-                match PdfState::new(bytes) {
-                    Ok(mut state) => {
-                        if let Some(old) = &self.pdf {
-                            state.keep_view_of(old);
-                        }
-                        self.pdf = Some(state);
+            if let Some(document) = document {
+                match document {
+                    Ok(document) => {
+                        self.pdf = Some(PdfState::new(document, self.pdf.as_ref(), ctx));
                         self.sync = res.sync;
-                        self.render_rx = None;
-                        self.render_pending = None;
-                        self.render_want = None;
                     }
                     Err(e) => {
                         self.errors = vec![e.clone()];
@@ -870,66 +938,6 @@ impl App {
             }
             self.compile_msg = "Compilation failed".into();
         }
-    }
-
-    fn poll_render(&mut self, ctx: &egui::Context) {
-        let msg = self.render_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        let Some(msg) = msg else {
-            return;
-        };
-        self.render_rx = None;
-        self.render_pending = None;
-        let Some(pdf) = self.pdf.as_mut() else {
-            return;
-        };
-        match msg.result {
-            Ok(page) => {
-                let image = egui::ColorImage::from_rgba_unmultiplied(page.size, &page.rgba);
-                let texture = ctx.load_texture(
-                    format!("pdf-page-{}-{}-{}", msg.seq, msg.key.0, msg.key.1),
-                    image,
-                    egui::TextureOptions::LINEAR,
-                );
-                let page = msg.key.0;
-                if msg.key.1 == preview::THUMB_PX {
-                    pdf.thumbs.insert(page, texture);
-                    pdf.thumbs_done.insert(page);
-                    return;
-                }
-                pdf.errors.remove(&page);
-                // Width 0 marks an image from before the last compilation: fade to the new one.
-                if let Some((0, old)) = pdf.textures.insert(page, (msg.key.1, texture)) {
-                    pdf.previous.insert(page, old);
-                    pdf.shown.insert(page, Instant::now());
-                }
-            }
-            Err(_) if msg.key.1 == preview::THUMB_PX => {
-                pdf.thumbs_done.insert(msg.key.0);
-            }
-            Err(e) => {
-                pdf.errors.insert(msg.key.0, (msg.key.1, e));
-            }
-        }
-    }
-
-    fn start_render(&mut self, ctx: &egui::Context, key: RenderKey) {
-        let Some(pdf) = self.pdf.as_ref() else {
-            return;
-        };
-        let bytes = pdf.bytes.clone();
-        let (page, target_px) = key;
-        self.render_seq += 1;
-        let seq = self.render_seq;
-        let (tx, rx) = mpsc::channel();
-        let ctx2 = ctx.clone();
-        std::thread::spawn(move || {
-            let result = pdf::render_page(bytes, page, target_px);
-            let _ = tx.send(RenderMsg { seq, key, result });
-            ctx2.request_repaint();
-        });
-        self.render_rx = Some(rx);
-        self.render_pending = Some(key);
-        self.render_want_since = Instant::now();
     }
 
     fn handle_action(&mut self, action: TopAction, ctx: &egui::Context) {
@@ -1443,9 +1451,11 @@ impl App {
     fn update(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
-        self.poll_compile();
+        self.poll_compile(&ctx);
         self.update_packages(&ctx);
-        self.poll_render(&ctx);
+        if let Some(pdf) = self.pdf.as_mut() {
+            pdf.poll(&ctx);
+        }
         self.autosave(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         let images = self.take_images(&ctx);
@@ -1472,25 +1482,6 @@ impl App {
         self.command_palette(&ctx);
         self.dialogs(&ctx);
         self.about_window(&ctx);
-
-        // Debounced PDF page rendering.
-        if let Some(want) = self.render_want {
-            let already_done = self.pdf.as_ref().is_none_or(|p| p.is_current(want));
-            // Wait only when resizing a page that is already visible; show new pages at once.
-            let resizing = self.pdf.as_ref().is_some_and(|p| p.textures.contains_key(&want.0));
-            let debounce = if resizing { RENDER_DEBOUNCE } else { Duration::ZERO };
-            let already_pending = self.render_pending == Some(want);
-            if !already_done && !already_pending {
-                if self.render_want_since.elapsed() >= debounce {
-                    // One page at a time; a finished render repaints and starts the next.
-                    if self.render_rx.is_none() {
-                        self.start_render(&ctx, want);
-                    }
-                } else {
-                    ctx.request_repaint_after(Duration::from_millis(30));
-                }
-            }
-        }
     }
 }
 
@@ -1595,6 +1586,53 @@ mod tests {
         let (tops, height) = page_column(&[a4, slide, a4]);
         assert_eq!(tops, [12.0, 866.0, 1178.0]);
         assert_eq!(height, 2032.0);
+    }
+
+    /// Waits until the background threads have drawn everything.
+    fn finish(pdf: &mut PdfState, ctx: &egui::Context, done: impl Fn(&PdfState) -> bool) {
+        let start = Instant::now();
+        while !done(pdf) && start.elapsed() < Duration::from_secs(20) {
+            pdf.poll(ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(done(pdf), "timed out");
+    }
+
+    #[test]
+    fn compiling_again_draws_only_changed_pages() {
+        let ctx = egui::Context::default();
+        let open = |texts: &[&str]| Document::open(pdf::tests::sample(texts, "ABCDEF")).unwrap();
+        let mut old = PdfState::new(open(&["one", "two", "three"]), None, &ctx);
+        old.ask((0..3).map(|page| (page, 320)).collect());
+        finish(&mut old, &ctx, |p| p.textures.len() == 3 && p.thumbs_done.len() == 3);
+        let mut new = PdfState::new(open(&["one", "2"]), Some(&old), &ctx);
+        assert!(new.is_current((0, 320)) && new.is_current((0, pdf::THUMB_PX)));
+        assert!(!new.is_current((1, 320)) && !new.is_current((1, pdf::THUMB_PX)));
+        assert!(new.textures.len() == 2 && new.thumbs.len() == 2, "old pictures stay until the new ones are ready");
+        new.ask(vec![(1, 320)]);
+        finish(&mut new, &ctx, |p| p.is_current((1, 320)) && p.thumbs_done.len() == 2);
+        assert!(new.previous.contains_key(&1), "the change should fade in");
+    }
+
+    #[test]
+    fn pictures_of_distant_pages_are_forgotten_when_there_are_many() {
+        let ctx = egui::Context::default();
+        let texts: Vec<String> = (0..12).map(|i| i.to_string()).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let mut pdf = PdfState::new(Document::open(pdf::tests::sample(&texts, "ABCDEF")).unwrap(), None, &ctx);
+        // They arrive although no page was looked at.
+        pdf.ask((0..12).map(|page| (page, 1200)).collect());
+        finish(&mut pdf, &ctx, |p| p.textures.len() == 12);
+        // About 13 MB each.
+        for page in 0..12 {
+            let size = [1600, 2000];
+            pdf.textures.insert(page, (1200, ctx.load_texture("page", egui::ColorImage::filled(size, egui::Color32::WHITE), Default::default())));
+        }
+        pdf.forget_pictures(5..=6);
+        let bytes: usize = pdf.textures.values().map(|(_, t)| t.byte_size()).sum();
+        assert!(pdf.textures.contains_key(&5) && pdf.textures.contains_key(&6));
+        assert!(bytes <= PICTURE_MEMORY + 2 * 1600 * 2000 * 4, "{bytes}");
+        assert!(pdf.textures.len() > 4, "some are kept for going back");
     }
 
     #[test]
