@@ -188,8 +188,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # A tag such as v3.0.0-test1 publishes a test version, which is not offered as an update.
           version=${TAG#v}
+          version=${version%%-*}
+          [ "$TAG" = "v$version" ] && kind=--latest || kind=--prerelease
           grep -qx "version = \"$version\"" Cargo.toml || { echo "Tag $TAG does not match Cargo.toml"; exit 1; }
           awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           (cd dist && sha256sum -- * > SHA256SUMS.txt)
-          gh release create "$TAG" dist/* --verify-tag --title "rustyteX $version" --notes-file notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "rustyteX ${TAG#v}" --notes-file notes.md $kind
