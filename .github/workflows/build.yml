@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
 
+# Actions are fixed to a commit, because a tag can be moved to other code.
 jobs:
   windows:
     runs-on: windows-latest
@@ -21,7 +22,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - name: Prepare the TeX that ships with the app
         run: |
@@ -40,7 +43,7 @@ jobs:
           Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
       - run: TEXBIN="$(cygpath -w "$PWD/dist-tex/TinyTeX/bin/windows")" cargo test --release --locked
       - run: cargo build --release --locked
-      - run: cargo install cargo-about --locked --features cli
+      - run: cargo install cargo-about@0.9.3 --locked --features cli
       - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
       - name: Build the installer and portable ZIP
         run: |
@@ -54,7 +57,7 @@ jobs:
           cp target/release/rustytex.exe LICENSE.txt THIRD-PARTY-LICENSES.html "$app"
           cp -r dist-tex/TinyTeX "$app/resources/"
           (cd portable && 7z a -bso0 "../dist/rustyteX-$version-windows-x64-portable.zip" rustyteX)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-windows
           path: dist/*
@@ -65,7 +68,7 @@ jobs:
           mkdir tests
           file=$(cargo test --release --locked --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1 | sed 's/\\\\/\//g')
           cp "$file" tests/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tests-windows
           path: tests/*
@@ -79,11 +82,11 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: packages-windows
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: tests-windows
           path: tests
@@ -127,21 +130,23 @@ jobs:
           dnf install -y git rust cargo gcc rpm-build desktop-file-utils
           texlive-xetex texlive-bibtex texlive-collection-latexrecommended texlive-collection-fontsrecommended
           texlive-enumitem texlive-titlesec
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: desktop-file-validate packaging/rustytex.desktop
       - run: cargo test --release --locked
       - run: cargo build --release --locked
-      - run: cargo install cargo-generate-rpm --locked
-      - run: cargo install cargo-about --locked --features cli
+      - run: cargo install cargo-generate-rpm@0.21.1 --locked
+      - run: cargo install cargo-about@0.9.3 --locked --features cli
       - run: ~/.cargo/bin/cargo-about about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
       - run: ~/.cargo/bin/cargo-generate-rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-fedora
           path: target/generate-rpm/*.rpm
           if-no-files-found: error
       - *collect-tests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tests-fedora
           path: tests/*
@@ -153,11 +158,11 @@ jobs:
     runs-on: ubuntu-latest
     container: fedora:latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: packages-fedora
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: tests-fedora
           path: tests
@@ -179,13 +184,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the signed statement that these files were built here from this commit.
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           pattern: packages-*
           merge-multiple: true
+      # Anyone can check a download with: gh attestation verify FILE --repo mouradbenabdallah/rustyteX
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
