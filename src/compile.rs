@@ -1350,8 +1350,8 @@ mod tests {
         complete(&mut folder, &dir, &texbin);
         folder.prepare(&dir, &main, &texbin, &stop);
         assert!(folder.draft(&dir, &main, &texbin, &stop).is_none(), "nothing changed");
-        for name in ["c1.tex", "c3.tex", "part 3/deep.tex", "c5.tex", "c6.tex", "end.tex"] {
-            let old = if name.starts_with('c') { "Some words" } else if name == "end.tex" { "Last" } else { "nested" };
+        for name in ["front.tex", "c1.tex", "c3.tex", "part 3/deep.tex", "c5.tex", "c6.tex", "end.tex"] {
+            let old = if name.starts_with('c') { "Some words" } else if name == "end.tex" { "Last" } else if name == "front.tex" { "all" } else { "nested" };
             edit(name, old, "Changed");
             let (draft, sync) = folder.draft(&dir, &main, &texbin, &stop).unwrap_or_else(|| panic!("no draft of {name}"));
             let document = complete(&mut folder, &dir, &texbin);
@@ -1483,7 +1483,13 @@ mod tests {
             return;
         };
         let files: Vec<String> = std::env::var("RUSTYTEX_FILES").unwrap().split(',').map(str::to_owned).collect();
-        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), BuildFolder::new());
+        // With RUSTYTEX_KEEP, the second run of this test starts like the second start of the program.
+        let home = std::env::var_os("RUSTYTEX_KEEP").map(PathBuf::from);
+        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), home.map_or_else(BuildFolder::new, BuildFolder::lasting));
+        let start = Instant::now();
+        println!("opened with pages: {}, {:?}", folder.open(&dir, &main).is_some(), start.elapsed());
+        let start = Instant::now();
+        folder.early = Some(Box::new(move |_, _| println!("first pages: {:?}", start.elapsed())));
         let full = |folder: &mut BuildFolder| {
             let before = chapters::files(&dir);
             let result = compile_in(folder, &dir, &main, &texbin, &stop);
@@ -1510,10 +1516,6 @@ mod tests {
             fs::write(&path, text).unwrap();
             match draft {
                 Some((draft, _)) => {
-                    if let Some(to) = std::env::var_os("RUSTYTEX_KEEP") {
-                        let _ = fs::copy(chapters::folder(&folder.path).join("main.pdf"), Path::new(&to).join("draft.pdf"));
-                        let _ = fs::copy(folder.path.join("main.pdf"), Path::new(&to).join("full.pdf"));
-                    }
                     let pages = plan.clone().unwrap().start.saturating_sub(1)..plan.unwrap().end + 1;
                     let image = |d: &Document, page| (page < d.pages.len()).then(|| d.image(page, 200).unwrap());
                     let different: Vec<usize> = pages.filter(|i| image(&draft, *i) != image(&complete, *i)).collect();

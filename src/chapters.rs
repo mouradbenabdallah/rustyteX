@@ -33,6 +33,8 @@ pub const START: &str = r"\openin15=rustytex-draft.tex \ifeof15 \else\closein15 
 /// In the draft, `\input` and `\include` ask what to do with a file. Unknown files are read as usual.
 const CODE: &str = r"\makeatletter
 \let\rustytex@input\@iinput
+\let\rustytex@starttoc\@starttoc
+\let\@starttoc\@gobble
 \let\rustytex@include\include
 \def\rustytex@ask#1{\expandafter\let\expandafter\rustytex@what\csname rustytex@do@\detokenize\expandafter{\expanded{#1}}\endcsname}
 \def\@iinput#1{\rustytex@ask{#1}\ifx\rustytex@what\rustytex@leave\expandafter\@gobble\else\ifx\rustytex@what\relax\else\rustytex@what\fi\expandafter\@firstofone\fi{\rustytex@input{#1}}}
@@ -215,6 +217,8 @@ impl Base {
             // The draft has only the last of the pages before.
             enter += &format!("\\addtocounter{{page}}{{{}}}", from - start.pages - 1);
         }
+        // A table of contents before the chapter is left out, because nobody sees it.
+        enter += "\\let\\@starttoc\\rustytex@starttoc";
         // Before the rules, which copy it.
         code = code.replacen("\\def\\rustytex@stop", &format!("\\def\\rustytex@enter{{{enter}}}\n\\def\\rustytex@stop"), 1);
         code += "\\makeatother\n";

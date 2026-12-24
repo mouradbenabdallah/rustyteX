@@ -13,7 +13,14 @@
 - Work together: share a project with an invitation and see everyone's cursor; connections are encrypted end to end
 - Missing LaTeX packages and fonts are installed with one click
 - Pictures and PDF figures of the project open in the app
-- Much faster compiling after small changes
+- Much faster compiling: the chapter you are writing appears first, in under a second for most reports, and the rest follows; pictures and packages are prepared only once
+- A document opens with the pages from last time
+- Mistakes are explained in simple words, and many are repaired with one click; the pages that work are shown anyway
+- Report a problem from the Help menu; you see and send the report yourself
+- A tab for pictures, with the other pictures of the folder
+- The preview stays sharp while you scroll and after compiling
+- Projects from other people cannot start programs on your computer; pictures from the internet are not loaded, and sessions and downloads are better protected
+- Text is saved safely, and kept if a file cannot be saved or the app fails
 - The app helps to install Git when GitHub sync needs it
 - Faster start, and a softer switch between the light and dark theme
 - Ctrl+B is now bold; the file list opens and closes with Ctrl+Shift+E
