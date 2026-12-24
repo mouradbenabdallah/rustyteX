@@ -8,9 +8,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,9 +24,21 @@ const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
 const CHUNK: usize = 60_000;
 const LARGEST_MESSAGE: usize = 64 << 20;
 pub const LARGEST_FILE: usize = 32 << 20;
-const MOST_PEOPLE: usize = 16;
+pub const MOST_PEOPLE: usize = 16;
+/// Limits for a whole project, like those for ZIP files.
+pub const MOST_FILES: usize = 5000;
+pub const LARGEST_PROJECT: u64 = 600 << 20;
+/// Parts of one change, and changes that someone may be behind the others.
+const MOST_PARTS: usize = 10_000;
+/// Connections from one address that have not proved yet that they know the secret.
+const MOST_UNKNOWN: usize = 4;
+/// Time for a visitor to prove that, and for the relay to learn what a visitor wants.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Everyone sends something at least this often, so connections that are gone are noticed.
+const PULSE: Duration = Duration::from_secs(30);
+const SILENCE: Duration = Duration::from_secs(120);
 /// Raise when the messages change.
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 // ---------- Messages ----------
 
@@ -47,6 +59,8 @@ pub enum Message {
     Left { id: u64 },
     /// The host does not let the guest in.
     Refused { reason: String },
+    /// Sent while nothing else happens.
+    Pulse,
 }
 
 fn put_number(out: &mut Vec<u8>, n: u64) {
@@ -76,6 +90,11 @@ impl<'a> Reader<'a> {
 
     fn text(&mut self) -> Option<String> {
         String::from_utf8(self.bytes()?.to_vec()).ok()
+    }
+
+    /// A name or path, which is shown in the window.
+    fn short(&mut self) -> Option<String> {
+        self.text().filter(|t| t.len() <= 400 && !t.contains(char::is_control))
     }
 }
 
@@ -141,6 +160,7 @@ impl Message {
                 out.push(7);
                 put_bytes(&mut out, reason.as_bytes());
             }
+            Self::Pulse => out.push(8),
         }
         out
     }
@@ -149,14 +169,17 @@ impl Message {
         let (kind, rest) = bytes.split_first()?;
         let mut r = Reader(rest);
         Some(match kind {
-            0 => Self::Hello { version: r.number()?, name: r.text()? },
-            1 => Self::Welcome { id: r.number()?, project: r.text()?, files: r.number()? },
-            2 => Self::File { path: r.text()?, bytes: r.bytes()?.to_vec(), revision: r.number()? },
+            0 => Self::Hello { version: r.number()?, name: r.short()? },
+            1 => Self::Welcome { id: r.number()?, project: r.short()?, files: r.number()? },
+            2 => Self::File { path: r.short()?, bytes: r.bytes()?.to_vec(), revision: r.number()? },
             3 => {
-                let (path, revision) = (r.text()?, r.number()?);
+                let (path, revision) = (r.short()?, r.number()?);
                 let mut op = OperationSeq::default();
                 while let Some((kind, rest)) = r.0.split_first() {
                     r.0 = rest;
+                    if op.ops().len() > MOST_PARTS {
+                        return None;
+                    }
                     // Limits keep the sums of lengths from overflowing.
                     let mut count = || r.number().filter(|n| *n <= LARGEST_MESSAGE as u64);
                     match kind {
@@ -168,13 +191,19 @@ impl Message {
                 }
                 Self::Edit { path, revision, op }
             }
-            4 => Self::Accepted { path: r.text()? },
-            5 => Self::Cursor { id: r.number()?, name: r.text()?, path: r.text()?, from: r.number()?, to: r.number()? },
+            4 => Self::Accepted { path: r.short()? },
+            5 => Self::Cursor { id: r.number()?, name: r.short()?, path: r.short()?, from: r.number()?, to: r.number()? },
             6 => Self::Left { id: r.number()? },
-            7 => Self::Refused { reason: r.text()? },
+            7 => Self::Refused { reason: r.short()? },
+            8 => Self::Pulse,
             _ => return None,
         })
     }
+}
+
+/// A name as others may see it.
+fn tidy(name: &str, longest: usize) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(longest).collect()
 }
 
 /// Whether a file from someone else may be written into the project. Only documents and pictures,
@@ -182,8 +211,8 @@ impl Message {
 pub fn safe_path(path: &str) -> bool {
     let reserved = |part: &str| {
         let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
-        let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
-        ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || port("COM") || port("LPT")
+        let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || ["¹", "²", "³"].contains(&n));
+        ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || port("COM") || port("LPT")
     };
     let part_ok = |part: &str| {
         !part.is_empty()
@@ -386,6 +415,15 @@ impl Room {
         self.people.insert(id, Person { name, to, cursor: Some(here) });
     }
 
+    /// Whether there is room for a file. On Windows, names that differ only in case are one file.
+    fn accepts(&self, path: &str, size: usize) -> bool {
+        let files = || self.texts.iter().map(|(p, t)| (p, t.text.len())).chain(self.pictures.iter().map(|(p, b)| (p, b.len())));
+        let others = files().filter(|(p, _)| *p != path);
+        let total: u64 = others.clone().map(|(_, size)| size as u64).sum();
+        let lower = path.to_lowercase();
+        others.clone().count() < MOST_FILES && total + size as u64 <= LARGEST_PROJECT && !others.into_iter().any(|(p, _)| p.to_lowercase() == lower)
+    }
+
     /// Returns false if the sender broke the rules and has to go.
     fn handle(&mut self, id: u64, message: Message) -> bool {
         match message {
@@ -406,11 +444,17 @@ impl Room {
                         }
                         return true;
                     }
+                    if !self.accepts(&path, bytes.len()) {
+                        return true;
+                    }
                     let Ok(text) = String::from_utf8(bytes.clone()) else {
                         return false;
                     };
                     self.texts.insert(path.clone(), Text { text, history: Vec::new() });
                 } else {
+                    if !self.accepts(&path, bytes.len()) {
+                        return true;
+                    }
                     self.pictures.insert(path.clone(), bytes.clone());
                 }
                 self.others(id, &Message::File { path, bytes, revision: 0 });
@@ -419,7 +463,7 @@ impl Room {
                 let Some(text) = self.texts.get_mut(&path) else {
                     return false;
                 };
-                let Some(missed) = usize::try_from(revision).ok().and_then(|r| text.history.get(r..)) else {
+                let Some(missed) = usize::try_from(revision).ok().and_then(|r| text.history.get(r..)).filter(|m| m.len() <= MOST_PARTS) else {
                     return false;
                 };
                 for other in missed {
@@ -442,10 +486,12 @@ impl Room {
                 let Some(person) = self.people.get_mut(&id) else {
                     return false;
                 };
+                let path = if safe_path(&path) { path } else { String::new() };
                 let cursor = Message::Cursor { id, name: person.name.clone(), path, from, to };
                 person.cursor = Some(cursor.clone());
                 self.others(id, &cursor);
             }
+            Message::Pulse => {}
             _ => return false,
         }
         true
@@ -469,6 +515,20 @@ fn refuse(message: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 
+/// Reads until a moment, however slowly the other side sends.
+struct Until<'a>(&'a TcpStream, Instant);
+
+impl Read for Until<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buffer)
+    }
+}
+
 fn read_frame(stream: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
@@ -484,9 +544,8 @@ fn write_frame(stream: &mut impl Write, frame: &[u8]) -> io::Result<()> {
 
 impl Channel {
     /// Agrees on keys. This fails if the other side does not know the secret of the invitation.
-    fn open(stream: &mut TcpStream, secret: &[u8; 32], guest: bool) -> io::Result<Self> {
+    fn open(stream: &mut TcpStream, secret: &[u8; 32], guest: bool, end: Instant) -> io::Result<Self> {
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         stream.set_write_timeout(Some(Duration::from_secs(20)))?;
         let builder = snow::Builder::new(PATTERN.parse().map_err(refuse)?).psk(0, secret).map_err(refuse)?;
         let mut noise = if guest { builder.build_initiator() } else { builder.build_responder() }.map_err(refuse)?;
@@ -495,8 +554,8 @@ impl Channel {
             let length = noise.write_message(&[], &mut buffer).map_err(refuse)?;
             write_frame(stream, &buffer[..length])
         };
-        let receive = |noise: &mut snow::HandshakeState, stream: &mut TcpStream| {
-            let frame = read_frame(stream)?;
+        let receive = |noise: &mut snow::HandshakeState, stream: &TcpStream| {
+            let frame = read_frame(&mut Until(stream, end))?;
             noise.read_message(&frame, &mut [0; 1024]).map_err(refuse)
         };
         if guest {
@@ -506,7 +565,7 @@ impl Channel {
             receive(&mut noise, stream)?;
             send(&mut noise, stream)?;
         }
-        stream.set_read_timeout(None)?;
+        stream.set_read_timeout(Some(SILENCE))?;
         Ok(Self { noise: noise.into_stateless_transport_mode().map_err(refuse)? })
     }
 
@@ -521,6 +580,22 @@ impl Channel {
             write_frame(stream, &buffer[..length])?;
         }
         Ok(())
+    }
+
+    /// Sends everything from the queue until it is closed.
+    fn send_all(&self, stream: &mut TcpStream, nonce: &mut u64, outbox: &Receiver<Message>) {
+        loop {
+            let message = match outbox.recv_timeout(PULSE) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => Message::Pulse,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            let last = matches!(message, Message::Refused { .. });
+            if self.write(stream, nonce, &message).is_err() || last {
+                break;
+            }
+        }
+        let _ = stream.shutdown(std::net::Shutdown::Both);
     }
 
     fn read(&self, stream: &mut impl Read, nonce: &mut u64) -> io::Result<Message> {
@@ -623,7 +698,13 @@ pub struct Session {
     streams: Streams,
 }
 
-type Streams = Arc<Mutex<HashMap<u64, TcpStream>>>;
+type Streams = Arc<Mutex<HashMap<u64, Connection>>>;
+
+struct Connection {
+    stream: TcpStream,
+    /// The other side knows the secret.
+    known: bool,
+}
 
 /// Lists a connection for as long as it is used, so that it can be closed from outside.
 struct Listed(Streams, u64);
@@ -633,11 +714,19 @@ impl Listed {
     fn new(streams: &Streams, stream: &TcpStream) -> Option<Self> {
         let id = u64::from_le_bytes(random().ok()?);
         let mut all = streams.lock().ok()?;
-        if all.len() > MOST_PEOPLE * 2 {
+        let from = stream.peer_addr().ok()?.ip();
+        let same = |c: &&Connection| !c.known && c.stream.peer_addr().is_ok_and(|a| a.ip() == from);
+        if all.len() > MOST_PEOPLE * 2 || all.values().filter(same).count() >= MOST_UNKNOWN {
             return None;
         }
-        all.insert(id, stream.try_clone().ok()?);
+        all.insert(id, Connection { stream: stream.try_clone().ok()?, known: false });
         Some(Self(streams.clone(), id))
+    }
+
+    fn known(&self) {
+        if let Some(connection) = self.0.lock().ok().as_mut().and_then(|all| all.get_mut(&self.1)) {
+            connection.known = true;
+        }
     }
 }
 
@@ -656,8 +745,8 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(streams) = self.streams.lock() {
-            for stream in streams.values() {
-                let _ = stream.shutdown(std::net::Shutdown::Both);
+            for connection in streams.values() {
+                let _ = connection.stream.shutdown(std::net::Shutdown::Both);
             }
         }
     }
@@ -676,7 +765,7 @@ fn connect(address: &str) -> io::Result<TcpStream> {
 
 /// Shares a project. With a relay, people outside the local network can join.
 pub fn host(project: &str, name: &str, files: Vec<(String, Vec<u8>)>, relay: Option<&str>, wake: Wake) -> io::Result<Session> {
-    let mut room = Room { project: project.to_owned(), texts: BTreeMap::new(), pictures: BTreeMap::new(), people: HashMap::new() };
+    let mut room = Room { project: tidy(project, 80), texts: BTreeMap::new(), pictures: BTreeMap::new(), people: HashMap::new() };
     for (path, bytes) in files {
         if !is_text(&path) {
             room.pictures.insert(path, bytes);
@@ -687,7 +776,8 @@ pub fn host(project: &str, name: &str, files: Vec<(String, Vec<u8>)>, relay: Opt
     let secret = random()?;
     let stop = Arc::new(AtomicBool::new(false));
     let streams = Streams::default();
-    let (events, inbox) = channel::<Event>();
+    // Limited, so that guests cannot send faster than the room works.
+    let (events, inbox) = sync_channel::<Event>(64);
 
     let invitation = if let Some(relay) = relay {
         let invitation = Invitation { address: with_port(relay), room: Some(hex(&random::<12>()?)), secret };
@@ -721,7 +811,7 @@ pub fn host(project: &str, name: &str, files: Vec<(String, Vec<u8>)>, relay: Opt
     let (to, own) = channel::<Message>();
     let (own_to, from) = channel::<Message>();
     let (host_events, stopped) = (events.clone(), stop.clone());
-    let _ = events.send(Event::Join(0, name.to_owned(), own_to));
+    let _ = events.send(Event::Join(0, tidy(name, 40), own_to));
     std::thread::spawn(move || {
         while let Ok(message) = own.recv() {
             let _ = host_events.send(Event::Message(0, message));
@@ -763,7 +853,7 @@ enum Event {
 }
 
 /// Keeps one connection waiting at the relay. When a guest is connected to it, opens the next one.
-fn wait_at_relay(first: TcpStream, place: &Invitation, stop: &AtomicBool, streams: &Streams, events: &Sender<Event>) {
+fn wait_at_relay(first: TcpStream, place: &Invitation, stop: &AtomicBool, streams: &Streams, events: &SyncSender<Event>) {
     let mut next = Some(first);
     while !stop.load(Ordering::SeqCst) {
         let Some(mut stream) = next.take().or_else(|| connect(&place.address).ok()) else {
@@ -784,36 +874,33 @@ fn wait_at_relay(first: TcpStream, place: &Invitation, stop: &AtomicBool, stream
 }
 
 /// Talks to one guest in threads of its own.
-fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &Sender<Event>) {
+fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &SyncSender<Event>) {
     let Some(listed) = Listed::new(streams, &stream) else {
         return;
     };
     let events = events.clone();
     std::thread::spawn(move || {
-        let _listed = listed;
-        let Ok(channel_) = Channel::open(&mut stream, &secret, false) else {
+        let end = Instant::now() + PATIENCE;
+        let Ok(channel_) = Channel::open(&mut stream, &secret, false, end) else {
             return;
         };
         let secure = Arc::new(channel_);
         let mut nonce = 0;
-        let Ok(Message::Hello { version, name }) = secure.read(&mut stream, &mut nonce) else {
+        let Ok(Message::Hello { version, name }) = secure.read(&mut Until(&stream, end), &mut nonce) else {
             return;
         };
+        if stream.set_read_timeout(Some(SILENCE)).is_err() {
+            return;
+        }
+        listed.known();
         let (to, outbox) = channel::<Message>();
         let Ok(mut output) = stream.try_clone() else {
             return;
         };
         let writer = secure.clone();
         std::thread::spawn(move || {
-            let mut nonce = 0;
-            while let Ok(message) = outbox.recv() {
-                let last = matches!(message, Message::Refused { .. });
-                if writer.write(&mut output, &mut nonce, &message).is_err() || last {
-                    break;
-                }
-            }
-            // Everything was sent, or the guest was removed.
-            let _ = output.shutdown(std::net::Shutdown::Both);
+            // Ends when the guest was removed.
+            writer.send_all(&mut output, &mut 0, &outbox);
         });
         if version != VERSION {
             let reason = "The other person uses a different version of rustyteX. Update both to the newest one.";
@@ -821,7 +908,7 @@ fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &Se
             return;
         }
         let id = random::<8>().map_or(1, |b| u64::from_le_bytes(b).max(1));
-        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        let name = tidy(&name, 40);
         let name = if name.is_empty() { "Guest".to_owned() } else { name };
         let _ = events.send(Event::Join(id, name, to));
         while let Ok(message) = secure.read(&mut stream, &mut nonce) {
@@ -841,18 +928,21 @@ pub fn join(invitation: Invitation, name: &str, wake: Wake) -> Result<Session, S
         stream.write_all(format!("JOIN {room}\n").as_bytes()).map_err(unreachable)?;
     }
     let closed = |_| "The session has ended, or the invitation is not valid any more.".to_owned();
-    let secure = Arc::new(Channel::open(&mut stream, &invitation.secret, true).map_err(closed)?);
+    let secure = Arc::new(Channel::open(&mut stream, &invitation.secret, true, Instant::now() + 2 * PATIENCE).map_err(closed)?);
     let mut nonce = 0;
-    let hello = Message::Hello { version: VERSION, name: name.to_owned() };
+    let hello = Message::Hello { version: VERSION, name: tidy(name, 40) };
     secure.write(&mut stream, &mut nonce, &hello).map_err(closed)?;
     let (to, outbox) = channel::<Message>();
     let (inbox, from) = channel::<Message>();
     let mut input = stream.try_clone().map_err(closed)?;
-    let streams: Streams = Arc::new(Mutex::new(HashMap::from([(0, stream.try_clone().map_err(closed)?)])));
+    let streams: Streams = Arc::new(Mutex::new(HashMap::from([(0, Connection { stream: stream.try_clone().map_err(closed)?, known: true })])));
     let reader = secure.clone();
     std::thread::spawn(move || {
         let mut nonce = 0;
         while let Ok(message) = reader.read(&mut input, &mut nonce) {
+            if message == Message::Pulse {
+                continue;
+            }
             if inbox.send(message).is_err() {
                 break;
             }
@@ -862,35 +952,68 @@ pub fn join(invitation: Invitation, name: &str, wake: Wake) -> Result<Session, S
         drop(inbox);
         wake();
     });
-    std::thread::spawn(move || {
-        while let Ok(message) = outbox.recv() {
-            if secure.write(&mut stream, &mut nonce, &message).is_err() {
-                break;
-            }
-        }
-        let _ = stream.shutdown(std::net::Shutdown::Both);
-    });
+    std::thread::spawn(move || secure.send_all(&mut stream, &mut nonce, &outbox));
     Ok(Session { to, from, invitation, hosting: false, stop: Arc::default(), streams })
 }
 
 // ---------- Relay ----------
 
+/// Counts the connections of a relay by address, so that nobody can take all of them.
+#[derive(Clone, Default)]
+struct Visitors(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+struct Visit(Visitors, IpAddr);
+
+impl Visitors {
+    fn enter(&self, stream: &TcpStream) -> Option<Visit> {
+        const MOST_FROM_ONE: usize = 200;
+        const MOST: usize = 4000;
+        let from = match stream.peer_addr().ok()?.ip() {
+            // One customer gets a whole range of these.
+            IpAddr::V6(ip) if ip.to_ipv4_mapped().is_none() => IpAddr::V6((u128::from(ip) >> 64 << 64).into()),
+            ip => ip,
+        };
+        let mut all = self.0.lock().ok()?;
+        if all.values().sum::<usize>() >= MOST || all.get(&from).is_some_and(|n| *n >= MOST_FROM_ONE) {
+            return None;
+        }
+        *all.entry(from).or_default() += 1;
+        Some(Visit(self.clone(), from))
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.0 .0.lock() {
+            if let Some(count) = all.get_mut(&self.1) {
+                *count -= 1;
+            }
+            all.retain(|_, count| *count > 0);
+        }
+    }
+}
+
 /// Connects hosts and guests that cannot reach each other. It only passes on encrypted bytes.
 pub fn relay(listener: TcpListener) -> io::Result<()> {
-    const MOST_WAITING: usize = 10_000;
-    let waiting: Arc<Mutex<HashMap<String, TcpStream>>> = Arc::default();
+    let waiting: Arc<Mutex<HashMap<String, (TcpStream, Visit)>>> = Arc::default();
+    let visitors = Visitors::default();
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
+            // Too many open files, for example.
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        let Some(visit) = visitors.enter(&stream) else {
             continue;
         };
         let waiting = waiting.clone();
-        std::thread::spawn(move || -> Option<()> {
-            stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+        let work = move || -> Option<()> {
+            let end = Instant::now() + PATIENCE;
             let _ = stream.set_nodelay(true);
             let mut line = Vec::new();
             let mut byte = [0];
             while line.len() < 80 {
-                stream.read_exact(&mut byte).ok()?;
+                Until(&stream, end).read_exact(&mut byte).ok()?;
                 if byte[0] == b'\n' {
                     break;
                 }
@@ -901,24 +1024,24 @@ pub fn relay(listener: TcpListener) -> io::Result<()> {
             if !(8..=64).contains(&room.len()) || !room.bytes().all(|b| b.is_ascii_alphanumeric()) {
                 return None;
             }
-            stream.set_read_timeout(None).ok()?;
+            // Both sides send something from time to time.
+            stream.set_read_timeout(Some(SILENCE)).ok()?;
+            stream.set_write_timeout(Some(SILENCE)).ok()?;
             match verb {
                 "HOST" => {
                     let mut waiting = waiting.lock().ok()?;
                     // Forget hosts that are gone.
-                    waiting.retain(|_, host| {
+                    waiting.retain(|_, (host, _)| {
                         let alive = host.set_nonblocking(true).is_ok()
                             && matches!(host.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock);
                         alive && host.set_nonblocking(false).is_ok()
                     });
-                    if waiting.len() < MOST_WAITING {
-                        waiting.insert(room.to_owned(), stream);
-                    }
+                    waiting.insert(room.to_owned(), (stream, visit));
                 }
                 "JOIN" => {
                     // The host opens its next connection shortly after someone joined.
                     let start = Instant::now();
-                    let mut host = loop {
+                    let (mut host, _host_visit) = loop {
                         if let Some(host) = waiting.lock().ok()?.remove(room) {
                             break host;
                         }
@@ -929,17 +1052,20 @@ pub fn relay(listener: TcpListener) -> io::Result<()> {
                     };
                     host.write_all(&[1]).ok()?;
                     let (mut a, mut b) = (host.try_clone().ok()?, stream.try_clone().ok()?);
-                    std::thread::spawn(move || {
+                    let back = move || {
                         let _ = io::copy(&mut a, &mut b);
                         let _ = b.shutdown(std::net::Shutdown::Both);
-                    });
+                    };
+                    std::thread::Builder::new().spawn(back).ok()?;
                     let _ = io::copy(&mut stream, &mut host);
                     let _ = host.shutdown(std::net::Shutdown::Both);
                 }
                 _ => {}
             }
             Some(())
-        });
+        };
+        // Without memory for a thread, only this visitor is turned away.
+        let _ = std::thread::Builder::new().spawn(work);
     }
     Ok(())
 }
@@ -951,6 +1077,49 @@ pub fn run_relay(address: Option<&str>) -> Result<(), String> {
     let listener = TcpListener::bind(address).map_err(|e| format!("Could not listen on {address}: {e}"))?;
     println!("rustyteX relay is listening on {address}. It passes on encrypted data and stores nothing.");
     relay(listener).map_err(|e| e.to_string())
+}
+
+/// A message like those that a broken or malicious program could send. `dice` gives a number below
+/// its argument, and `text` is what the document says now.
+#[cfg(test)]
+pub fn any_message(dice: &mut dyn FnMut(usize) -> usize, text: &str) -> Option<Message> {
+    let number = |dice: &mut dyn FnMut(usize) -> usize| match dice(4) {
+        0 => u64::MAX - dice(3) as u64,
+        1 => 1 << dice(64),
+        _ => dice(20) as u64,
+    };
+    const PATHS: [&str; 9] = ["a.tex", "a.tex", "a.tex", "b.tex", "a.png", "a.tex/x.tex", "../a.tex", "A.tex", ""];
+    const TEXTS: [&str; 8] = ["é𝔸", "\\begin{tabular}{ll} a & b", "$\\frac{", "\\section{", "\n\n", "\\item", "}\\end{itemize}", "\0"];
+    let path = PATHS[dice(9)].to_owned();
+    let message = match dice(10) {
+        0 => Message::Welcome { id: number(dice), project: TEXTS[dice(8)].into(), files: number(dice) },
+        1 => Message::File { path, bytes: TEXTS[dice(8)].into(), revision: number(dice) },
+        2 => Message::Cursor { id: number(dice), name: TEXTS[dice(8)].into(), path, from: number(dice), to: number(dice) },
+        3 => [Message::Accepted { path }, Message::Left { id: number(dice) }, Message::Refused { reason: "no".into() }][dice(3)].clone(),
+        _ => {
+            let chars: Vec<char> = text.chars().collect();
+            let at = dice(chars.len() + 1);
+            let end = (at + dice(4)).min(chars.len());
+            let new = [&chars[..at].iter().collect::<String>(), TEXTS[dice(8)], &chars[end..].iter().collect::<String>()].concat();
+            Message::Edit { path, revision: number(dice), op: difference(text, &new) }
+        }
+    };
+    let mut bytes = message.encode();
+    if dice(3) == 0 {
+        let at = dice(bytes.len());
+        bytes[at] = dice(256) as u8;
+    }
+    Message::decode(&bytes)
+}
+
+#[cfg(test)]
+impl Session {
+    /// A guest's side of a session, and the other end of it.
+    pub fn for_test() -> (Self, Sender<Message>, Receiver<Message>) {
+        let ((to, sent), (host, from)) = (channel(), channel());
+        let invitation = Invitation { address: String::new(), room: None, secret: [0; 32] };
+        (Self { to, from, invitation, hosting: false, stop: Arc::default(), streams: Arc::default() }, host, sent)
+    }
 }
 
 #[cfg(test)]
@@ -1080,6 +1249,7 @@ mod tests {
             Message::Cursor { id: 1, name: "n".into(), path: "p".into(), from: 1, to: 2 },
             Message::Left { id: 1 },
             Message::Refused { reason: "r".into() },
+            Message::Pulse,
         ];
         let mut dice = Dice(42);
         for message in list {
@@ -1102,7 +1272,7 @@ mod tests {
         }
         for bad in [
             "../main.tex", "/etc/a.tex", "C:/a.tex", "a\\b.tex", ".git/config", ".git/a.tex", "run.exe", "a.bat", "", "a//b.tex",
-            "con.tex", "x/COM1.tex", "a.tex ", "a.tex:stream.tex", "a./b.tex",
+            "con.tex", "x/COM1.tex", "a.tex ", "a.tex:stream.tex", "a./b.tex", "COM¹.tex", "conin$.tex",
         ] {
             assert!(!safe_path(bad), "{bad}");
         }
@@ -1182,5 +1352,97 @@ mod tests {
         let address = listener.local_addr().unwrap().to_string();
         std::thread::spawn(move || relay(listener));
         check_session(Some(&address));
+    }
+
+    #[test]
+    fn slow_strangers_cannot_keep_others_out() {
+        let wake: Wake = Arc::new(|| {});
+        let host = host("Demo", "Ann", Vec::new(), None, wake.clone()).unwrap();
+        let mut place = host.invitation.clone();
+        place.address = format!("127.0.0.1:{}", place.address.rsplit(':').next().unwrap());
+        // They announce a long message and never send it.
+        let mut strangers: Vec<_> = (0..60).map(|_| TcpStream::connect(&place.address).unwrap()).collect();
+        for stranger in &mut strangers {
+            let _ = stranger.write_all(&[255, 255, 1]);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(host.streams.lock().unwrap().len() <= MOST_UNKNOWN);
+        // A trickle of bytes does not buy more time.
+        let started = Instant::now();
+        while !host.streams.lock().unwrap().is_empty() {
+            assert!(started.elapsed() < PATIENCE + Duration::from_secs(3), "a stranger is still connected");
+            for stranger in &mut strangers {
+                let _ = stranger.write_all(&[1]);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let guest = join(place, "Ben", wake).unwrap();
+        assert!(matches!(wait(&guest), Message::Welcome { .. }));
+    }
+
+    #[test]
+    fn a_room_has_limits() {
+        let mut room = Room { project: "p".into(), texts: BTreeMap::new(), pictures: BTreeMap::new(), people: HashMap::new() };
+        let (to, _from) = channel();
+        room.join(1, "Eve".into(), to);
+        let file = |path: &str, size: usize| Message::File { path: path.into(), bytes: vec![b'a'; size], revision: 0 };
+        for n in 0..25 {
+            room.handle(1, file(&format!("{n}.png"), LARGEST_FILE));
+        }
+        assert_eq!(room.pictures.len(), LARGEST_PROJECT as usize / LARGEST_FILE);
+        room.pictures.clear();
+        assert!(room.handle(1, file("main.tex", 3)) && room.handle(1, file("MAIN.tex", 3)));
+        assert_eq!(room.texts.len(), 1);
+        for n in 0..MOST_FILES + 10 {
+            room.handle(1, file(&format!("{n}.tex"), 0));
+        }
+        assert_eq!(room.texts.len(), MOST_FILES);
+        let long = Message::Cursor { id: 1, name: String::new(), path: "x".repeat(1000), from: 0, to: 0 };
+        assert!(Message::decode(&long.encode()).is_none());
+        let mut op = OperationSeq::default();
+        for _ in 0..MOST_PARTS {
+            op.retain(1);
+            op.delete(1);
+        }
+        assert!(Message::decode(&Message::Edit { path: "main.tex".into(), revision: 0, op }.encode()).is_none());
+    }
+
+    /// Set RUSTYTEX_FUZZ to a number of seconds to look longer.
+    #[test]
+    fn broken_messages_do_not_break_the_room() {
+        let time = std::env::var("RUSTYTEX_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let started = Instant::now();
+        let mut seed = 1;
+        while started.elapsed() < Duration::from_secs(time) {
+            seed += 1;
+            let mut dice = Dice(seed * 7919);
+            let mut room = Room { project: "p".into(), texts: BTreeMap::new(), pictures: BTreeMap::new(), people: HashMap::new() };
+            room.texts.insert("a.tex".into(), Text { text: "Hello wörld".into(), history: Vec::new() });
+            let (to, from) = channel();
+            room.join(1, "P".into(), to);
+            for _ in 0..200 {
+                if let Some(message) = any_message(&mut |n| dice.roll(n), &room.texts["a.tex"].text) {
+                    let _ = room.handle(1, message);
+                }
+                while from.try_recv().is_ok() {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_relay_turns_away_too_many_connections() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let visitors = Visitors::default();
+        let mut visits = Vec::new();
+        for n in 0..210 {
+            let stream = TcpStream::connect(address).unwrap();
+            let _ = listener.accept();
+            let visit = visitors.enter(&stream);
+            assert_eq!(visit.is_some(), n < 200);
+            visits.extend(visit);
+        }
+        visits.clear();
+        assert!(visitors.0.lock().unwrap().is_empty());
     }
 }

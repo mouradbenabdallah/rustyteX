@@ -1731,6 +1731,85 @@ mod tests {
         }
     }
 
+    /// Set RUSTYTEX_FUZZ to a number of seconds to look longer.
+    #[test]
+    fn a_malicious_host_cannot_break_the_window() {
+        use collab::{any_message, Message, Session};
+        let time = std::env::var("RUSTYTEX_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let started = Instant::now();
+        let mut random: u64 = 88172645463325252;
+        let mut dice = |sides: usize| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            (random % sides as u64) as usize
+        };
+        let (dir, mut ui) = open_app("malicious");
+        // As in the app: a box instead of a character that no font has.
+        ui.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+        let mut copies = Vec::new();
+        let mut rounds = 0;
+        while started.elapsed() < Duration::from_secs(time) || rounds == 0 {
+            rounds += 1;
+            let (session, host, sent) = Session::for_test();
+            ui.state_mut().begin_session(session, false);
+            ui.state_mut().cfg.visual = rounds % 2 == 0;
+            host.send(Message::Welcome { id: 1, project: "Bad".into(), files: 1 }).unwrap();
+            host.send(Message::File { path: "a.tex".into(), bytes: b"Hello".to_vec(), revision: 0 }).unwrap();
+            for step in 0..60 {
+                let text = ui.state().project.as_ref().unwrap().buffer.clone();
+                for _ in 0..=dice(3) {
+                    // Most of the time, do not end the session too soon.
+                    let message = any_message(&mut dice, &text).filter(|m| step > 40 || matches!(m, Message::Edit { path, .. } | Message::Cursor { path, .. } if path == "a.tex"));
+                    if let Some(message) = message {
+                        let _ = host.send(message);
+                        if step <= 40 {
+                            break;
+                        }
+                    }
+                }
+                ui.run_steps(1);
+                // What is typed here is never confirmed.
+                while sent.try_recv().is_ok() {}
+                let Some(share) = ui.state().share.as_ref() else { break };
+                assert!(share.people.len() <= collab::MOST_PEOPLE);
+            }
+            if let Some(root) = ui.state().project.as_ref().map(|p| p.root.clone()).filter(|r| *r != dir) {
+                copies.push(root);
+            }
+            ui.state_mut().share = None;
+        }
+        println!("{rounds} sessions");
+        ui.state_mut().close_project();
+        copies.dedup();
+        for folder in copies.into_iter().chain([dir]) {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_shared_is_kept_when_a_guest_makes_one_with_its_name() {
+        use collab::{Message, Session};
+        let (dir, mut ui) = open_app("overwrite");
+        fs::write(dir.join("old.tex"), b"caf\xe9").unwrap();
+        let (session, host, _sent) = Session::for_test();
+        ui.state_mut().begin_session(session, false);
+        host.send(Message::Welcome { id: 1, project: "Mine".into(), files: 0 }).unwrap();
+        ui.run_steps(2);
+        let root = ui.state().project.as_ref().unwrap().root.clone();
+        fs::write(root.join("old.tex"), b"caf\xe9").unwrap();
+        // A file in the way of a folder is reported, but does not end the session.
+        host.send(Message::File { path: "old.tex/x.tex".into(), bytes: Vec::new(), revision: 0 }).unwrap();
+        host.send(Message::File { path: "old.tex".into(), bytes: b"new".to_vec(), revision: 0 }).unwrap();
+        ui.run_steps(2);
+        assert!(ui.state().share.is_some());
+        assert_eq!(fs::read(root.join("old-mine.tex")).unwrap(), b"caf\xe9");
+        assert_eq!(fs::read(root.join("old.tex")).unwrap(), b"new");
+        for dir in [dir, root] {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn app_starts_on_the_welcome_page() {
         let cfg = Config { check_updates: false, last_project: Some(std::env::temp_dir()), ..Default::default() };

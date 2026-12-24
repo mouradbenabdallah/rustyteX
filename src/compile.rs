@@ -41,6 +41,9 @@ fn exe_dir() -> Option<PathBuf> {
 pub fn quiet_command(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
+    // Otherwise Windows looks for programs in the project folder first, where a document from
+    // someone else could bring its own `rungs.bat`.
+    cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -381,7 +384,7 @@ fn wait_watching(child: &mut Child, folder: Option<&Path>) -> (Option<i32>, bool
     }
 }
 
-fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path) -> (Option<i32>, String, bool) {
+fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path, shared: bool) -> (Option<i32>, String, bool) {
     let out_file = match File::create(log_path) {
         Ok(f) => f,
         Err(e) => return (None, format!("Could not create log file: {e}"), false),
@@ -402,6 +405,7 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
             "-synctex=-1",
             &output_arg,
         ])
+        .args(shared.then_some("-no-shell-escape"))
         .arg(root_rel)
         .current_dir(project)
         // Otherwise TeX breaks messages in the middle of file names.
@@ -456,6 +460,9 @@ pub struct BuildFolder {
     pub pictures: crate::pictures::Pictures,
     /// Leaves the pictures to xdvipdfmx.
     pub plain_pictures: bool,
+    /// Others can change the document from their computers. With the helper programs that TeX may
+    /// start, they could copy private files into the project, which are then sent to them.
+    pub shared: bool,
 }
 
 impl BuildFolder {
@@ -466,7 +473,7 @@ impl BuildFolder {
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
-        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false }
+        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false }
     }
 
     pub fn clear(&mut self) {
@@ -598,7 +605,7 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
     let mut bib_log = known.then(|| read_lossy(&bib_record)).filter(|l| !l.is_empty()).map(|l| format!("\n--- bibliography ---\n{l}"));
     for pass in 1..=MAX_PASSES {
         passes = pass;
-        let (code, log, timed_out) = run_xelatex(texbin, project, out_dir, &root_rel, &log_path);
+        let (code, log, timed_out) = run_xelatex(texbin, project, out_dir, &root_rel, &log_path, folder.shared);
         last_log = log;
         last_status = code.unwrap_or(-1);
         success = code == Some(0) && !timed_out;
@@ -867,5 +874,35 @@ mod tests {
                 assert!(res.ok, "{label}:\n{}", res.log);
             }
         }
+    }
+
+    #[test]
+    fn documents_from_others_cannot_start_programs_or_leak_files() {
+        let Some(texbin) = find_texbin() else {
+            eprintln!("skipping: no xelatex found");
+            return;
+        };
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-hostile");
+        let dir = base.join("project");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.eps"), "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n").unwrap();
+        fs::write(base.join("private.txt"), "secret").unwrap();
+        let mut folder = BuildFolder::new();
+        let index = folder.path.join("s.idx").display().to_string().replace('\\', "/");
+        let text = r"\documentclass{article}\usepackage{graphicx}\begin{document}\includegraphics{a.eps}
+\newread\r\newwrite\w\openin\r=../private.txt \read\r to\l
+\immediate\openout\w=s.idx \immediate\write\w{\string\indexentry{\l}{1}}\immediate\closeout\w
+\immediate\write18{makeindex -o stolen.tex INDEX}\immediate\write18{gregorio x}\end{document}";
+        fs::write(dir.join("main.tex"), text.replace("INDEX", &index)).unwrap();
+        folder.shared = true;
+        assert!(compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin).passes > 0);
+        assert!(!dir.join("stolen.tex").exists());
+        folder.shared = false;
+        for name in ["rungs", "gregorio"] {
+            fs::write(dir.join(format!("{name}.bat")), "@echo ran> \"%~dp0ran.txt\"\r\n").unwrap();
+        }
+        let _ = compile_in(&mut folder, &dir, &dir.join("main.tex"), &texbin);
+        assert!(!dir.join("ran.txt").exists());
+        let _ = fs::remove_dir_all(base);
     }
 }
