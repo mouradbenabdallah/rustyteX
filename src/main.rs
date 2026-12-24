@@ -1645,6 +1645,9 @@ fn main() -> eframe::Result {
 }
 
 #[cfg(test)]
+mod random_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::project::unique_dir;

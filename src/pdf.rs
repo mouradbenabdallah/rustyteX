@@ -7,6 +7,8 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use hayro::hayro_syntax::Pdf;
 
+use crate::store::guarded;
+
 #[derive(Clone, Copy)]
 pub struct PageInfo {
     pub width: f32,
@@ -19,6 +21,10 @@ pub struct RenderedPage {
 }
 
 pub fn inspect(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>, String> {
+    guarded(|| read_pages(bytes))
+}
+
+fn read_pages(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>, String> {
     let pdf = Pdf::new(bytes).map_err(|e| format!("Could not read PDF: {e}"))?;
     let pages: Vec<PageInfo> = pdf
         .pages()
@@ -35,19 +41,21 @@ pub fn inspect(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>, String> {
 }
 
 const MAX_HEIGHT_PX: f32 = 3000.0;
+/// Graphics cards refuse larger pictures, which would end the program.
+const MAX_WIDTH_PX: f32 = 4096.0;
 
 pub fn render_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Result<RenderedPage, String> {
+    guarded(|| draw_page(bytes, page_index, target_width))
+}
+
+fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Result<RenderedPage, String> {
     let pdf = Pdf::new(bytes).map_err(|e| format!("Could not read PDF: {e}"))?;
     let pages = pdf.pages();
     let page = pages.get(page_index).ok_or_else(|| "Page out of range.".to_string())?;
     let (w, h) = page.render_dimensions();
     let w = w.max(1.0);
     let h = h.max(1.0);
-    let mut scale = target_width as f32 / w;
-    if h * scale > MAX_HEIGHT_PX {
-        scale = MAX_HEIGHT_PX / h;
-    }
-    scale = scale.clamp(0.1, 6.0);
+    let scale = (target_width as f32 / w).clamp(0.1, 6.0).min(MAX_HEIGHT_PX / h).min(MAX_WIDTH_PX / w);
     let cache = RenderCache::new();
     let settings = RenderSettings::default();
     let interp = InterpreterSettings::default();

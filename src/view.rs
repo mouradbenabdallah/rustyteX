@@ -1704,6 +1704,57 @@ mod tests {
         }
     }
 
+    /// Typing must work at every place, also next to letters of several bytes.
+    #[test]
+    fn typing_in_formulas_keeps_the_window_open() {
+        let (dir, mut ui) = open_document("typing", "world");
+        // The app draws a box for letters that its fonts do not have; tests would stop.
+        ui.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+        // Without TeX there would be no preview; here only its preparation matters.
+        ui.state_mut().texbin = Some(dir.clone());
+        for (text, typed) in [("$x|$", "é"), ("$\\text{|}$", "é"), ("$|aé$", "x"), ("$|x$-ième", ""), ("$|abc$-ième", ""), ("$|aé$", "→")] {
+            let at = text.find('|').unwrap();
+            let start = text[..at].chars().count();
+            ui.state_mut().project.as_mut().unwrap().buffer = text.replace('|', "");
+            ui.state_mut().text_changed();
+            ui.state_mut().goto = Some(editor::Goto::Range(start..start, true));
+            ui.run_steps(5);
+            if typed.is_empty() {
+                for _ in 0..3 {
+                    ui.key_press(Key::Delete);
+                    ui.run_steps(1);
+                }
+            } else {
+                ui.event(Event::Text(typed.into()));
+                ui.run_steps(3);
+                assert_eq!(source(&ui), text.replace('|', typed));
+            }
+        }
+        // Random keys, in the code and the visual editor.
+        let mut random = crate::random_tests::Random(3);
+        for round in 0..24 {
+            ui.state_mut().cfg.visual = round % 2 == 1;
+            ui.state_mut().project.as_mut().unwrap().buffer = random.text(30);
+            ui.state_mut().text_changed();
+            for _ in 0..12 {
+                let count = source(&ui).chars().count();
+                let (a, b) = (random.below(count + 1), random.below(count + 1));
+                let end = if random.below(2) == 0 { a } else { b };
+                ui.state_mut().goto = Some(editor::Goto::Range(a.min(end)..a.max(end), true));
+                ui.run_steps(2);
+                match random.below(6) {
+                    0 => ui.key_press(Key::Backspace),
+                    1 => ui.key_press(Key::Enter),
+                    2 => ui.key_press(Key::Tab),
+                    3 => ui.key_press_modifiers(Modifiers::COMMAND, Key::Z),
+                    _ => ui.event(Event::Text(["é", "$", "\\be", "x", "→", "{", "👩‍👩‍👧"][random.below(7)].into())),
+                }
+                ui.run_steps(2);
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn text_is_kept_when_saving_fails() {
         let (dir, mut ui) = open_document("fail", "world");

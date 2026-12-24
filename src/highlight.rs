@@ -27,6 +27,12 @@ const NAMED: [&str; 22] = [
     "url", "parencite", "textcite",
 ];
 
+/// The name in the braces at the start of the text. Names are short.
+fn argument(text: &str) -> &str {
+    let end = text.bytes().take(40).position(|b| b == b'}');
+    end.and_then(|end| text[..end].strip_prefix('{')).unwrap_or("")
+}
+
 /// Splits the text into colored runs. The lengths always add up to the length of the text.
 fn runs(text: &str) -> Vec<(usize, Kind)> {
     let bytes = text.as_bytes();
@@ -54,7 +60,7 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                     named = NAMED.contains(&&text[i..i + letters]).then_some(false);
                     let name = &text[i..i + letters];
                     i += letters;
-                    let environment = text[i..].strip_prefix('{').and_then(|t| t.split_once('}')).map_or("", |(n, _)| n);
+                    let environment = argument(&text[i..]);
                     if ENVIRONMENTS.contains(&environment.trim_end_matches('*')) {
                         math = match name {
                             "begin" => true,

@@ -79,7 +79,12 @@ struct Parser<'a> {
     out: Vec<Piece>,
     /// Open lists: the number of the last item, or None for bullets.
     lists: Vec<Option<usize>>,
+    /// How many commands are around the current text.
+    depth: usize,
 }
+
+/// Deeper commands stay code, because every level needs space on the stack.
+const DEEPEST: usize = 40;
 
 const HEADINGS: [(&str, u16); 7] = [
     ("part", 200),
@@ -91,6 +96,9 @@ const HEADINGS: [(&str, u16); 7] = [
     ("subparagraph", 100),
 ];
 
+/// Longest group that is looked at, so that missing brackets cost little.
+const LONGEST: usize = 20_000;
+
 /// The end of a group that starts with the bracket at `at`.
 fn group_end(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
@@ -101,7 +109,7 @@ fn group_end(text: &str, at: usize) -> Option<usize> {
     };
     let mut depth = 0;
     let mut i = at;
-    while i < bytes.len() {
+    while i < bytes.len().min(at + LONGEST) {
         match bytes[i] {
             b'\\' => i += 1,
             b if b == open => depth += 1,
@@ -112,7 +120,7 @@ fn group_end(text: &str, at: usize) -> Option<usize> {
                 }
             }
             // Groups do not go on after an empty line, so a missing bracket stays harmless.
-            b'\n' if bytes.get(i + 1) == Some(&b'\n') => return None,
+            b'\n' if bytes[i + 1..].starts_with(b"\n") || bytes[i + 1..].starts_with(b"\r\n") => return None,
             _ => {}
         }
         i += 1;
@@ -188,9 +196,15 @@ impl<'a> Parser<'a> {
 
     /// A command around text: hides the command, then goes on with the text in another style.
     fn styled(&mut self, start: usize, open: usize, end: usize, style: Style) -> usize {
+        if self.depth >= DEEPEST {
+            self.push(start..end, Kind::Code);
+            return end;
+        }
         let touched = self.touched(&(start..end));
         self.markup(start..open, touched);
+        self.depth += 1;
         self.run(open..end - 1, style);
+        self.depth -= 1;
         self.markup(end - 1..end, touched);
         end
     }
@@ -463,7 +477,7 @@ impl<'a> Parser<'a> {
 
 fn parse(text: &str, reveal: Option<Range<usize>>) -> Vec<Piece> {
     let formulas = math::formulas(text).into_iter().peekable();
-    let mut parser = Parser { text, reveal, formulas, out: Vec::new(), lists: Vec::new() };
+    let mut parser = Parser { text, reveal, formulas, out: Vec::new(), lists: Vec::new(), depth: 0 };
     const BEGIN: &str = "\\begin{document}";
     let mut start = 0;
     if let Some(at) = text.find(BEGIN) {
@@ -476,6 +490,18 @@ fn parse(text: &str, reveal: Option<Range<usize>>) -> Vec<Piece> {
     }
     parser.run(start..text.len(), Style::default());
     parser.out
+}
+
+/// Checks that no part of the text gets lost.
+#[cfg(test)]
+pub fn check(text: &str, reveal: Option<Range<usize>>) {
+    let pieces = parse(text, reveal);
+    let mut end = 0;
+    for piece in &pieces {
+        assert_eq!(piece.range.start, end);
+        end = piece.range.end;
+    }
+    assert_eq!(end, text.len());
 }
 
 /// Pictures from the project, loaded in the background.
@@ -501,7 +527,7 @@ impl Images {
         let (tx, _) = self.channel.get_or_insert_with(channel);
         let (tx, ctx) = (tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let image = load(&path);
+            let image = crate::store::guarded(|| load(&path));
             let _ = tx.send((path, image));
             ctx.request_repaint();
         });
@@ -545,7 +571,11 @@ fn load(path: &Path) -> Result<egui::ColorImage, String> {
         let page = pdf::render_page(bytes.into(), 0, LARGEST_IMAGE)?;
         return Ok(egui::ColorImage::from_rgba_unmultiplied(page.size, &page.rgba));
     }
-    let mut image = image::load_from_memory(&bytes).map_err(|_| "This image cannot be shown".to_owned())?;
+    decode(&bytes)
+}
+
+pub fn decode(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+    let mut image = image::load_from_memory(bytes).map_err(|_| "This image cannot be shown".to_owned())?;
     if image.width() > LARGEST_IMAGE || image.height() > LARGEST_IMAGE {
         image = image.thumbnail(LARGEST_IMAGE, LARGEST_IMAGE);
     }
