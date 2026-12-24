@@ -483,11 +483,17 @@ fn parse(text: &str, reveal: Option<Range<usize>>) -> Vec<Piece> {
 pub struct Images {
     done: HashMap<PathBuf, Shown>,
     channel: Option<(Sender<Loaded>, Receiver<Loaded>)>,
+    /// Loads small versions, for lists.
+    small: bool,
 }
 
 type Loaded = (PathBuf, Result<egui::ColorImage, String>);
 
 impl Images {
+    pub fn small() -> Self {
+        Self { small: true, ..Default::default() }
+    }
+
     pub fn get(&mut self, ctx: &egui::Context, folder: &Path, name: &str) -> Shown {
         // Windows would connect to the computer in such a path, and sign the user in there.
         if cfg!(windows) && name.starts_with(['/', '\\']) {
@@ -504,8 +510,9 @@ impl Images {
         self.done.insert(path.clone(), Shown::Waiting);
         let (tx, _) = self.channel.get_or_insert_with(channel);
         let (tx, ctx) = (tx.clone(), ctx.clone());
+        let small = self.small;
         std::thread::spawn(move || {
-            let image = load(&path);
+            let image = load(&path, if small { 240 } else { LARGEST_IMAGE });
             let _ = tx.send((path, image));
             ctx.request_repaint();
         });
@@ -516,7 +523,7 @@ impl Images {
     pub fn forget(&mut self, path: &Path) {
         self.done.remove(path);
         // Pictures that were looked at a while ago need not stay in memory.
-        if self.done.len() > 24 {
+        if !self.small && self.done.len() > 8 {
             self.done.clear();
         }
     }
@@ -543,15 +550,15 @@ impl Images {
     }
 }
 
-fn load(path: &Path) -> Result<egui::ColorImage, String> {
+fn load(path: &Path, largest: u32) -> Result<egui::ColorImage, String> {
     let bytes = std::fs::read(path).map_err(|_| "Image not found".to_owned())?;
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-        let page = pdf::render_page(bytes.into(), 0, LARGEST_IMAGE)?;
+        let page = pdf::render_page(bytes.into(), 0, largest)?;
         return Ok(egui::ColorImage::from_rgba_unmultiplied(page.size, &page.rgba));
     }
     let mut image = image::load_from_memory(&bytes).map_err(|_| "This image cannot be shown".to_owned())?;
-    if image.width() > LARGEST_IMAGE || image.height() > LARGEST_IMAGE {
-        image = image.thumbnail(LARGEST_IMAGE, LARGEST_IMAGE);
+    if image.width() > largest || image.height() > largest {
+        image = image.thumbnail(largest, largest);
     }
     let image = image.to_rgba8();
     Ok(egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], &image))

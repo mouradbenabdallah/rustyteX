@@ -135,9 +135,14 @@ impl App {
         };
         if project.active.as_deref() != Some(rel) {
             project.tabs.remove(index);
+            if self.picture.as_deref() == Some(rel) {
+                self.picture = None;
+            }
             return;
         }
-        let next = project.tabs.get(index + 1).or_else(|| index.checked_sub(1).and_then(|i| project.tabs.get(i)));
+        let picture = self.picture.take();
+        let text = |t: &&Tab| !crate::project::is_picture(&t.rel);
+        let next = project.tabs[index + 1..].iter().find(text).or_else(|| project.tabs[..index].iter().rfind(text));
         match next.map(|t| t.rel.clone()) {
             Some(next) => {
                 if !self.select_file(&next) {
@@ -152,7 +157,9 @@ impl App {
         }
         if let Some(project) = self.project.as_mut() {
             project.tabs.retain(|t| t.rel != rel);
-            if project.tabs.is_empty() {
+            self.picture = picture;
+            if project.active.as_deref() == Some(rel) {
+                self.picture = self.picture.take().or_else(|| project.tabs.first().map(|t| t.rel.clone()));
                 project.active = None;
                 project.buffer.clear();
                 project.saved.clear();
@@ -165,7 +172,7 @@ impl App {
         let Some(project) = self.project.as_ref() else {
             return;
         };
-        let Some(index) = project.tabs.iter().position(|t| Some(&t.rel) == project.active.as_ref()) else {
+        let Some(index) = project.tabs.iter().position(|t| Some(&t.rel) == self.picture.as_ref().or(project.active.as_ref())) else {
             return;
         };
         let next = (index as isize + step).rem_euclid(project.tabs.len() as isize) as usize;
@@ -230,7 +237,7 @@ impl App {
             };
             let rect = place(left);
             let response = ui.interact(rect, id, Sense::click_and_drag());
-            let active = project.active.as_deref() == Some(tab.rel.as_str());
+            let active = self.picture.as_ref().or(project.active.as_ref()) == Some(&tab.rel);
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, &labels[i]));
             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
             let on = ctx.animate_bool_responsive(id.with("on"), active);
@@ -247,7 +254,7 @@ impl App {
             let closing = ui.interact(button, id.with("close"), Sense::click());
             closing.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {}", labels[i])));
             let hovered = response.hovered() || closing.hovered();
-            if active && project.dirty() && !hovered {
+            if active && self.picture.is_none() && project.dirty() && !hovered {
                 painter.circle_filled(button.center(), 3.5, p.muted);
             } else if active || hovered {
                 if closing.hovered() {
@@ -687,7 +694,11 @@ impl App {
         };
         self.pictures.update(ui.ctx());
         let shown = self.pictures.get(ui.ctx(), &root, &rel);
-        let (mut close, mut add) = (false, false);
+        let folder = |rel: &str| rel.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_owned());
+        let here = folder(&rel);
+        let items = self.project.iter().flat_map(|project| &project.items);
+        let near: Vec<String> = items.filter(|i| !i.is_dir && crate::project::is_picture(&i.rel) && folder(&i.rel) == here).map(|i| i.rel.clone()).collect();
+        let mut add = false;
         let bar = Frame::new().fill(p.chrome).inner_margin(egui::Margin::symmetric(12, 0));
         egui::Panel::top("picture_bar").exact_size(38.0).frame(bar).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -698,13 +709,13 @@ impl App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = crate::theme::icon_button(ui, crate::theme::icon::CLOSE, "Close picture", true).clicked();
                     if self.can_format() {
                         add = ui.button("Add to document").clicked();
                     }
                 });
             });
         });
+        let other = if near.len() > 1 { self.picture_strip(ui, p, &root, &rel, &near) } else { None };
         let space = ui.available_size() - egui::vec2(48.0, 48.0);
         // It appears softly, once for every picture.
         let opacity = ui.ctx().animate_bool_with_time(Id::unique(("picture", &rel)), matches!(shown, crate::math::Shown::Ready { .. }), 0.18);
@@ -721,13 +732,67 @@ impl App {
                 crate::view::picture_in(ui, p, shown, space);
             });
         });
-        if close || ui.input(|i| i.key_pressed(Key::Escape)) {
+        if ui.input(|i| i.key_pressed(Key::Escape)) && self.project.as_ref().is_some_and(|project| project.active.is_some()) {
             self.picture = None;
+        }
+        if let Some(other) = other {
+            self.select_file(&other);
         }
         if add {
             self.picture = None;
             self.insert_image_file(&root.join(&rel));
         }
+    }
+
+    /// Small versions of all pictures in the folder. Returns the one to show instead.
+    fn picture_strip(&mut self, ui: &mut egui::Ui, p: &Palette, root: &std::path::Path, rel: &str, near: &[String]) -> Option<String> {
+        const CELL: egui::Vec2 = egui::vec2(88.0, 62.0);
+        let mut other = None;
+        let index = near.iter().position(|n| n == rel);
+        if ui.memory(|m| m.focused().is_none()) {
+            let (left, right) = ui.input(|i| (i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight)));
+            let to = index.and_then(|i| if left { i.checked_sub(1) } else if right { Some(i + 1) } else { None });
+            other = to.and_then(|i| near.get(i)).cloned();
+        }
+        self.small_pictures.update(ui.ctx());
+        let frame = Frame::new().fill(p.chrome).inner_margin(egui::Margin::symmetric(12, 8));
+        egui::Panel::bottom("picture_strip").exact_size(CELL.y + 24.0).frame(frame).show(ui, |ui| {
+            egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for one in near {
+                        let (rect, response) = ui.allocate_exact_size(CELL, Sense::click());
+                        let name = one.rsplit('/').next().unwrap_or(one);
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Show {name}")));
+                        let current = one == rel;
+                        let on = ui.ctx().animate_bool_responsive(response.id.with("on"), current);
+                        if current && {
+                            let id = Id::unique("picture_strip_at");
+                            ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<String>(id), one.clone())) != *one
+                        } {
+                            response.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
+                        ui.painter().rect_filled(rect, CornerRadius::same(6), p.raised.lerp_to_gamma(p.hover, hover));
+                        if let crate::math::Shown::Ready { texture, size, .. } = self.small_pictures.get(ui.ctx(), root, one) {
+                            let room = rect.shrink(4.0).size();
+                            let area = Rect::from_center_size(rect.center(), size * (room.x / size.x).min(room.y / size.y).min(1.0));
+                            ui.painter().rect_filled(area, 0.0, egui::Color32::WHITE);
+                            ui.painter().image(texture.id(), area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        }
+                        ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(2.0, ACCENT.gamma_multiply(on)), egui::StrokeKind::Inside);
+                        if response.clicked() {
+                            other = Some(one.clone());
+                        }
+                        response.on_hover_text(name);
+                    }
+                });
+            });
+        });
+        other
     }
 
     fn source(&mut self, ui: &mut egui::Ui, p: &Palette, name: &str, title_id: Option<Id>) {

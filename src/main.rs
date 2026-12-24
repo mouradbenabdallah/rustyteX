@@ -418,6 +418,7 @@ struct App {
     /// The picture shown instead of the text, relative to the project.
     picture: Option<String>,
     pictures: visual::Images,
+    small_pictures: visual::Images,
     /// Shared with the thread that compiles.
     build: Arc<std::sync::Mutex<compile::BuildFolder>>,
     /// Previews in the template gallery.
@@ -495,6 +496,7 @@ impl App {
             packages: Default::default(),
             picture: None,
             pictures: Default::default(),
+            small_pictures: visual::Images::small(),
             build: Arc::new(std::sync::Mutex::new(compile::BuildFolder::new())),
             template_images: HashMap::new(),
             sync: None,
@@ -648,6 +650,7 @@ impl App {
     fn reset_document(&mut self) {
         self.picture = None;
         self.pictures = Default::default();
+        self.small_pictures = visual::Images::small();
         self.sync = None;
         self.git = Default::default();
         self.recompile = false;
@@ -720,8 +723,17 @@ impl App {
         }
         self.picture = None;
         if project::is_picture(rel) {
-            if let Some(path) = self.project.as_ref().map(|p| p.root.join(rel)) {
+            if let Some(p) = self.project.as_mut() {
+                let path = p.root.join(rel);
                 self.pictures.forget(&path);
+                self.small_pictures.forget(&path);
+                // One tab shows all pictures, so looking through a folder does not fill the bar.
+                if let Some(tab) = p.tabs.iter_mut().find(|t| project::is_picture(&t.rel)) {
+                    tab.rel = rel.to_owned();
+                } else {
+                    let current = p.tabs.iter().position(|t| Some(&t.rel) == p.active.as_ref());
+                    p.tabs.insert(current.map_or(p.tabs.len(), |i| i + 1), editor::Tab::new(rel));
+                }
             }
             self.picture = Some(rel.to_owned());
             return false;

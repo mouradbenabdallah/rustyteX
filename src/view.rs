@@ -510,7 +510,8 @@ impl App {
                         }
                         if !item.is_dir && project::is_picture(&item.rel) {
                             row.inner.on_hover_ui(|ui| {
-                                picture_in(ui, p, self.pictures.get(ui.ctx(), &project.root, &item.rel), vec2(220.0, 180.0));
+                                self.small_pictures.update(ui.ctx());
+                                picture_in(ui, p, self.small_pictures.get(ui.ctx(), &project.root, &item.rel), vec2(220.0, 180.0));
                             });
                         }
                     }
@@ -1642,6 +1643,32 @@ mod tests {
         ui.key_press(Key::Escape);
         ui.run_steps(3);
         assert!(ui.state().picture.is_none());
+        // It has a tab of its own, which shows one picture after the other.
+        let tabs = |ui: &Harness<App>| ui.state().project.as_ref().unwrap().tabs.iter().map(|t| t.rel.clone()).collect::<Vec<_>>();
+        assert_eq!(tabs(&ui), ["main.tex", "images/plot.png"]);
+        ui.get_by_role_and_label(Role::Tab, "plot.png").click();
+        ui.run_steps(5);
+        ui.get_by_role_and_label(Role::Button, "Show broken.png").click();
+        ui.run_steps(5);
+        assert_eq!(tabs(&ui), ["main.tex", "images/broken.png"]);
+        ui.key_press(Key::ArrowRight);
+        ui.run_steps(5);
+        assert_eq!(ui.state().picture.as_deref(), Some("images/plot.png"));
+        // The text can be closed while the picture stays, and the other way round.
+        ui.state_mut().close_tab("main.tex");
+        ui.run_steps(5);
+        assert!(ui.state().project.as_ref().unwrap().active.is_none() && ui.state().picture.is_some());
+        ui.key_press(Key::Escape);
+        ui.run_steps(3);
+        assert!(ui.state().picture.is_some(), "there is nothing else to show");
+        assert!(ui.state_mut().select_file("main.tex"));
+        ui.state_mut().close_tab("images/plot.png");
+        ui.run_steps(5);
+        assert_eq!(tabs(&ui), ["main.tex"]);
+        assert!(ui.state().picture.is_none());
+        ui.state_mut().close_tab("main.tex");
+        ui.run_steps(5);
+        assert!(tabs(&ui).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 
