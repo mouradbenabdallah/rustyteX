@@ -209,15 +209,17 @@ pub fn tex_command(program: &Path, texbin: &Path) -> Command {
 
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
 /// are pictures. Returns what went wrong.
-fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Result<(), String> {
+fn write_pdf(texbin: &Path, project: &Path, folder: &mut BuildFolder, job: &str) -> Result<(), String> {
+    let out_dir = folder.path.clone();
+    let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
-    let run = |options: &[&str]| -> Result<(bool, String), String> {
+    let run = |options: &[&str], pages: &Path| -> Result<(bool, String), String> {
         let start = || {
             let out = File::create(&report)?;
             let err = out.try_clone()?;
             let program = texbin.join(format!("xdvipdfmx{}", std::env::consts::EXE_SUFFIX));
             let mut command = tex_command(&program, texbin);
-            command.args(options).arg("-o").arg(out_dir.join(format!("{job}.pdf"))).arg(out_dir.join(format!("{job}.xdv")));
+            command.args(options).arg("-o").arg(out_dir.join(format!("{job}.pdf"))).arg(pages);
             command.current_dir(project).stdin(Stdio::null()).stdout(out).stderr(err).spawn()
         };
         let mut child = start().map_err(|e| format!("Could not start xdvipdfmx: {e}"))?;
@@ -228,14 +230,25 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str) -> Result
         }
         Ok((code == Some(0) && !timed_out, text))
     };
-    // The same options that XeTeX uses.
-    let (success, mut text) = run(&["-q", "-E"])?;
+    // The options that XeTeX uses, but with less effort for compressing text, which saves little.
+    let options = ["-q", "-E", "-z", "3"];
+    if !folder.plain_pictures {
+        let ready = fs::read(&pages).ok().and_then(|p| folder.pictures.replace(&p, project));
+        let target = out_dir.join("__ready.xdv");
+        if ready.is_some_and(|ready| fs::write(&target, ready).is_ok()) {
+            if run(&options, &target)?.0 {
+                return Ok(());
+            }
+            // Something is wrong with the document or with our pictures: do it the usual way.
+        }
+    }
+    let (success, mut text) = run(&options, &pages)?;
     if success {
         return Ok(());
     }
     if text.contains("Cannot proceed without .vf or \"physical\" font") {
         // It names the font only when asked for details.
-        for font in fonts_in(&run(&["-vv", "-E"])?.1) {
+        for font in fonts_in(&run(&["-vv", "-E"], &pages)?.1) {
             text.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
         }
     }
@@ -388,6 +401,10 @@ pub struct BuildFolder {
     made_for: Option<(PathBuf, PathBuf)>,
     /// What the bibliography in the folder was made from.
     bibliography: Option<Vec<u8>>,
+    /// Pictures of all documents, also after a failed compilation.
+    pub pictures: crate::pictures::Pictures,
+    /// Leaves the pictures to xdvipdfmx.
+    pub plain_pictures: bool,
 }
 
 impl BuildFolder {
@@ -396,7 +413,9 @@ impl BuildFolder {
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
-        Self { path: std::env::temp_dir().join(name), made_for: None, bibliography: None }
+        let path = std::env::temp_dir().join(name);
+        let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
+        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false }
     }
 
     pub fn clear(&mut self) {
@@ -550,7 +569,7 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
     }
     if success {
         let _ = fs::remove_file(out_dir.join(format!("{job}.pdf")));
-        if let Err(reason) = write_pdf(texbin, project, out_dir, &job) {
+        if let Err(reason) = write_pdf(texbin, project, folder, &job) {
             last_log.push_str(&reason);
             last_status = -1;
             success = false;

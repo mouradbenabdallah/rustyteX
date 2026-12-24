@@ -14,6 +14,7 @@ mod latex;
 mod math;
 mod pdf;
 mod packages;
+mod pictures;
 mod preview;
 mod project;
 mod search;
