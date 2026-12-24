@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 use super::*;
+use crate::pdf::THUMB_PX;
 use crate::theme::{self, icon, icon_button, semibold, Palette, ACCENT};
 use crate::view::{ease_out, menu_item, BAR_HEIGHT};
 
@@ -15,8 +16,6 @@ pub const GLIDE_TIME: f32 = 0.32;
 const FADE_TIME: f32 = 0.22;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 5.0;
-/// Pixel width of thumbnails. Pages are rendered in multiples of 16, so this never clashes.
-pub const THUMB_PX: u32 = 200;
 const THUMB_WIDTH: f32 = 78.0;
 /// Space beside the pages, on both sides together.
 const SIDE: f32 = 40.0;
@@ -33,7 +32,8 @@ pub struct Presentation {
 /// What the user did in the preview.
 #[derive(Default)]
 struct PreviewResult {
-    want: Option<RenderKey>,
+    /// Pictures that are missing, most important first.
+    wanted: Vec<RenderKey>,
     /// Page and position of a double click, in PDF points.
     source: Option<(usize, f32, f32)>,
 }
@@ -106,15 +106,16 @@ impl App {
 
                 if let Some(pdf) = self.pdf.as_mut() {
                     let mut thumbs = self.show_thumbs;
-                    let mut thumb = None;
+                    let mut small = Vec::new();
                     egui::Panel::left("thumbnails")
                         .resizable(false)
                         .exact_size(THUMB_WIDTH + 34.0)
                         .frame(Frame::new().fill(p.chrome))
-                        .show_collapsible(ui, &mut thumbs, |ui| thumb = thumbnails(ui, pdf, p));
+                        .show_collapsible(ui, &mut thumbs, |ui| small = thumbnails(ui, pdf, p));
                     result = pdf_pages(ui, pdf, p);
                     // The pages being read come first.
-                    result.want = result.want.or(thumb);
+                    result.wanted.extend(small);
+                    pdf.ask(std::mem::take(&mut result.wanted));
                     return;
                 }
                 let (title, text) = if self.texbin.is_none() {
@@ -134,7 +135,6 @@ impl App {
                     ui.label(RichText::new(text).color(p.muted));
                 });
             });
-        self.want_render(result.want);
         if let Some((page, x, y)) = result.source {
             self.show_in_source(page, x, y);
         }
@@ -143,13 +143,6 @@ impl App {
         }
         if present {
             self.start_presentation(ui.ctx());
-        }
-    }
-
-    fn want_render(&mut self, want: Option<RenderKey>) {
-        if self.render_want != want {
-            self.render_want = want;
-            self.render_want_since = Instant::now();
         }
     }
 
@@ -215,7 +208,7 @@ impl App {
             target = last;
         }
         let end = pressed(&[Key::Escape, Key::F5]);
-        let mut want = None;
+        let mut wanted = Vec::new();
         egui::CentralPanel::default().frame(Frame::new().fill(Color32::BLACK)).show(ui, |ui| {
             let screen = ui.max_rect();
             let response = ui.interact(screen, Id::unique("presentation"), Sense::click());
@@ -244,7 +237,7 @@ impl App {
             let draw = |page: usize, shift: f32| {
                 let rect = place(page).0.translate(vec2(shift, 0.0));
                 ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
-                if let Some((_, texture)) = pdf.textures.get(&page) {
+                if let Some(texture) = pdf.textures.get(&page).map(|(_, t)| t).or(pdf.thumbs.get(&page)) {
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
                 }
@@ -257,11 +250,13 @@ impl App {
                 draw(show.page, 0.0);
             }
             // Prepare the neighbors so that turning the page never waits.
-            let near = [Some(show.page), Some(show.page + 1), show.page.checked_sub(1)];
-            want = near.into_iter().flatten().filter(|n| *n <= last).map(|n| place(n).1).find(|key| !pdf.is_current(*key));
+            let near = [Some(show.page), Some(show.page + 1), show.page.checked_sub(1), Some(show.page + 2)];
+            wanted = near.into_iter().flatten().filter(|n| *n <= last).map(|n| place(n).1).filter(|key| !pdf.is_current(*key)).collect();
         });
-        let (now, from) = (show.page, show.from);
-        pdf.textures.retain(|page, _| page.abs_diff(now) <= 2 || *page == from);
+        let now = show.page;
+        pdf.page = now;
+        pdf.forget_pictures(now.saturating_sub(2)..=now + 2);
+        pdf.ask(wanted);
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             show.moved = Instant::now();
         }
@@ -275,7 +270,6 @@ impl App {
             self.presentation = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
-        self.want_render(want);
     }
 }
 
@@ -307,8 +301,8 @@ impl PdfState {
 }
 
 /// A column of small pages with a marker that slides to the page being read.
-fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Option<RenderKey> {
-    let mut want = None;
+fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Vec<RenderKey> {
+    let mut wanted = Vec::new();
     let mut go = None;
     egui::ScrollArea::vertical().id_salt("thumbs").auto_shrink([false, false]).show(ui, |ui| {
         let left = ui.max_rect().left() + (ui.max_rect().width() - THUMB_WIDTH) / 2.0;
@@ -342,8 +336,8 @@ fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Option<Rend
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
             }
-            if want.is_none() && !pdf.thumbs_done.contains(&i) {
-                want = Some((i, THUMB_PX));
+            if !pdf.thumbs_done.contains(&i) {
+                wanted.push((i, THUMB_PX));
             }
             let color = if i == pdf.page { p.text } else { p.muted };
             let at = pos2(rect.center().x, rect.bottom() + 12.0);
@@ -353,7 +347,7 @@ fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Option<Rend
     if let Some(page) = go {
         pdf.go_to_page(page);
     }
-    want
+    wanted
 }
 
 /// Draws the pages as one continuous column.
@@ -396,6 +390,7 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
         offset.y = (offset.y + anchor.y) * scale / old - anchor.y;
         offset.x = (offset.x + anchor.x - margin(old)) * scale / old + margin(scale) - anchor.x;
         pdf.glide = None;
+        pdf.scaled = Instant::now();
     }
     pdf.last_scale = scale;
     if !pdf.zooming {
@@ -438,31 +433,35 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
 
         let near = viewport.expand2(vec2(0.0, viewport.height()));
         let mut wanted: Vec<(f32, RenderKey)> = Vec::new();
+        let (mut first, mut last) = (usize::MAX, 0);
         let mut source = None;
         for (i, info) in pdf.pages.iter().enumerate() {
             let size = vec2(info.width, info.height) * scale;
             let top = tops[i] * scale;
             if top + size.y < near.min.y || top > near.max.y {
-                pdf.textures.remove(&i);
-                pdf.previous.remove(&i);
-                pdf.shown.remove(&i);
                 continue;
             }
+            (first, last) = (first.min(i), i);
             let rect = Rect::from_min_size(origin + vec2((content.x - size.x) / 2.0, top), size);
             let key = (i, render_width(*info, scale, ppp));
-            if !pdf.is_current(key) {
+            let missing = !pdf.is_current(key);
+            if missing && pdf.is_resizing(i) {
+                ui.ctx().request_repaint_after(Duration::from_millis(30));
+            } else if missing {
                 let distance = (top + size.y / 2.0 - viewport.center().y).abs();
                 wanted.push((distance, key));
             }
             ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            if let Some((_, texture)) = pdf.textures.get(&i) {
-                // A new version of a page fades in over the old one.
-                if let Some(previous) = pdf.previous.get(&i) {
-                    ui.painter().image(previous.id(), rect, uv, Color32::WHITE);
+            let since = pdf.textures.contains_key(&i).then(|| *pdf.shown.entry(i).or_insert_with(Instant::now));
+            let shown = since.map_or(0.0, |since| ease_out(since.elapsed().as_secs_f32() / FADE_TIME));
+            if shown < 1.0 {
+                // The sharp page fades in over its old version or the small picture.
+                if let Some(before) = pdf.previous.get(&i).or(pdf.thumbs.get(&i)) {
+                    ui.painter().image(before.id(), rect, uv, Color32::WHITE);
                 }
-                let since = *pdf.shown.entry(i).or_insert_with(Instant::now);
-                let shown = ease_out(since.elapsed().as_secs_f32() / FADE_TIME);
+            }
+            if let Some((_, texture)) = pdf.textures.get(&i) {
                 if shown < 1.0 {
                     ui.ctx().request_repaint();
                 } else {
@@ -496,8 +495,12 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
                 source = Some((i, at.x, at.y));
             }
         }
-        let want = wanted.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, key)| key);
-        PreviewResult { want, source }
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let wanted = wanted.into_iter().map(|(_, key)| key).collect();
+        if first <= last {
+            pdf.forget_pictures(first..=last);
+        }
+        PreviewResult { wanted, source }
     });
     pdf.offset = output.state.clamped_offset();
     output.inner

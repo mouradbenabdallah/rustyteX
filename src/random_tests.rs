@@ -172,7 +172,7 @@ fn pdf(width: &str, height: &str, content: &str) -> Vec<u8> {
 /// Draws a page, and fails if the picture is too large for a graphics card.
 fn draw(bytes: Vec<u8>, width: u32) -> Result<(), String> {
     let bytes = std::sync::Arc::new(bytes);
-    crate::pdf::inspect(bytes.clone())?;
+    crate::pdf::Document::open(bytes.to_vec())?;
     let page = crate::pdf::render_page(bytes, 0, width)?;
     assert!(page.size[0] <= 4096 && page.size[1] <= 4096, "{:?}", page.size);
     Ok(())

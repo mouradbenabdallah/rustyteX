@@ -2035,11 +2035,8 @@ mod tests {
         let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 2];
         ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
         ui.state_mut().compile_rx = Some(mpsc::channel().1);
-        ui.state_mut().render_rx = Some(mpsc::channel().1);
-        ui.state_mut().render_pending = Some((1, 50));
         ui.run_steps(2);
         assert!(ui.state().compile_rx.is_none() && ui.state().errors[0].title.contains("Try again"));
-        assert!(ui.state().render_pending != Some((1, 50)) && ui.state().pdf.as_ref().unwrap().errors.contains_key(&1));
         let _ = fs::remove_dir_all(dir);
     }
 

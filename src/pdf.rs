@@ -1,11 +1,21 @@
 // PDF page inspection and rasterization with hayro (pure Rust, CPU only).
 
-use std::sync::Arc;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
+use eframe::egui;
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::hayro_syntax::object::{Dict, MaybeRef, Object, ObjectIdentifier};
+use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::Pixmap;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::store::guarded;
 
@@ -20,24 +30,255 @@ pub struct RenderedPage {
     pub rgba: Vec<u8>,
 }
 
-pub fn inspect(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>, String> {
-    guarded(|| read_pages(bytes))
+/// An open PDF.
+pub struct Document {
+    pub bytes: Arc<Vec<u8>>,
+    pub pages: Vec<PageInfo>,
+    /// One number per page. It stays the same as long as the page looks the same.
+    pub looks: Vec<u64>,
+    pdf: Arc<Pdf>,
 }
 
-fn read_pages(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>, String> {
-    let pdf = Pdf::new(bytes).map_err(|e| format!("Could not read PDF: {e}"))?;
-    let pages: Vec<PageInfo> = pdf
-        .pages()
-        .iter()
-        .map(|p| {
+impl Document {
+    pub fn open(bytes: Vec<u8>) -> Result<Self, String> {
+        guarded(|| Self::read(bytes))
+    }
+
+    fn read(bytes: Vec<u8>) -> Result<Self, String> {
+        let bytes = Arc::new(bytes);
+        let pdf = Pdf::new(bytes.clone()).map_err(|e| format!("Could not read PDF: {e}"))?;
+        let size = |p: &Page| {
             let (w, h) = p.render_dimensions();
             PageInfo { width: w.max(1.0), height: h.max(1.0) }
-        })
-        .collect();
-    if pages.is_empty() {
-        return Err("The PDF has no pages.".into());
+        };
+        let pages: Vec<PageInfo> = pdf.pages().iter().map(size).collect();
+        if pages.is_empty() {
+            return Err("The PDF has no pages.".into());
+        }
+        let mut known = HashMap::new();
+        let looks = pdf.pages().iter().map(|p| look(p, &mut known)).collect();
+        Ok(Self { bytes, pages, looks, pdf: Arc::new(pdf) })
     }
-    Ok(pages)
+}
+
+/// Sums up everything that is drawn on a page: its text and lines, pictures and fonts.
+fn look(page: &Page, known: &mut HashMap<ObjectIdentifier, u64>) -> u64 {
+    let mut hash = DefaultHasher::new();
+    let (width, height) = page.render_dimensions();
+    (width.to_bits(), height.to_bits()).hash(&mut hash);
+    let r = page.resources();
+    for part in [&r.ext_g_states, &r.fonts, &r.color_spaces, &r.x_objects, &r.patterns, &r.shadings] {
+        add_dict(part, page, known, &mut hash, 0);
+    }
+    for (name, value) in page.raw().entries() {
+        match name.as_ref() {
+            b"Contents" | b"Rotate" | b"MediaBox" | b"CropBox" => add(value, page, known, &mut hash, 0),
+            // Links are not drawn, but their targets change all the time.
+            b"Annots" => {
+                let Some(list) = page.raw().get::<hayro::hayro_syntax::object::Array>("Annots") else { continue };
+                for note in list.filter_iter::<Dict>().filter(|note| note.contains_key("AP")) {
+                    add_dict(&note, page, known, &mut hash, 0);
+                }
+            }
+            _ => {}
+        }
+    }
+    hash.finish()
+}
+
+fn add_dict(dict: &Dict, page: &Page, known: &mut HashMap<ObjectIdentifier, u64>, hash: &mut DefaultHasher, depth: usize) {
+    for (name, value) in dict.entries() {
+        match name.as_ref() {
+            // The embedded part of a font grows with every new letter in the document. That does
+            // not change the letters that were there before, so the name of the font is enough.
+            b"FontFile" | b"FontFile2" | b"FontFile3" | b"CIDSet" | b"CharSet" | b"CIDToGIDMap" | b"ToUnicode" | b"W"
+            | b"Widths" | b"FirstChar" | b"LastChar" => continue,
+            b"Parent" | b"P" | b"StructParent" | b"StructParents" => continue,
+            b"BaseFont" | b"FontName" => {
+                if let MaybeRef::NotRef(Object::Name(font)) = &value {
+                    // Without the random letters of "ABCDEF+Times".
+                    let font: &[u8] = font.as_ref();
+                    font.get(7..).filter(|_| font[6] == b'+').unwrap_or(font).hash(hash);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        name.as_ref().hash(hash);
+        add(value, page, known, hash, depth);
+    }
+}
+
+fn add(value: MaybeRef<Object>, page: &Page, known: &mut HashMap<ObjectIdentifier, u64>, hash: &mut DefaultHasher, depth: usize) {
+    if depth > 30 {
+        return;
+    }
+    let object = match value {
+        MaybeRef::NotRef(object) => object,
+        MaybeRef::Ref(id) => {
+            let id = ObjectIdentifier::from(id);
+            if !known.contains_key(&id) {
+                // Objects can contain each other.
+                known.insert(id, 0);
+                let mut own = DefaultHasher::new();
+                if let Some(object) = page.xref().get::<Object>(id) {
+                    add(MaybeRef::NotRef(object), page, known, &mut own, depth + 1);
+                }
+                known.insert(id, own.finish());
+            }
+            known[&id].hash(hash);
+            return;
+        }
+    };
+    match object {
+        Object::Null(_) => 0.hash(hash),
+        Object::Boolean(b) => b.hash(hash),
+        Object::Number(n) => n.as_f64().to_bits().hash(hash),
+        Object::String(s) => s.as_ref().hash(hash),
+        Object::Name(n) => n.as_ref().hash(hash),
+        Object::Array(a) => a.raw_iter().for_each(|item| add(item, page, known, hash, depth + 1)),
+        Object::Dict(d) => add_dict(&d, page, known, hash, depth + 1),
+        Object::Stream(s) => {
+            add_dict(s.dict(), page, known, hash, depth + 1);
+            s.raw_data().hash(hash);
+        }
+    }
+}
+
+/// A page and the pixel width to draw it at.
+pub type RenderKey = (usize, u32);
+/// Pixel width of the small pictures. Pages are rendered in multiples of 16 from 160 on, so this
+/// never clashes.
+pub const THUMB_PX: u32 = 144;
+/// More small pictures than this are only drawn when somebody looks at them.
+const MOST_THUMBS: usize = 500;
+
+/// Draws the pages of one document in the background. The threads keep the document open, which
+/// saves reading its fonts for every page, and end when this is dropped.
+pub struct Painter {
+    shared: Arc<(Mutex<Work>, Condvar)>,
+    done: Receiver<(RenderKey, Result<egui::ColorImage, String>)>,
+}
+
+#[derive(Default)]
+struct Work {
+    closed: bool,
+    /// What is needed now, most important first.
+    wanted: Vec<RenderKey>,
+    /// Being drawn, or drawn and not yet picked up.
+    taken: HashSet<RenderKey>,
+    /// Pages that need a small picture when there is nothing else to do.
+    later: Vec<usize>,
+    /// A thread is drawing one of those. The others stay free for the reader.
+    busy_later: bool,
+    /// The page being read.
+    page: usize,
+}
+
+impl Work {
+    fn next(&mut self) -> Option<(RenderKey, bool)> {
+        if !self.wanted.is_empty() {
+            let key = self.wanted.remove(0);
+            if key.1 == THUMB_PX {
+                self.later.retain(|page| *page != key.0);
+            }
+            self.taken.insert(key);
+            return Some((key, false));
+        }
+        if self.busy_later {
+            return None;
+        }
+        let nearest = (0..self.later.len()).min_by_key(|i| self.later[*i].abs_diff(self.page))?;
+        let key = (self.later.swap_remove(nearest), THUMB_PX);
+        self.busy_later = true;
+        self.taken.insert(key);
+        Some((key, true))
+    }
+}
+
+fn lock(work: &Mutex<Work>) -> MutexGuard<'_, Work> {
+    work.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Painter {
+    /// `later` are the pages without an up-to-date small picture.
+    pub fn new(document: &Document, ctx: &egui::Context, mut later: Vec<usize>, page: usize) -> Self {
+        later.sort_by_key(|p| p.abs_diff(page));
+        later.truncate(MOST_THUMBS);
+        let shared = Arc::new((Mutex::new(Work { later, page, ..Default::default() }), Condvar::new()));
+        let (send, done) = mpsc::channel();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 3);
+        for _ in 0..threads {
+            let (shared, send, pdf, ctx) = (shared.clone(), send.clone(), document.pdf.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let mut cache = RenderCache::new();
+                let mut drawn = 0;
+                loop {
+                    let mut work = lock(&shared.0);
+                    let (key, quiet) = loop {
+                        if work.closed {
+                            return;
+                        }
+                        match work.next() {
+                            Some(next) => break next,
+                            None => work = shared.1.wait(work).unwrap_or_else(|e| e.into_inner()),
+                        }
+                    };
+                    drop(work);
+                    // The cache keeps letters in every size that was drawn, so empty it sometimes.
+                    drawn += 1;
+                    if drawn % 200 == 0 {
+                        cache = RenderCache::new();
+                    }
+                    // A page that hayro cannot handle must not stop the others.
+                    let image = catch_unwind(AssertUnwindSafe(|| {
+                        let page = pdf.pages().get(key.0).ok_or("Page out of range.")?;
+                        picture(&draw(page, &cache, key.1))
+                    }))
+                    .unwrap_or_else(|_| {
+                        cache = RenderCache::new();
+                        Err("The drawing failed.".into())
+                    });
+                    if send.send((key, image)).is_err() {
+                        return;
+                    }
+                    if quiet {
+                        lock(&shared.0).busy_later = false;
+                        // Nobody waits for these, so show several at once.
+                        ctx.request_repaint_after(Duration::from_millis(400));
+                    } else {
+                        ctx.request_repaint();
+                    }
+                }
+            });
+        }
+        Self { shared, done }
+    }
+
+    /// Replaces the list of pictures that are needed, most important first.
+    pub fn ask(&self, mut wanted: Vec<RenderKey>, page: usize) {
+        let mut work = lock(&self.shared.0);
+        wanted.retain(|key| !work.taken.contains(key));
+        work.page = page;
+        if !wanted.is_empty() {
+            self.shared.1.notify_all();
+        }
+        work.wanted = wanted;
+    }
+
+    /// The next finished picture.
+    pub fn take(&self) -> Option<(RenderKey, Result<egui::ColorImage, String>)> {
+        let done = self.done.try_recv().ok()?;
+        lock(&self.shared.0).taken.remove(&done.0);
+        Some(done)
+    }
+}
+
+impl Drop for Painter {
+    fn drop(&mut self) {
+        lock(&self.shared.0).closed = true;
+        self.shared.1.notify_all();
+    }
 }
 
 const MAX_HEIGHT_PX: f32 = 3000.0;
@@ -52,20 +293,7 @@ fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Resul
     let pdf = Pdf::new(bytes).map_err(|e| format!("Could not read PDF: {e}"))?;
     let pages = pdf.pages();
     let page = pages.get(page_index).ok_or_else(|| "Page out of range.".to_string())?;
-    let (w, h) = page.render_dimensions();
-    let w = w.max(1.0);
-    let h = h.max(1.0);
-    // Pages can claim to be huge, so there is no lower limit.
-    let scale = (target_width as f32 / w).min(6.0).min(MAX_HEIGHT_PX / h).min(MAX_WIDTH_PX / w);
-    let cache = RenderCache::new();
-    let settings = RenderSettings::default();
-    let interp = InterpreterSettings::default();
-    let pixmap_settings = PixmapSettings {
-        x_scale: scale,
-        y_scale: scale,
-        bg_color: WHITE,
-    };
-    let pixmap = render(page, &cache, &interp, &settings, &pixmap_settings);
+    let pixmap = draw(page, &RenderCache::new(), target_width);
     let size = [pixmap.width() as usize, pixmap.height() as usize];
     if size[0] == 0 || size[1] == 0 {
         return Err("Rendered page is empty.".into());
@@ -73,9 +301,68 @@ fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Resul
     Ok(RenderedPage { size, rgba: pixmap.data_as_u8_slice().to_vec() })
 }
 
+fn picture(pixmap: &Pixmap) -> Result<egui::ColorImage, String> {
+    let size = [pixmap.width() as usize, pixmap.height() as usize];
+    if size[0] == 0 || size[1] == 0 {
+        return Err("Rendered page is empty.".into());
+    }
+    // Nothing is transparent, because pages are drawn on white.
+    Ok(egui::ColorImage::from_rgba_premultiplied(size, pixmap.data_as_u8_slice()))
+}
+
+fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, target_width: u32) -> Pixmap {
+    let (w, h) = page.render_dimensions();
+    let w = w.max(1.0);
+    let h = h.max(1.0);
+    // Pages can claim to be huge, so there is no lower limit.
+    let scale = (target_width as f32 / w).min(6.0).min(MAX_HEIGHT_PX / h).min(MAX_WIDTH_PX / w);
+    let settings = RenderSettings::default();
+    let interp = InterpreterSettings::default();
+    let pixmap_settings = PixmapSettings {
+        x_scale: scale,
+        y_scale: scale,
+        bg_color: WHITE,
+    };
+    render(page, cache, &interp, &settings, &pixmap_settings)
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A PDF with one line of text per page. `tag` marks the embedded part of the font.
+    pub fn sample(texts: &[&str], tag: &str) -> Vec<u8> {
+        let mut pdf = format!(
+            "%PDF-1.5\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n\
+            3 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/{tag}+Helvetica/FirstChar {}>>\nendobj\n",
+            tag.len()
+        );
+        let kids: String = (0..texts.len()).map(|i| format!("{} 0 R ", 10 + 2 * i)).collect();
+        pdf += &format!("2 0 obj\n<</Type/Pages/Count {}/Kids[{kids}]>>\nendobj\n", texts.len());
+        for (i, text) in texts.iter().enumerate() {
+            let (page, stream) = (10 + 2 * i, format!("BT /F1 24 Tf 20 50 Td ({text}) Tj ET"));
+            pdf += &format!(
+                "{page} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<</Font<</F1 3 0 R>>>>/Contents {} 0 R\
+                /Annots[<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/Dest({tag})>>]>>\nendobj\n\
+                {} 0 obj\n<</Length {}>>\nstream\n{stream}\nendstream\nendobj\n",
+                page + 1,
+                page + 1,
+                stream.len()
+            );
+        }
+        (pdf + "trailer\n<</Root 1 0 R>>\n%%EOF\n").into_bytes()
+    }
+
+    #[test]
+    fn only_changed_pages_look_different() {
+        let looks = |texts: &[&str], tag: &str| Document::open(sample(texts, tag)).unwrap().looks;
+        let before = looks(&["one", "two", "three"], "ABCDEF");
+        assert!(before[0] != before[1]);
+        let after = looks(&["one", "2", "three", "four"], "GHIJKL");
+        assert_eq!((after[0], after[2]), (before[0], before[2]), "other links and another part of the same font");
+        assert_ne!(after[1], before[1]);
+        assert!(Document::open(b"not a PDF".to_vec()).is_err());
+    }
 
     #[test]
     fn huge_pages_make_small_pictures() {
