@@ -18,12 +18,10 @@ jobs:
           powershell -c "Start-Process (Get-ChildItem d/packages-windows/*-setup.exe) -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER' -Wait"
           app="$(cygpath "$LOCALAPPDATA")/Programs/rustyteX"; cp d/tests-windows/*.exe "$app/tests.exe"
           B="$app/resources/TinyTeX/bin/windows"
-          { ls "$app" "$app/resources"; printf '\\documentclass{article}\\begin{document}x\\end{document}\n' > a.tex
-          for i in 1 2; do s=$(date +%s); PATH="$B:$PATH" "$B/xelatex.exe" -interaction=nonstopmode a.tex | tail -4; echo "run $i: $(( $(date +%s)-s )) s"; done; } > o1.txt 2>&1 || true
-          note first o1.txt
-          s=$(date +%s); "$app/tests.exe" compile:: > o2.txt 2>&1 || true; echo "$(( $(date +%s)-s )) s" >> o2.txt; note compile o2.txt
-          grep -n -A12 panicked o2.txt | cut -c1-600 > o3.txt || true; note panics o3.txt
-          "$app/tests.exe" --ignored installs --nocapture > o4.txt 2>&1 || true; note packages o4.txt
+          cp -r "$app" /c/cold; 
+          "$app/tests.exe" compile:: > o1.txt 2>&1 || true; grep -a '^test \|result' o1.txt > o1s.txt; note cold o1s.txt
+          grep -a -A14 panicked o1.txt | cut -c1-700 | tail -c 3400 > o2.txt || true; note coldpanic o2.txt
+          { powershell -c "\$env:X=1; & C:/cold/tests.exe compile:: ; echo EXIT \$LASTEXITCODE"; } > o3.txt 2>&1 || true; note coldps o3.txt
   fedora:
     runs-on: ubuntu-latest
     container: fedora:latest
@@ -36,6 +34,5 @@ jobs:
       - run: |
           note() { m=$(tail -c 3500 "$2" | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}'); echo "::notice title=$1::$m"; }
           dnf install -y ./d/packages-fedora/*.rpm > /dev/null 2>&1; chmod +x d/tests-fedora/*
-          ./d/tests-fedora/rustytex-* --ignored installs --nocapture > o1.txt 2>&1 || true; note packages o1.txt
-          grep -n 'installing\|panicked\|rror' o1.txt | cut -c1-500 > o2.txt || true; note short o2.txt
-          { for f in algorithm2e.sty ifoddpage.sty relsize.sty chemfig.sty simplekv.tex IEEEtran.bst ngerman.ldf apa.bbx; do echo "$f: $(dnf -q repoquery --whatprovides "tex($f)" 2>&1 | tail -1)"; done; dnf install -y 'tex(no-such.sty)'; echo "exit $?"; } > o3.txt 2>&1 || true; note provides o3.txt
+          { kpsewhich algorithm2e.sty; echo "before: $?"; dnf install -y 'tex(algorithm2e.sty)' 2>&1 | tail -25; rpm -ql texlive-algorithm2e | head -4; kpsewhich algorithm2e.sty; echo "after: $?"; kpsewhich -var-value TEXMFDIST; ls -la $(kpsewhich -var-value TEXMFDIST)/ls-R; date; grep -c . $(kpsewhich -var-value TEXMFDIST)/ls-R; which mktexlsr texhash; mktexlsr 2>&1 | tail -3; kpsewhich algorithm2e.sty; echo "after mktexlsr: $?"; } > o1.txt 2>&1 || true; note lsr o1.txt
+          { rpm -q --filetriggers texlive-base texlive-kpathsea texlive-lib 2>&1 | head -40; } > o2.txt || true; note triggers o2.txt
