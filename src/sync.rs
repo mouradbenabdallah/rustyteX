@@ -204,6 +204,9 @@ impl App {
                     }
                     ui.ctx().request_repaint_after(Duration::from_secs(2));
                 }
+                Some(State::Unsafe(reason)) => {
+                    ui.label(reason);
+                }
                 Some(State::NoRepository) => self.connect_form(ui, true),
                 Some(State::Ready(status)) => self.git_status(ui, &status),
             }

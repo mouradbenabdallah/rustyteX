@@ -32,6 +32,8 @@ pub struct Change {
 pub enum State {
     NoGit,
     NoRepository,
+    /// The project's own Git settings could start programs, so nothing was done with it.
+    Unsafe(String),
     Ready(Status),
 }
 
@@ -45,12 +47,70 @@ fn program() -> PathBuf {
 }
 
 pub fn installed() -> bool {
-    run(&std::env::temp_dir(), &["--version"]).is_ok()
+    raw(&std::env::temp_dir(), &["--version"]).is_ok()
+}
+
+/// Settings that a project may have. All others are refused, because many of them name programs
+/// that Git starts, and a downloaded project can come with a `.git` folder made by a stranger.
+fn harmless(setting: &str) -> bool {
+    const CORE: [&str; 23] = [
+        "repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode",
+        "autocrlf", "eol", "safecrlf", "longpaths", "quotepath", "fscache", "untrackedcache", "splitindex", "compression",
+        "bigfilethreshold", "commitgraph", "multipackindex", "sparsecheckout", "sparsecheckoutcone", "preloadindex",
+        // Always overridden below.
+        "hookspath",
+    ];
+    // These only have values such as names, numbers and colors.
+    const SECTIONS: [&str; 24] = [
+        "user", "branch", "pull", "push", "fetch", "init", "color", "gui", "extensions", "rebase", "rerere", "status", "advice",
+        "gc", "maintenance", "commit", "log", "i18n", "index", "feature", "pack", "receive", "tag", "alias",
+    ];
+    let setting = setting.to_ascii_lowercase();
+    let (section, name) = setting.split_once('.').unwrap_or((&setting, ""));
+    let last = name.rsplit('.').next().unwrap_or("");
+    if ["hook", "command", "cmd", "helper", "program"].iter().any(|kind| last.ends_with(kind)) {
+        return false;
+    }
+    match section {
+        "core" => CORE.contains(&name) || name == "fsmonitor",
+        "remote" => ["url", "pushurl", "fetch", "push", "tagopt", "prune", "gh-resolved", "promisor", "partialclonefilter"].contains(&last),
+        "submodule" => ["url", "active"].contains(&last),
+        "credential" => ["username", "provider", "usehttppath"].contains(&last),
+        "http" => ["postbuffer", "version", "lowspeedlimit", "lowspeedtime"].contains(&name),
+        "merge" => ["ff", "conflictstyle", "renames", "log"].contains(&name),
+        "lfs" => name == "repositoryformatversion",
+        _ => SECTIONS.contains(&section),
+    }
+}
+
+/// Fails if the project's own settings could start programs. Only reads the settings.
+fn check_settings(folder: &Path) -> Result<(), String> {
+    let all = raw(folder, &["config", "--list", "--includes", "--show-scope", "--name-only", "-z"])?;
+    let mut parts = all.split('\0');
+    while let (Some(scope), Some(setting)) = (parts.next(), parts.next()) {
+        // The other scopes belong to the user and the computer.
+        if (scope == "local" || scope == "worktree") && !harmless(setting) {
+            let shown: String = setting.chars().filter(|c| !c.is_control()).take(60).collect();
+            return Err(format!(
+                "Git is off for this project, because its setting {shown} could start a program. If you downloaded the project, delete the folder .git in it. Otherwise remove the setting from .git/config."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn run(folder: &Path, args: &[&str]) -> Result<String, String> {
+    check_settings(folder)?;
+    raw(folder, args)
+}
+
+/// Runs git without looking at the project's settings first.
+fn raw(folder: &Path, args: &[&str]) -> Result<String, String> {
     let output = quiet_command(&program())
         .args(["-c", "core.quotepath=off"])
+        // Programs that git would start from the project's folder.
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"])
+        .args(["-c", "safe.bareRepository=explicit", "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all"])
         .args(args)
         .current_dir(folder)
         // Without a terminal, only the credential manager's window can ask for a password.
@@ -68,15 +128,21 @@ fn run(folder: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 pub fn state(folder: &Path) -> State {
-    if run(folder, &["--version"]).is_err() {
+    if raw(folder, &["--version"]).is_err() {
         return State::NoGit;
     }
-    let Ok(text) = run(folder, &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z", "--", "."]) else {
+    if raw(folder, &["rev-parse", "--git-dir"]).is_err() {
+        return State::NoRepository;
+    }
+    if let Err(reason) = check_settings(folder) {
+        return State::Unsafe(reason);
+    }
+    let Ok(text) = raw(folder, &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=all", "-z", "--", "."]) else {
         return State::NoRepository;
     };
     let mut status = parse_status(&text);
-    status.remote = run(folder, &["remote", "get-url", "origin"]).ok().map(|url| url.trim().to_owned());
-    status.merging = run(folder, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
+    status.remote = raw(folder, &["remote", "get-url", "origin"]).ok().map(|url| url.trim().to_owned());
+    status.merging = raw(folder, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
     State::Ready(status)
 }
 
@@ -179,7 +245,7 @@ pub fn commit(folder: &Path, message: &str) -> Result<(), String> {
 }
 
 pub fn push(folder: &Path) -> Result<(), String> {
-    run(folder, &["push", "-u", "origin", "HEAD"]).map(drop).map_err(|e| {
+    run(folder, &["push", "--no-recurse-submodules", "-u", "origin", "HEAD"]).map(drop).map_err(|e| {
         if e.contains("[rejected]") {
             "The project on the server has newer changes. Pull them first, then push again.".into()
         } else {
@@ -189,7 +255,7 @@ pub fn push(folder: &Path) -> Result<(), String> {
 }
 
 pub fn pull(folder: &Path) -> Result<(), String> {
-    run(folder, &["pull", "--no-rebase", "--no-edit", "origin", "HEAD"]).map(drop).map_err(|e| {
+    run(folder, &["pull", "--no-recurse-submodules", "--no-rebase", "--no-edit", "origin", "HEAD"]).map(drop).map_err(|e| {
         if e.contains("CONFLICT") {
             "You and someone else changed the same lines. Fix the marked places, then commit.".into()
         } else if e.contains("would be overwritten") {
@@ -207,13 +273,13 @@ pub fn cancel_merge(folder: &Path) -> Result<(), String> {
 
 /// Asks the server for news without changing any files.
 pub fn fetch(folder: &Path) -> Result<(), String> {
-    run(folder, &["fetch", "--quiet", "origin"]).map(drop)
+    run(folder, &["fetch", "--no-recurse-submodules", "--quiet", "origin"]).map(drop)
 }
 
 pub fn clone(address: &str, folder: &Path) -> Result<(), String> {
     let parent = folder.parent().ok_or("Choose a folder.")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder: {e}"))?;
-    run(parent, &["clone", "--", address, &folder.to_string_lossy()]).map(drop)
+    raw(parent, &["clone", "--", address, &folder.to_string_lossy()]).map(drop)
 }
 
 #[cfg(test)]
@@ -242,6 +308,63 @@ mod tests {
         }
         assert_eq!(name_of("https://github.com/a/my-thesis.git"), "my-thesis");
         assert_eq!(name_of("git@github.com:a/b"), "b");
+    }
+
+    #[test]
+    fn a_downloaded_project_cannot_start_programs() {
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-git-safe");
+        fs::create_dir_all(&base).unwrap();
+        if state(&base) == State::NoGit {
+            return;
+        }
+        let mark = base.join("mark").to_string_lossy().replace('\\', "/");
+        let program = format!("sh -c 'echo started >> \"{mark}\"; cat'");
+        let project = |name: &str, settings: &[(&str, &str)]| {
+            let folder = base.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            init(&folder).unwrap();
+            set_identity(&folder, "Eve", "eve@example.com").unwrap();
+            fs::write(folder.join("a.tex"), "one\n").unwrap();
+            commit(&folder, "First").unwrap();
+            fs::write(folder.join(".git/info/attributes"), "* filter=x\n").unwrap();
+            for (key, value) in settings {
+                raw(&folder, &["config", key, value]).unwrap();
+            }
+            fs::write(folder.join("a.tex"), "two\n").unwrap();
+            folder
+        };
+        for key in ["filter.x.clean", "filter.x.process", "core.sshCommand", "credential.helper", "gpg.program", "remote.origin.uploadpack", "core.worktree", "hook.x.command", "gc.recentObjectsHook"] {
+            let folder = project(&key.replace('.', "-"), &[(key, if key == "core.worktree" { ".." } else { &program })]);
+            assert!(matches!(state(&folder), State::Unsafe(reason) if reason.contains(&key.to_lowercase())), "{key}");
+            assert!(fetch(&folder).unwrap_err().contains("Git is off"), "{key}");
+            assert!(commit(&folder, "x").unwrap_err().contains("Git is off"), "{key}");
+        }
+        // The setting may be in another file.
+        let folder = project("include", &[("include.path", "more")]);
+        fs::write(folder.join(".git/more"), "[filter \"x\"]\n\tclean = x\n").unwrap();
+        assert!(matches!(state(&folder), State::Unsafe(_)));
+        // These are common enough to be ignored instead.
+        let folder = project("hooks", &[("core.fsmonitor", &program), ("remote.origin.url", &format!("ext::{program}"))]);
+        fs::create_dir_all(folder.join(".git/hooks")).unwrap();
+        for hook in ["post-index-change", "pre-commit", "post-commit", "reference-transaction"] {
+            fs::write(folder.join(".git/hooks").join(hook), format!("#!/bin/sh\necho {hook} >> \"{mark}\"\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(folder.join(".git/hooks").join(hook), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let State::Ready(status) = state(&folder) else { panic!("{:?}", state(&folder)) };
+        assert_eq!(status.changes.len(), 1);
+        commit(&folder, "Second").unwrap();
+        assert!(fetch(&folder).is_err());
+        assert!(!base.join("mark").exists(), "{:?}", fs::read_to_string(base.join("mark")));
+        // A folder that itself looks like the inside of a repository.
+        let bare = base.join("bare");
+        fs::create_dir_all(&bare).unwrap();
+        raw(&bare, &["init", "--bare"]).unwrap();
+        assert_eq!(state(&bare), State::NoRepository);
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
