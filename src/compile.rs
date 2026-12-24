@@ -330,6 +330,8 @@ pub struct BuildFolder {
     path: PathBuf,
     /// What the last successful compilation was made for.
     made_for: Option<(PathBuf, PathBuf)>,
+    /// What the bibliography in the folder was made from.
+    bibliography: Option<Vec<u8>>,
 }
 
 impl BuildFolder {
@@ -338,12 +340,13 @@ impl BuildFolder {
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
-        Self { path: std::env::temp_dir().join(name), made_for: None }
+        Self { path: std::env::temp_dir().join(name), made_for: None, bibliography: None }
     }
 
     pub fn clear(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
         self.made_for = None;
+        self.bibliography = None;
     }
 }
 
@@ -419,10 +422,10 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         folder.clear();
     }
     let known = folder.made_for.is_some();
-    let mut result = compile_once(&folder.path, known, project, root, texbin);
+    let mut result = compile_once(folder, known, project, root, texbin);
     if known && !result.ok && blames_notes(&result.log) {
         folder.clear();
-        result = compile_once(&folder.path, false, project, root, texbin);
+        result = compile_once(folder, false, project, root, texbin);
     }
     if result.ok {
         folder.made_for = document;
@@ -434,7 +437,9 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
 }
 
 /// `known` means that the folder has the notes of a successful compilation.
-fn compile_once(out_dir: &Path, known: bool, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+    let out_dir = folder.path.clone();
+    let out_dir = out_dir.as_path();
     let fail = |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
     let Ok(root_rel) = root.strip_prefix(project) else {
         return fail(-2, "Root file is not inside the project folder.".into(), 0);
@@ -452,7 +457,7 @@ fn compile_once(out_dir: &Path, known: bool, project: &Path, root: &Path, texbin
     let bib_record = out_dir.join("__bib.log");
     let first = if known { notes(out_dir) } else { Notes::new() };
     let mut before = first.clone();
-    let mut bib_input = known.then(|| bibliography_input(&first, project));
+    let mut bib_input = folder.bibliography.clone();
     let mut passes = 0;
     let mut last_log = String::new();
     let mut last_status = -1;
@@ -502,6 +507,7 @@ fn compile_once(out_dir: &Path, known: bool, project: &Path, root: &Path, texbin
     if !success {
         return fail(last_status, last_log, passes);
     }
+    folder.bibliography = bib_input;
     // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
     match fs::read(out_dir.join(format!("{job}.pdf"))) {
         Ok(bytes) => CompileResult {

@@ -119,8 +119,6 @@ pub mod icon {
     pub const MINUS: &str = "\u{e32a}";
     pub const PLUS: &str = "\u{e3d4}";
     pub const CLOSE: &str = "\u{e4f6}";
-    pub const SUN: &str = "\u{e472}";
-    pub const MOON: &str = "\u{e330}";
     pub const ZIP: &str = "\u{e958}";
     pub const NEW_FILE: &str = "\u{e236}";
     pub const LIST: &str = "\u{e2f2}";
@@ -282,40 +280,114 @@ pub fn dialog_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add);
 }
 
-/// A sliding switch between the light and dark theme.
+/// How much of a pixel at `x`, `y` a circle covers.
+fn disc(x: f32, y: f32, cx: f32, cy: f32, radius: f32) -> f32 {
+    (radius - (x - cx).hypot(y - cy) + 0.5).clamp(0.0, 1.0)
+}
+
+/// Draws the switch: a sky in which the sun rolls to the other side and becomes the moon, while the
+/// clouds sink and the stars come out. `night` goes from 0 to 1.
+fn sky(width: usize, height: usize, night: f32, held: f32) -> egui::ColorImage {
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0));
+    let smooth = |t: f32| t.clamp(0.0, 1.0) * t.clamp(0.0, 1.0) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
+    let (w, h) = (width as f32, height as f32);
+    let round = h / 2.0;
+    let radius = h * 0.39;
+    let edge = h * 0.5;
+    let knob_x = egui::lerp(edge..=w - edge, night) + h * 0.05 * held * (1.0 - 2.0 * night);
+    let day = mix([46.0, 128.0, 240.0], [24.0, 30.0, 52.0], night);
+    let halo = mix([120.0, 180.0, 255.0], [74.0, 82.0, 116.0], night);
+    // Clouds as (x, y, radius), in units of the height.
+    const BACK: [(f32, f32, f32); 6] = [(0.62, 1.06, 0.22), (0.92, 0.98, 0.24), (1.24, 0.98, 0.22), (1.55, 0.84, 0.27), (1.85, 0.58, 0.32), (2.08, 0.26, 0.34)];
+    const FRONT: [(f32, f32, f32); 6] = [(0.78, 1.16, 0.22), (1.08, 1.12, 0.24), (1.40, 1.10, 0.24), (1.70, 1.00, 0.30), (1.98, 0.78, 0.34), (2.16, 0.46, 0.30)];
+    const STARS: [(f32, f32, f32); 8] =
+        [(0.32, 0.30, 0.045), (0.52, 0.66, 0.030), (0.70, 0.24, 0.028), (0.84, 0.52, 0.045), (1.00, 0.78, 0.030), (0.36, 0.76, 0.028), (1.10, 0.26, 0.036), (0.62, 0.44, 0.020)];
+    const CRATERS: [(f32, f32, f32); 3] = [(-0.34, 0.12, 0.27), (0.24, -0.38, 0.17), (0.30, 0.38, 0.20)];
+    let sink = smooth(night * 1.4) * h * 1.1;
+    let stars = smooth(night * 1.8 - 0.8);
+    // The moon slides over the sun from the right.
+    let moon = smooth(night * 1.5 - 0.35);
+    let moon_x = knob_x + (1.0 - moon) * radius * 2.2;
+    let mut pixels = Vec::with_capacity(width * height);
+    for py in 0..height {
+        for px in 0..width {
+            let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
+            let inside = disc(x, y, x.clamp(round, w - round), round, round);
+            if inside == 0.0 {
+                pixels.push(Color32::TRANSPARENT);
+                continue;
+            }
+            let mut color = day;
+            for ring in [1.05, 0.80, 0.55] {
+                color = mix(color, halo, 0.28 * disc(x, y, knob_x, round, radius + h * ring * 0.62));
+            }
+            for (sx, sy, size) in STARS {
+                let drop = (1.0 - stars) * h * 0.5;
+                color = mix(color, [255.0; 3], stars * disc(x, y, sx * h, sy * h - drop, size * h) * 0.95);
+            }
+            for (clouds, paint) in [(&BACK, [164.0, 204.0, 250.0]), (&FRONT, [250.0, 253.0, 255.0])] {
+                let cover = clouds.iter().map(|(cx, cy, r)| disc(x, y, cx * h, cy * h + sink, r * h)).fold(0.0, f32::max);
+                color = mix(color, paint, cover);
+            }
+            // A soft shadow under the sun, and one along the upper edge, as if the sky were set in.
+            let away = (x - knob_x - h * 0.02).hypot(y - round - h * 0.05) - radius;
+            color = mix(color, [0.0; 3], 0.34 * (1.0 - away / (h * 0.14)).clamp(0.0, 1.0));
+            let depth = round - (x - x.clamp(round, w - round)).hypot(y - round - h * 0.05);
+            color = mix(color, [0.0; 3], 0.28 * (1.0 - depth / (h * 0.10)).clamp(0.0, 1.0));
+
+            let ball = disc(x, y, knob_x, round, radius);
+            if ball > 0.0 {
+                // Light comes from the upper left.
+                let light = ((knob_x - x) + (round - y)) / (radius * 2.0);
+                let shade = |base: [f32; 3]| if light > 0.0 { mix(base, [255.0; 3], light * 0.45) } else { mix(base, [0.0; 3], -light * 0.28) };
+                let mut face = shade([242.0, 199.0, 48.0]);
+                let mut ground = shade([203.0, 208.0, 218.0]);
+                for (cx, cy, r) in CRATERS {
+                    ground = mix(ground, [150.0, 157.0, 173.0], disc(x, y, moon_x + cx * radius, round + cy * radius, r * radius));
+                }
+                face = mix(face, ground, if moon > 0.0 { disc(x, y, moon_x, round, radius) } else { 0.0 });
+                color = mix(color, face, ball);
+            }
+            let [r, g, b] = color.map(|c| c.round() as u8);
+            pixels.push(Color32::from_rgba_unmultiplied(r, g, b, (inside * 255.0) as u8));
+        }
+    }
+    egui::ColorImage::new([width, height], pixels)
+}
+
+/// The switch between the light and dark theme. `darkness` is the animated state from 0 to 1.
 pub fn theme_switch(ui: &mut egui::Ui, dark: bool, darkness: f32) -> egui::Response {
-    let p = blend(darkness);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(48.0, 26.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(54.0, 26.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, dark, "Dark theme"));
     let ctx = ui.ctx();
     let near = ctx.animate_bool_with_time(response.id.with("near"), response.hovered() || response.has_focus(), 0.2);
     let held = ctx.animate_bool_with_time(response.id.with("held"), response.is_pointer_button_down_on(), 0.15);
     let track = rect.shrink2(Vec2::new(1.0, 1.0));
-    let round = track.height() / 2.0;
-    ui.painter().rect_filled(track, round, p.hover.lerp_to_gamma(p.selected, 0.35 + 0.65 * near));
-
-    // The knob stretches a little while it moves or is held, like something soft.
-    let moving = 4.0 * darkness * (1.0 - darkness);
-    let half = Vec2::new(9.0 + 3.0 * moving.max(held), 9.0 - 0.8 * moving);
-    let edge = 3.0 + half.x;
-    let x = egui::lerp(track.left() + edge..=track.right() - edge, darkness);
-    let knob = egui::Rect::from_center_size(egui::pos2(x, track.center().y), half * 2.0);
-    let shadow = egui::Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(45) };
-    ui.painter().add(shadow.as_shape(knob, half.y));
-    let light_knob = Color32::WHITE;
-    let dark_knob = Color32::from_gray(0x4a);
-    ui.painter().rect_filled(knob, half.y, light_knob.lerp_to_gamma(dark_knob, darkness));
-
-    // The sun fades out in the first half, the moon fades in during the second.
-    let smooth = |t: f32| t.clamp(0.0, 1.0) * t.clamp(0.0, 1.0) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
-    let sun = smooth(1.0 - darkness * 2.0);
-    let moon = smooth(darkness * 2.0 - 1.0);
-    for (icon, shown, color) in [(icon::SUN, sun, Color32::from_rgb(0xb8, 0x7a, 0x2a)), (icon::MOON, moon, Color32::from_gray(0xe4))] {
-        if shown > 0.0 {
-            let size = 8.0 + 4.0 * shown;
-            ui.painter().text(knob.center(), Align2::CENTER_CENTER, icon, icon_font(size), color.gamma_multiply(shown));
+    // Drawn in the pixels of the screen, so it is always sharp, and only again when it changes.
+    let size = (track.size() * ctx.pixels_per_point()).round();
+    let state = [size.x.to_bits(), size.y.to_bits(), darkness.to_bits(), held.to_bits()];
+    let id = egui::Id::unique("theme switch");
+    let old: Option<([u32; 4], egui::TextureHandle)> = ctx.data(|d| d.get_temp(id));
+    let texture = match old {
+        Some((drawn, texture)) if drawn == state => texture,
+        old => {
+            let image = sky(size.x as usize, size.y as usize, darkness, held);
+            let options = egui::TextureOptions::LINEAR;
+            let texture = match old {
+                Some((_, mut texture)) => {
+                    texture.set(image, options);
+                    texture
+                }
+                None => ctx.load_texture("theme switch", image, options),
+            };
+            ctx.data_mut(|d| d.insert_temp(id, (state, texture.clone())));
+            texture
         }
-    }
+    };
+    let ring = blend(darkness).muted.gamma_multiply(0.55 * near);
+    ui.painter().rect_stroke(track, track.height() / 2.0, Stroke::new(1.5, ring), egui::StrokeKind::Outside);
+    let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().image(texture.id(), track, whole, Color32::WHITE);
     response.on_hover_text(if dark { "Use light theme" } else { "Use dark theme" })
 }
 
