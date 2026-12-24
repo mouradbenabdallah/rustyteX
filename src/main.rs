@@ -488,7 +488,8 @@ impl App {
             sync: None,
             recompile: false,
             quiet: false,
-            welcome_since: Instant::now(),
+            // At the start the page is there at once, without the animation.
+            welcome_since: Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now),
         };
         if app.cfg.check_updates {
             app.start_update_check(ctx);

@@ -1,6 +1,6 @@
 [package]
 name = "rustytex"
-version = "2.2.0"
+version = "3.0.0"
 edition = "2021"
 description = "Offline desktop LaTeX editor and compiler for Fedora Linux and Windows"
 license = "MIT"
@@ -54,6 +54,7 @@ libglvnd-egl = "*"
 libglvnd-glx = "*"
 
 [package.metadata.generate-rpm.recommends]
+git-core = "*"
 texlive-xetex = "*"
 texlive-bibtex = "*"
 texlive-collection-latexrecommended = "*"

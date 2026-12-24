@@ -1,7 +1,18 @@
 # Changelog
 
-## 2.2.0
+## 3.0.0
 
+- Visual editor: headings, lists, formulas, tables and pictures look like the finished document while you edit; switch between Code and Visual above the text
+- Formatting toolbar, and lists that continue when you press Enter
+- Table editor that works like a small spreadsheet, also for tables already in the document
+- Symbol panel with search, and a pad where you draw a symbol to find it
+- Formulas are shown as they will be printed while you write them
+- Paste or drop a picture to add it to the document
+- Template gallery with preview pictures
+- GitHub sync: commit, push, pull and clone from the app, using your installed Git
+- Work together: share a project with an invitation and see everyone's cursor; connections are encrypted end to end
+- Faster start, and a softer switch between the light and dark theme
+- Ctrl+B is now bold; the file list opens and closes with Ctrl+Shift+E
 - Jump between code and PDF: double-click either one, or press Ctrl+J
 - Suggestions for commands, environments, labels, citations and files while you type
 - Find and replace in a file or in the whole project

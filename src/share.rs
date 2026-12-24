@@ -185,12 +185,8 @@ impl App {
                     ui.checkbox(&mut form.use_relay, "Let people outside my network join, through a relay");
                     if form.use_relay {
                         field(ui, "Address of the relay", "example.com", &mut form.relay);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            ui.label(RichText::new("Run one on any server with").color(p.muted));
-                            ui.label(RichText::new("rustytex --relay").monospace());
-                            ui.label(RichText::new("It only passes on encrypted data.").color(p.muted));
-                        });
+                        let relay = "To run one, start rustytex --relay on any server. It only passes on encrypted data.";
+                        ui.label(RichText::new(relay).color(p.muted));
                     }
                     ui.add_space(4.0);
                     start = primary_button(ui, idle && named, "Start sharing").clicked();
