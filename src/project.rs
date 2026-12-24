@@ -717,6 +717,14 @@ pub fn import_zip(zip_path: &Path, workspace: &Path) -> Result<PathBuf, String> 
         if first.as_deref() == Some("__MACOSX") {
             continue;
         }
+        // Git settings and hooks can start programs, and exported projects do not have them either.
+        if rel.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
+            continue;
+        }
+        // On Windows a colon writes to a hidden part of another file.
+        if cfg!(windows) && rel.to_string_lossy().contains(':') {
+            continue;
+        }
         count += 1;
         if count > MAX_ZIP_FILES {
             let _ = fs::remove_dir_all(&dest);
@@ -735,6 +743,7 @@ pub fn import_zip(zip_path: &Path, workspace: &Path) -> Result<PathBuf, String> 
                 fs::create_dir_all(p).map_err(|e| format!("Could not create folder: {e}"))?;
             }
             let mut out = File::create(&out_path).map_err(|e| format!("Could not write {}: {e}", out_path.display()))?;
+            // Fails if there is more than the stated size.
             io::copy(&mut entry, &mut out).map_err(|e| format!("Could not extract {}: {e}", out_path.display()))?;
         }
     }
@@ -834,6 +843,35 @@ mod tests {
         assert!(is_text("chapter1.tex"));
         assert!(!is_text("figure.png"));
         assert!(is_picture("images/Figure.PNG") && !is_picture("main.tex"));
+    }
+
+    #[test]
+    fn a_hostile_zip_stays_in_its_folder() {
+        use std::io::Write;
+        let base = unique_dir(&std::env::temp_dir(), "rustytex-hostile-zip");
+        fs::create_dir_all(&base).unwrap();
+        let zip = base.join("a.zip");
+        let mut writer = ZipWriter::new(File::create(&zip).unwrap());
+        let options = SimpleFileOptions::default();
+        let names = [
+            "main.tex", "../up.tex", "/abs.tex", "x/../../up2.tex", "..\\up3.tex", ".git/config", "sub/.GIT/hooks/pre-commit", "main.tex:hidden", "C:/abs2.tex",
+        ];
+        for name in names {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(name.as_bytes()).unwrap();
+        }
+        writer.add_symlink("link.tex", "../../secret.tex", options).unwrap();
+        writer.finish().unwrap();
+        let space = base.join("space");
+        let folder = import_zip(&zip, &space).unwrap();
+        assert_eq!(fs::read_to_string(folder.join("main.tex")).unwrap(), "main.tex");
+        assert!(!folder.join(".git").exists() && !folder.join("sub/.GIT").exists());
+        assert!(!folder.join("link.tex").symlink_metadata().unwrap().file_type().is_symlink());
+        let count = |dir: &Path| fs::read_dir(dir).unwrap().count();
+        assert_eq!((count(&base), count(&space)), (2, 1));
+        // The second import does not touch the first.
+        assert_ne!(import_zip(&zip, &space).unwrap(), folder);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
