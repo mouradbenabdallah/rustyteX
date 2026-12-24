@@ -71,6 +71,8 @@ impl SyncTex {
         let root = root.to_string_lossy().replace('\\', "/");
         let root = root.trim_end_matches('/');
         let mut out = Self::default();
+        // Without a PDF, XeTeX counts from one inch inside the page.
+        let (mut left, mut top) = (0.0, 0.0);
         let mut page = 0usize;
         // The boxes around the current record; None for vertical boxes.
         let mut open: Vec<Option<Row>> = Vec::new();
@@ -80,6 +82,15 @@ impl SyncTex {
                     if let (Ok(number), Some(file)) = (number.parse(), relative(path, root)) {
                         out.files.insert(number, file);
                     }
+                }
+                continue;
+            }
+            if let Some((axis, offset)) = line.split_once(" Offset:").filter(|_| page == 0) {
+                let offset = offset.trim().parse().unwrap_or(0.0);
+                match axis {
+                    "X" => left = offset,
+                    "Y" => top = offset,
+                    _ => {}
                 }
                 continue;
             }
@@ -93,13 +104,9 @@ impl SyncTex {
                 '(' => {
                     let n = numbers(rest);
                     open.push((n.len() >= 7 && page > 0).then(|| {
+                        let (x, y) = (n[2] + left, n[3] + top);
                         let at = |v: f32| v / UNITS_PER_POINT;
-                        let area = Area {
-                            left: at(n[2]),
-                            top: at(n[3] - n[5]),
-                            right: at(n[2] + n[4]),
-                            bottom: at(n[3] + n[6]),
-                        };
+                        let area = Area { left: at(x), top: at(y - n[5]), right: at(x + n[4]), bottom: at(y + n[6]) };
                         Row { page: page - 1, area, pieces: Vec::new() }
                     }));
                 }
@@ -116,7 +123,7 @@ impl SyncTex {
                 'x' | 'k' | 'g' | '$' | 'h' | 'v' | 'r' => {
                     let n = numbers(rest);
                     if let (Some(Some(row)), true) = (open.last_mut(), n.len() >= 4) {
-                        row.pieces.push((n[0] as u32, n[1] as usize, n[2] / UNITS_PER_POINT));
+                        row.pieces.push((n[0] as u32, n[1] as usize, (n[2] + left) / UNITS_PER_POINT));
                     }
                 }
                 _ => {}
@@ -212,6 +219,12 @@ mod tests {
         assert_eq!(page, 0);
         assert!((area.top - 290.0).abs() < 0.1 && (area.bottom - 300.0).abs() < 0.1, "{area:?}");
         assert!(sync.place_of("other.tex", 1).is_none());
+        // One inch from the left, and two from the top.
+        let moved = SAMPLE.replace("Content:", "X Offset:4736287\nY Offset:9472573\nContent:");
+        let sync = SyncTex::parse(&moved, Path::new("/home/me/doc"));
+        let (_, there) = sync.place_of("parts/two.tex", 3).unwrap();
+        assert!((there.left - area.left - 72.0).abs() < 0.1 && (there.top - area.top - 144.0).abs() < 0.1, "{there:?}");
+        assert_eq!(sync.source_at(0, 290.0 + 72.0, 295.0 + 144.0), Some(("parts/two.tex", 4)));
     }
 
     #[test]

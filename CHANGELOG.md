@@ -19,6 +19,9 @@
 - Report a problem from the Help menu; you see and send the report yourself
 - Works for Windows users with an accent in their name, and with accents and spaces in the names of folders and bibliographies
 - The Fedora package comes with French for LaTeX
+- Finds the main document whatever its name is, also in a subfolder. Opening a chapter, or a folder with chapters, opens the whole project
+- A file that is only a part of a document gets one clear answer, and one click makes it a document
+- Documents in folders with thousands of other files, such as Downloads, open at once
 - A tab for pictures, with the other pictures of the folder
 - The preview stays sharp while you scroll and after compiling
 - Projects from other people cannot start programs on your computer; pictures from the internet are not loaded, and sessions and downloads are better protected

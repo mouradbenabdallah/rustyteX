@@ -1411,6 +1411,33 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// What is marked for a line in the source is exactly where that line is printed.
+    #[test]
+    fn marks_are_where_the_text_is() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-marks");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\pagestyle{empty}\n\\begin{document}\n\\vspace*{9cm}\n\n\\noindent Help for all people who write\n\\end{document}\n").unwrap();
+        let result = compile_project(&dir, &dir.join("main.tex"), &texbin);
+        let _ = fs::remove_dir_all(dir);
+        assert!(result.ok, "{}", result.log);
+        let sync = result.sync.unwrap();
+        let (page, area) = sync.place_of("main.tex", 6).unwrap();
+        let document = crate::pdf::Document::open(result.pdf.unwrap()).unwrap();
+        let points = document.pages[page].width;
+        let drawn = crate::pdf::render_page(document.bytes.clone(), page, points as u32 * 2).unwrap();
+        let [width, height] = drawn.size;
+        let scale = width as f32 / points;
+        let ink = |i: &usize| drawn.rgba[*i * 4] < 128;
+        let dark: Vec<(f32, f32)> = (0..width * height).filter(ink).map(|i| ((i % width) as f32 / scale, (i / width) as f32 / scale)).collect();
+        let left = dark.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        let (top, bottom) = (dark.iter().map(|p| p.1).fold(f32::MAX, f32::min), dark.iter().map(|p| p.1).fold(0.0, f32::max));
+        assert!((left - area.left).abs() < 2.0 && (top - area.top).abs() < 2.0 && (bottom - area.bottom).abs() < 2.0, "{left} {top} {bottom} {area:?}");
+        assert_eq!(sync.source_at(page, left + 40.0, (top + bottom) / 2.0), Some(("main.tex", 6)));
+    }
+
     #[test]
     fn a_document_opens_with_its_pages() {
         let Some(texbin) = find_texbin() else {
