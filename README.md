@@ -46,6 +46,8 @@ TeX is included on Windows and installed automatically on Fedora.
 - **Light and dark themes** with an animated switch
 - **Update notifications** when a new version is released
 
+![The visual editor shows headings, formulas and lists as they will look](docs/screenshot-visual.png)
+
 | Suggestions while typing | Search in the project |
 | --- | --- |
 | ![A list of commands under the word being typed](docs/screenshot-complete.png) | ![Search results from all files](docs/screenshot-find.png) |
