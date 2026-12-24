@@ -1563,6 +1563,12 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
+    // Opening a file starts the app in the file's folder, where Windows would also look for programs
+    // and libraries.
+    #[cfg(windows)]
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        let _ = std::env::set_current_dir(folder);
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("rustyteX")

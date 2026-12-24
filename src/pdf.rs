@@ -47,7 +47,8 @@ pub fn render_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) ->
     if h * scale > MAX_HEIGHT_PX {
         scale = MAX_HEIGHT_PX / h;
     }
-    scale = scale.clamp(0.1, 6.0);
+    // Pages can claim to be huge, so there is no lower limit.
+    scale = scale.min(6.0);
     let cache = RenderCache::new();
     let settings = RenderSettings::default();
     let interp = InterpreterSettings::default();
@@ -62,4 +63,22 @@ pub fn render_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) ->
         return Err("Rendered page is empty.".into());
     }
     Ok(RenderedPage { size, rgba: pixmap.data_as_u8_slice().to_vec() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_pages_make_small_pictures() {
+        for size in ["900000 900000", "900000 1", "1 900000", "0 0", "-5 1e30"] {
+            let text = format!(
+                "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+                 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 {size}]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
+            );
+            if let Ok(page) = render_page(Arc::new(text.into_bytes()), 0, 1400) {
+                assert!(page.size[0] <= 1500 && page.size[1] <= 3001, "{size}: {:?}", page.size);
+            }
+        }
+    }
 }

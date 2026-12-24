@@ -1,6 +1,7 @@
 // Native XeTeX compilation for a project folder on disk.
 
 use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -207,6 +208,21 @@ pub fn tex_command(program: &Path, texbin: &Path) -> Command {
     command
 }
 
+/// A program or library directly in `folder`. The TeX tools for Windows look for their helpers, such
+/// as `cmd` and `rungs`, in the current folder before anywhere else, and that is the project's folder.
+/// So a program in a downloaded project would be started by compiling any document in it.
+pub fn program_in(folder: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    const KINDS: [&str; 5] = ["exe", "com", "bat", "cmd", "dll"];
+    let names = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    names.into_iter().find(|name| {
+        let kind = name.trim_end_matches(['.', ' ']).rsplit_once('.').map_or("", |(_, kind)| kind);
+        KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k))
+    })
+}
+
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
 /// are pictures. Returns what went wrong.
 fn write_pdf(texbin: &Path, project: &Path, folder: &mut BuildFolder, job: &str) -> Result<(), String> {
@@ -282,6 +298,10 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) ->
     let mut search = project.as_os_str().to_owned();
     search.push(sep);
     let program = texbin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+    // Biber starts kpsewhich, and the document chooses the names of the files it writes here.
+    if let Some(name) = program_in(out_dir) {
+        return Some(format!("\nCould not run {tool}, because the document wrote the program {name}.\n"));
+    }
     let log_path = out_dir.join("__bib.log");
     let outcome = File::create(&log_path).and_then(|out| {
         let err = out.try_clone()?;
@@ -308,16 +328,45 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str) ->
 
 /// TeX logs may contain bytes that are not valid UTF-8; never drop the log because of them.
 fn read_lossy(path: &Path) -> String {
-    fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    const LONGEST: u64 = 16 << 20;
+    let read = || {
+        let mut file = File::open(path)?;
+        // The error is at the end of a log.
+        let start = file.metadata()?.len().saturating_sub(LONGEST);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(LONGEST).read_to_end(&mut bytes)?;
+        std::io::Result::Ok(bytes)
+    };
+    read().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-/// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it timed out.
+/// Whether the document wrote more than any real one does. A mistake such as an endless loop could
+/// otherwise fill the disk, and the memory when the files are read.
+fn too_much(folder: &Path) -> bool {
+    const LARGEST: u64 = 500 << 20;
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    // Asks the file itself, because Windows updates the size in the folder late.
+    files.filter_map(|e| fs::metadata(e.path()).ok()).map(|m| m.len()).sum::<u64>() > LARGEST
+}
+
+/// Waits for the child, killing it after TIMEOUT. Returns the exit code and whether it was stopped.
 pub fn wait_with_timeout(child: &mut Child) -> (Option<i32>, bool) {
+    wait_watching(child, None)
+}
+
+/// Also stops the child if it writes too much into the folder.
+fn wait_watching(child: &mut Child, folder: Option<&Path>) -> (Option<i32>, bool) {
     let start = Instant::now();
+    let mut looked = start;
     loop {
+        let full = looked.elapsed() > Duration::from_millis(500) && {
+            looked = Instant::now();
+            folder.is_some_and(too_much)
+        };
         match child.try_wait() {
             Ok(Some(status)) => return (status.code(), false),
-            Ok(None) if start.elapsed() > TIMEOUT => {
+            Ok(None) if full || start.elapsed() > TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return (None, true);
@@ -361,10 +410,10 @@ fn run_xelatex(texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, l
         Ok(c) => c,
         Err(e) => return (None, format!("Failed to start xelatex: {e}"), false),
     };
-    let (code, timed_out) = wait_with_timeout(&mut child);
+    let (code, timed_out) = wait_watching(&mut child, Some(out_dir));
     let mut log = read_lossy(log_path);
     if timed_out {
-        log.push_str("\nCompilation timed out.\n");
+        log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
     }
     (code, log, timed_out)
 }
@@ -517,6 +566,13 @@ fn compile_once(folder: &mut BuildFolder, known: bool, project: &Path, root: &Pa
     let Ok(root_rel) = root.strip_prefix(project) else {
         return fail(-2, "Root file is not inside the project folder.".into(), 0);
     };
+    if let Some(name) = program_in(project) {
+        let log = format!(
+            "! The project folder contains the program {name}, which LaTeX could start by mistake.\n\
+             If you do not know where it comes from, delete it. Otherwise move it into a subfolder, then recompile.\n"
+        );
+        return fail(-2, log, 0);
+    }
     let root_rel = PathBuf::from(root_rel.to_string_lossy().replace('\\', "/"));
     if let Err(e) = fs::create_dir_all(out_dir) {
         return fail(-1, format!("Could not create temp directory: {e}"), 0);
@@ -615,6 +671,39 @@ mod tests {
         assert!(needs_rerun("No file main.toc."));
         assert!(needs_rerun("Label(s) may have changed. Rerun to get cross-references right."));
         assert!(!needs_rerun("Output written on main.pdf (1 page)."));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn never_starts_programs_of_the_project() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-planted");
+        fs::create_dir_all(dir.join("tools")).unwrap();
+        fs::write(dir.join("main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        fs::write(dir.join("tools/mine.exe"), "").unwrap();
+        fs::write(dir.join("example.com.tex"), "").unwrap();
+        assert_eq!(program_in(&dir), None);
+        for name in ["cmd.exe", "rungs.CMD", "mktexpk.bat", "gsdll64.dll"] {
+            fs::write(dir.join(name), "").unwrap();
+            let result = compile_project(&dir, &dir.join("main.tex"), Path::new("no-tex-here"));
+            assert!(!result.ok && result.log.contains(name) && result.passes == 0, "{}", result.log);
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notices_when_the_folder_fills_up() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-full");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("__run.log");
+        let file = File::create(&log).unwrap();
+        file.set_len(400 << 20).unwrap();
+        assert!(!too_much(&dir));
+        assert_eq!(read_lossy(&log).len(), 16 << 20);
+        file.set_len(600 << 20).unwrap();
+        assert!(too_much(&dir));
+        drop(file);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

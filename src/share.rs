@@ -103,6 +103,8 @@ impl App {
             return Vec::new();
         };
         let names = list_tree(&project.root).into_iter().filter(|i| !i.is_dir && safe_path(&i.rel));
+        // A link in a downloaded project could show others a private file.
+        let names = names.filter(|i| stays_inside(&project.root, &project.root.join(&i.rel)));
         let small = |rel: &String| fs::metadata(project.root.join(rel)).is_ok_and(|m| m.len() <= collab::LARGEST_FILE as u64);
         names
             .map(|i| i.rel)
@@ -407,6 +409,9 @@ impl App {
             }
             // Unchanged files are not read again.
             if share.pictures.get(&path) == Some(&now) {
+                continue;
+            }
+            if !stays_inside(&share.root, &file) {
                 continue;
             }
             let Ok(bytes) = fs::read(&file) else {
