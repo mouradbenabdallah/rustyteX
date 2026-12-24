@@ -3,6 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -30,13 +31,17 @@ pub struct RenderedPage {
     pub rgba: Vec<u8>,
 }
 
-/// An open PDF.
+/// An open PDF, or the pages of several in one row.
+#[derive(Clone)]
 pub struct Document {
     pub bytes: Arc<Vec<u8>>,
     pub pages: Vec<PageInfo>,
     /// One number per page. It stays the same as long as the page looks the same.
     pub looks: Vec<u64>,
-    pdf: Arc<Pdf>,
+    /// The files that the pages are in.
+    pdfs: Vec<Arc<Pdf>>,
+    /// The file of every page, and its place there.
+    places: Vec<(usize, usize)>,
 }
 
 impl Document {
@@ -57,7 +62,25 @@ impl Document {
         }
         let mut known = HashMap::new();
         let looks = pdf.pages().iter().map(|p| look(p, &mut known)).collect();
-        Ok(Self { bytes, pages, looks, pdf: Arc::new(pdf) })
+        let places = (0..pages.len()).map(|page| (0, page)).collect();
+        Ok(Self { bytes, pages, looks, pdfs: vec![Arc::new(pdf)], places })
+    }
+
+    #[cfg(test)]
+    pub fn image(&self, page: usize, width: u32) -> Option<Vec<u8>> {
+        let (file, page) = *self.places.get(page)?;
+        Some(draw(self.pdfs[file].pages().get(page)?, &RenderCache::new(), width).data_as_u8_slice().to_vec())
+    }
+
+    /// This, but with the pages of another document in place of `old`. The bytes stay the same.
+    pub fn with_pages(&self, old: &Range<usize>, new: Document) -> Self {
+        let mut out = self.clone();
+        let before = out.pdfs.len();
+        out.pages.splice(old.clone(), new.pages);
+        out.looks.splice(old.clone(), new.looks);
+        out.places.splice(old.clone(), new.places.into_iter().map(|(pdf, page)| (pdf + before, page)));
+        out.pdfs.extend(new.pdfs);
+        out
     }
 }
 
@@ -209,9 +232,12 @@ impl Painter {
         let (send, done) = mpsc::channel();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 3);
         for _ in 0..threads {
-            let (shared, send, pdf, ctx) = (shared.clone(), send.clone(), document.pdf.clone(), ctx.clone());
+            let (shared, send, ctx) = (shared.clone(), send.clone(), ctx.clone());
+            let (pdfs, places) = (document.pdfs.clone(), document.places.clone());
             std::thread::spawn(move || {
-                let mut cache = RenderCache::new();
+                // Different files have different fonts under the same number.
+                let empty = || pdfs.iter().map(|_| RenderCache::new()).collect::<Vec<_>>();
+                let mut caches = empty();
                 let mut drawn = 0;
                 loop {
                     let mut work = lock(&shared.0);
@@ -228,15 +254,16 @@ impl Painter {
                     // The cache keeps letters in every size that was drawn, so empty it sometimes.
                     drawn += 1;
                     if drawn % 200 == 0 {
-                        cache = RenderCache::new();
+                        caches = empty();
                     }
                     // A page that hayro cannot handle must not stop the others.
                     let image = catch_unwind(AssertUnwindSafe(|| {
-                        let page = pdf.pages().get(key.0).ok_or("Page out of range.")?;
-                        picture(&draw(page, &cache, key.1))
+                        let (file, page) = *places.get(key.0).ok_or("Page out of range.")?;
+                        let page = pdfs[file].pages().get(page).ok_or("Page out of range.")?;
+                        picture(&draw(page, &caches[file], key.1))
                     }))
                     .unwrap_or_else(|_| {
-                        cache = RenderCache::new();
+                        caches = empty();
                         Err("The drawing failed.".into())
                     });
                     if send.send((key, image)).is_err() {

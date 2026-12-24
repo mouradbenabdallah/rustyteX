@@ -3,6 +3,7 @@
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chapters;
 mod collab;
 mod commands;
 mod compile;
@@ -11,6 +12,7 @@ mod format;
 mod git;
 mod help;
 mod highlight;
+mod kept;
 mod latex;
 mod math;
 mod pdf;
@@ -61,7 +63,7 @@ const NO_TEX_HELP: &str = if cfg!(windows) {
     "Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended"
 };
 
-const AUTOSAVE_DELAY: Duration = Duration::from_millis(900);
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(400);
 const RENDER_DEBOUNCE: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +74,16 @@ enum Zoom {
 
 /// What a compilation produced, what the user should know about it, and its PDF opened for the preview.
 type Compiled = (CompileResult, Vec<help::Problem>, Option<Result<Document, String>>);
+
+enum News {
+    /// Pages to show until the complete document is ready, and how long they took if they are of
+    /// the current text.
+    Pages(Document, Option<SyncTex>, Option<Duration>),
+    Done(Box<Compiled>),
+}
+
+/// While somebody writes without a break, the complete document is compiled at least so often.
+const COMPLETE_EVERY: Duration = Duration::from_secs(60);
 
 /// Page pictures that are not near the visible area are kept up to this many bytes.
 const PICTURE_MEMORY: usize = 64 << 20;
@@ -450,7 +462,11 @@ struct App {
     show_log: bool,
     log: String,
     errors: Vec<help::Problem>,
-    compile_rx: Option<Receiver<Compiled>>,
+    compile_rx: Option<Receiver<News>>,
+    /// The chapter is already shown, and only the rest is still being compiled.
+    drafted: Option<Duration>,
+    /// When the last complete document was ready.
+    completed: Instant,
     compile_started: Option<Instant>,
     /// Ends the running compilation.
     compile_stop: compile::Stop,
@@ -549,6 +565,8 @@ impl App {
             compile_started: None,
             compile_stop: Default::default(),
             compile_took: Duration::ZERO,
+            drafted: None,
+            completed: Instant::now(),
             outdated: false,
             stopped: false,
             compile_msg: "Ready".into(),
@@ -594,7 +612,7 @@ impl App {
             picture: None,
             pictures: Default::default(),
             small_pictures: visual::Images::small(),
-            build: Arc::new(std::sync::Mutex::new(compile::BuildFolder::new())),
+            build: Arc::new(std::sync::Mutex::new(if cfg!(test) { None } else { kept::start() }.map_or_else(compile::BuildFolder::new, compile::BuildFolder::lasting))),
             template_images: HashMap::new(),
             sync: None,
             recompile: false,
@@ -781,6 +799,7 @@ impl App {
         self.show_log = false;
         self.compile_stop.request();
         self.compile_rx = None;
+        self.drafted = None;
         self.compile_started = None;
         self.compile_msg = "Ready".into();
         self.cursor = (1, 1);
@@ -901,6 +920,9 @@ impl App {
     /// one that has just begun, and never two in a row, so there is a new PDF from time to time
     /// even if the user never stops typing.
     fn should_stop(&self) -> bool {
+        if self.drafted.is_some() {
+            return self.completed.elapsed() < COMPLETE_EVERY;
+        }
         let elapsed = self.compile_started.map_or(Duration::ZERO, |t| t.elapsed());
         self.quiet && !self.stopped && elapsed < self.compile_took / 2
     }
@@ -947,7 +969,8 @@ impl App {
             self.errors.clear();
             self.compile_msg = "Compiling…".into();
         }
-        self.stopped = self.compile_rx.is_some();
+        self.stopped = self.compile_rx.is_some() && self.drafted.is_none();
+        self.drafted = None;
         self.outdated = false;
         self.compile_stop.request();
         self.compile_stop = Default::default();
@@ -965,12 +988,34 @@ impl App {
             }
             folder.shared = shared;
             folder.partial = partial;
+            let show = |document, sync, took| {
+                let _ = tx.send(News::Pages(document, sync, took));
+                ctx2.request_repaint();
+            };
+            let began = Instant::now();
+            if let Some((document, sync)) = folder.open(&project_root, &root_file) {
+                show(document, Some(sync), None);
+            }
+            if let Some((document, sync)) = folder.draft(&project_root, &root_file, &texbin, &stop) {
+                show(document, Some(sync), Some(began.elapsed()));
+            }
+            let (early, ctx3) = (tx.clone(), ctx2.clone());
+            folder.early = Some(Box::new(move |pdf, sync| {
+                if let Ok(document) = Document::open(pdf) {
+                    let _ = early.send(News::Pages(document, sync, None));
+                    ctx3.request_repaint();
+                }
+            }));
+            let files = chapters::files(&project_root);
             let mut result = compile_in(&mut folder, &project_root, &root_file, &texbin, &stop);
             let ok = result.ok;
             let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
             let found = help::problems(&result.log, &project_root, &main);
             let document = result.pdf.take().map(Document::open);
-            let _ = tx.send((result, found, document));
+            if let (true, Some(Ok(document))) = (ok, &document) {
+                folder.remember(document.clone(), result.sync.as_ref(), files, result.elapsed_ms);
+            }
+            let _ = tx.send(News::Done(Box::new((result, found, document))));
             ctx2.request_repaint();
             if ok {
                 folder.prepare(&project_root, &root_file, &texbin, &stop);
@@ -982,7 +1027,16 @@ impl App {
 
     fn poll_compile(&mut self, ctx: &egui::Context) {
         let (res, found, document) = match self.compile_rx.as_ref().map(Receiver::try_recv) {
-            Some(Ok(result)) => result,
+            Some(Ok(News::Done(result))) => *result,
+            Some(Ok(News::Pages(document, sync, took))) => {
+                self.show_pdf(document, sync, ctx);
+                self.drafted = took;
+                if let Some(took) = took {
+                    self.compile_msg = format!("Compiled in {:.1} s", took.as_secs_f32());
+                }
+                ctx.request_repaint();
+                return;
+            }
             // The thread failed. Without an answer, the button would stay disabled for good.
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 let log = "rustyteX could not finish the compilation. Try again.".to_owned();
@@ -991,6 +1045,7 @@ impl App {
             _ => return,
         };
         self.compile_rx = None;
+        let drafted = self.drafted.take();
         self.compile_took = self.compile_started.take().map_or(Duration::ZERO, |t| t.elapsed());
         self.log = res.log.clone();
         self.packages.look(&self.log);
@@ -1000,7 +1055,12 @@ impl App {
             if had_errors && self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
                 self.show_log = false;
             }
-            self.compile_msg = format!("Compiled in {:.1} s", res.elapsed_ms as f32 / 1000.0);
+            let seconds = res.elapsed_ms as f32 / 1000.0;
+            self.compile_msg = match drafted {
+                Some(chapter) => format!("Compiled in {:.1} s (all pages: {seconds:.1} s)", chapter.as_secs_f32()),
+                None => format!("Compiled in {seconds:.1} s"),
+            };
+            self.completed = Instant::now();
             let shown = document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
             if let Err(e) = shown {
                 self.errors = vec![e.into()];
@@ -1180,6 +1240,10 @@ impl App {
     }
 
     fn export_pdf(&mut self) {
+        if self.drafted.is_some() {
+            self.toast("The rest of the document is still being compiled. Try again in a moment.", true);
+            return;
+        }
         let Some(pdf) = self.pdf.as_ref() else {
             self.toast("Compile first to produce a PDF.", true);
             return;
@@ -1544,9 +1608,9 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_active();
         save_config(&self.cfg);
-        // Leaves no program and no files behind.
+        // Leaves no program behind, and no files that are not used again.
         self.compile_stop.request();
-        self.build.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        drop(std::mem::replace(&mut *self.build.lock().unwrap_or_else(|e| e.into_inner()), compile::BuildFolder::new()));
     }
 }
 

@@ -8,6 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::chapters::{self, Base};
+use crate::kept::{self, Place, Row};
+use crate::pdf::Document;
+use crate::pictures::Pictures;
 use crate::preamble::Preamble;
 use crate::synctex::SyncTex;
 
@@ -248,9 +252,8 @@ pub fn program_in(folder: &Path) -> Option<String> {
 }
 
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
-/// are pictures. Returns what went wrong.
-fn write_pdf(texbin: &Path, project: &Path, folder: &mut BuildFolder, job: &str) -> Result<(), String> {
-    let out_dir = folder.path.clone();
+/// are pictures. Leaves out the first `from` pages. Returns what went wrong.
+fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures: Option<&mut Pictures>, from: usize) -> Result<(), String> {
     let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
     let run = |options: &[&str], pages: &Path| -> Result<(bool, String), String> {
@@ -271,9 +274,13 @@ fn write_pdf(texbin: &Path, project: &Path, folder: &mut BuildFolder, job: &str)
         Ok((code == Some(0) && !timed_out, text))
     };
     // The options that XeTeX uses, but with less effort for compressing text, which saves little.
-    let options = ["-q", "-E", "-z", "3"];
-    if !folder.plain_pictures {
-        let ready = fs::read(&pages).ok().and_then(|p| folder.pictures.replace(&p, project));
+    let range = format!("{}-", from + 1);
+    let mut options = vec!["-q", "-E", "-z", "3"];
+    if from > 0 {
+        options.extend(["-s", &range]);
+    }
+    if let Some(pictures) = pictures {
+        let ready = fs::read(&pages).ok().and_then(|p| pictures.replace(&p, project));
         let target = out_dir.join("__ready.xdv");
         // If this fails, something is wrong with the document or with our pictures: do it the usual way.
         if ready.is_some_and(|ready| fs::write(&target, ready).is_ok()) && run(&options, &target)?.0 {
@@ -304,6 +311,52 @@ fn fonts_in(report: &str) -> Vec<String> {
     fonts
 }
 
+/// BibTeX for Windows cannot open files with accents in their names. This makes a folder in which
+/// everything it needs has a simple name. Returns the folder, and the real names of the .bib files.
+fn plain_names(project: &Path, out_dir: &Path, job: &str) -> Option<(PathBuf, Vec<String>)> {
+    fn collect(out_dir: &Path, name: &str, depth: usize, lines: &mut Vec<String>) {
+        let aux = fs::read(out_dir.join(name)).unwrap_or_default();
+        for line in String::from_utf8_lossy(&aux).lines() {
+            match line.strip_prefix("\\@input{").and_then(|l| l.strip_suffix('}')) {
+                Some(inner) if depth < 5 => collect(out_dir, inner.trim_matches('"'), depth + 1, lines),
+                _ if ["\\citation{", "\\bibstyle{", "\\bibdata{"].iter().any(|c| line.starts_with(c)) => lines.push(line.to_owned()),
+                _ => {}
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    collect(out_dir, &format!("{job}.aux"), 0, &mut lines);
+    let folder = out_dir.with_extension("bibtex");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).ok()?;
+    let mut names = Vec::new();
+    let mut text = "\\relax\n".to_owned();
+    for line in &lines {
+        let Some(list) = line.strip_prefix("\\bibdata{").and_then(|l| l.strip_suffix('}')) else {
+            text += &format!("{line}\n");
+            continue;
+        };
+        let simple = list.split(',').map(|name| {
+            let name = name.trim().trim_matches('"');
+            let file = if name.ends_with(".bib") { name.to_owned() } else { format!("{name}.bib") };
+            // Others come with TeX, or are missing, which BibTeX will say.
+            if fs::copy(project.join(&file), folder.join(format!("b{}.bib", names.len()))).is_err() {
+                return name.to_owned();
+            }
+            names.push(file);
+            format!("b{}", names.len() - 1)
+        });
+        let simple: Vec<String> = simple.collect();
+        text += &format!("\\bibdata{{{}}}\n", simple.join(","));
+    }
+    for item in crate::project::list_tree(project).iter().filter(|i| i.rel.ends_with(".bst")) {
+        let name = Path::new(&item.rel).file_name()?;
+        let _ = fs::copy(project.join(&item.rel), folder.join(name));
+    }
+    fs::write(folder.join("b.aux"), text).ok()?;
+    Some((folder, names))
+}
+
 /// Runs BibTeX or Biber when the first pass shows that the document needs it.
 /// Returns the tool's output, or None if the document has no bibliography.
 fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, stop: &Stop) -> Option<String> {
@@ -327,11 +380,13 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, st
         return Some(format!("\nCould not run {tool}, because the document wrote the program {name}.\n"));
     }
     let log_path = out_dir.join("__bib.log");
+    let plain = (cfg!(windows) && tool == "bibtex").then(|| plain_names(project, out_dir, job)).flatten();
+    let (work, name) = plain.as_ref().map_or((out_dir, job), |(folder, _)| (folder.as_path(), "b"));
     let outcome = File::create(&log_path).and_then(|out| {
         let err = out.try_clone()?;
         let mut child = tex_command(&program, texbin)
-            .arg(job)
-            .current_dir(out_dir)
+            .arg(name)
+            .current_dir(work)
             .env("BIBINPUTS", &search)
             .env("BSTINPUTS", &search)
             .stdin(Stdio::null())
@@ -342,6 +397,14 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, st
     });
     let mut log = format!("\n--- {tool} ---\n");
     log.push_str(&read_lossy(&log_path));
+    if let Some((folder, names)) = &plain {
+        let _ = fs::copy(folder.join("b.bbl"), out_dir.join(format!("{job}.bbl")));
+        let _ = fs::copy(folder.join("b.blg"), out_dir.join(format!("{job}.blg")));
+        let _ = fs::remove_dir_all(folder);
+        for (i, name) in names.iter().enumerate().rev() {
+            log = log.replace(&format!("b{i}.bib"), name);
+        }
+    }
     match outcome {
         Ok((_, true)) => log.push_str(&format!("\n{tool} timed out.\n")),
         Ok(_) => {}
@@ -477,6 +540,8 @@ pub fn mirror_dirs(project: &Path, out_dir: &Path, rel: &Path, depth: usize) {
 /// its references and table of contents from last time and usually needs a single run.
 pub struct BuildFolder {
     path: PathBuf,
+    /// The document that the folder is for.
+    document: Option<(PathBuf, PathBuf)>,
     /// What the last successful compilation was made for.
     made_for: Option<(PathBuf, PathBuf)>,
     /// What the bibliography in the folder was made from.
@@ -492,7 +557,23 @@ pub struct BuildFolder {
     pub partial: bool,
     /// Lets XeTeX start after the preamble.
     preamble: Option<Preamble>,
+    /// The last complete document, for compiling only a chapter of it.
+    base: Option<Base>,
+    /// Drafts did not work for this document.
+    no_drafts: bool,
+    /// How often a draft failed that the complete document did not agree with.
+    failed_drafts: (bool, u32),
+    /// Where the folders of all documents are, if they are kept.
+    home: Option<PathBuf>,
+    place: Option<Place>,
+    /// Gets the pages of the first of several runs, which do not have all numbers yet.
+    pub early: Option<Early>,
 }
+
+pub type Early = Box<dyn FnOnce(Vec<u8>, Option<SyncTex>) + Send>;
+
+/// Next to the folder of the last compilation: what the last successful one made.
+const LAST: [&str; 3] = ["last.pdf", "last.synctex", "last.parts"];
 
 impl BuildFolder {
     pub fn new() -> Self {
@@ -502,12 +583,96 @@ impl BuildFolder {
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
-        Self { path, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None }
+        Self { path, document: None, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None, base: None, no_drafts: false, failed_drafts: (false, 0), home: None, place: None, early: None }
+    }
+
+    /// Keeps the results for the next start of the program.
+    pub fn lasting(home: PathBuf) -> Self {
+        let mut new = Self::new();
+        new.home = Some(home);
+        new
+    }
+
+    /// Goes to the folder of a document. Returns its pages from the last time.
+    pub fn open(&mut self, project: &Path, root: &Path) -> Option<(Document, SyncTex)> {
+        let document = Some((project.to_owned(), root.to_owned()));
+        if self.document == document {
+            return None;
+        }
+        let Some(home) = self.home.clone() else {
+            self.clear();
+            self.document = document;
+            return None;
+        };
+        // Everything about the document before is forgotten, but its files stay.
+        let mut new = Self::lasting(home);
+        (new.shared, new.partial, new.plain_pictures) = (self.shared, self.partial, self.plain_pictures);
+        new.early = self.early.take();
+        new.document = document;
+        // Before the new place is taken, which can be the same.
+        *self = new;
+        self.place = Place::of(self.home.as_ref()?, project, root);
+        let place = self.place.as_ref()?;
+        self.path = place.folder.join("out");
+        self.pictures = Pictures::new(self.path.with_extension("pictures"));
+        self.pictures.keep = true;
+        let rows = place.load(project, root);
+        if rows.as_ref().and_then(|rows| self.restore(rows, project)).is_none() {
+            // Nothing there, or something from another version.
+            self.clear();
+            let _ = fs::remove_dir_all(self.path.with_extension("pictures"));
+            return None;
+        }
+        self.made_for = self.document.clone();
+        self.base.as_ref().map(|b| (b.document.clone(), SyncTex::clone(&b.sync)))
+    }
+
+    fn save(&self) {
+        let (Some(place), Some((project, root))) = (&self.place, &self.made_for) else {
+            return;
+        };
+        let mut rows = self.pictures.rows();
+        if let Some(base) = &self.base {
+            rows.push(vec!["took".to_owned(), base.took.to_string()]);
+            for (file, stamp) in &base.files {
+                let [len, time] = kept::stamp(Some(*stamp));
+                rows.push(vec!["file".to_owned(), file.clone(), len, time]);
+            }
+        }
+        rows.extend(self.preamble.iter().flat_map(Preamble::rows));
+        place.save(project, root, rows);
+    }
+
+    fn restore(&mut self, rows: &[Row], project: &Path) -> Option<()> {
+        let mut files = chapters::Files::new();
+        let mut took = 0;
+        for row in rows {
+            match row.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["took", ms] => took = ms.parse().ok()?,
+                ["file", name, len, time] => {
+                    files.insert(name.to_owned(), kept::read_stamp(len, time)?);
+                }
+                ref row => self.pictures.restore(row),
+            }
+        }
+        self.preamble = Preamble::restore(rows, &self.preamble_folder());
+        let [pdf, sync, record] = LAST.map(|name| self.path.with_file_name(name));
+        let document = Document::open(fs::read(pdf).ok()?).ok()?;
+        let sync = SyncTex::parse(&String::from_utf8_lossy(&fs::read(sync).ok()?), project);
+        self.base = Some(Base { document, sync: Arc::new(sync), files, record: fs::read_to_string(record).ok(), took });
+        self.bibliography = fs::read(self.path.with_file_name("last.bib")).ok();
+        Some(())
     }
 
     pub fn clear(&mut self) {
+        if let Some(place) = &self.place {
+            place.forget();
+        }
         let _ = fs::remove_dir_all(&self.path);
         let _ = fs::remove_dir_all(self.preamble_folder());
+        let _ = fs::remove_dir_all(chapters::folder(&self.path));
+        self.base = None;
+        self.no_drafts = false;
         self.made_for = None;
         self.bibliography = None;
         self.preamble = None;
@@ -521,13 +686,91 @@ impl BuildFolder {
     pub fn prepare(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) {
         if self.made_for.as_ref().is_some_and(|(p, r)| p == project && r == root) {
             self.preamble = Preamble::prepare(self.preamble.take(), &self.preamble_folder(), &self.path, project, root, texbin, stop);
+            let usable = self.preamble.as_ref().is_some_and(|p| p.format(project, root, texbin).is_some());
+            if let Some(base) = self.base.as_mut().filter(|b| usable && b.record.is_none()) {
+                // The run that checked the saved preamble gave the same pages.
+                base.record = fs::read_to_string(self.path.with_extension("preamble").join(chapters::RECORD)).ok();
+                self.keep_record();
+            }
+            self.save();
         }
+    }
+
+    /// Keeps the pages of a complete compilation. `files` are from before it began.
+    pub fn remember(&mut self, document: Document, sync: Option<&SyncTex>, files: chapters::Files, took: u128) {
+        let record = fs::read_to_string(self.path.join(chapters::RECORD)).ok();
+        if self.failed_drafts.0 {
+            // The draft failed although there is no mistake. Twice is not by chance.
+            self.failed_drafts = (false, self.failed_drafts.1 + 1);
+            self.no_drafts |= self.failed_drafts.1 > 1;
+        }
+        self.base = sync.map(|sync| Base { document, sync: Arc::new(sync.clone()), files, record, took });
+        let (Some(_), Some(base), Some((_, root))) = (&self.place, &self.base, &self.made_for) else {
+            return;
+        };
+        if let Some(place) = &self.place {
+            place.forget();
+        }
+        let job = root.file_stem().unwrap_or_default().to_string_lossy();
+        let write = |name: &str, bytes: &[u8]| fs::write(self.path.with_file_name(name), bytes);
+        let written = write(LAST[0], &base.document.bytes)
+            .and_then(|()| fs::copy(self.path.join(format!("{job}.synctex")), self.path.with_file_name(LAST[1])))
+            .and_then(|_| write("last.bib", self.bibliography.as_deref().unwrap_or_default()));
+        self.keep_record();
+        if written.is_ok() {
+            self.save();
+        }
+    }
+
+    fn keep_record(&self) {
+        let record = self.base.as_ref().and_then(|b| b.record.as_ref()).filter(|_| self.place.is_some());
+        let path = self.path.with_file_name(LAST[2]);
+        let _ = match record {
+            Some(record) => fs::write(path, record),
+            None => fs::remove_file(path),
+        };
+    }
+
+    /// Compiles only the chapter that changed. None if that is not possible, or not worth it.
+    pub fn draft(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> Option<(Document, SyncTex)> {
+        const FAST: u128 = 500;
+        if self.no_drafts || self.made_for.as_ref() != Some(&(project.to_owned(), root.to_owned())) || program_in(project).is_some() {
+            return None;
+        }
+        let base = self.base.as_ref().filter(|b| b.took > FAST)?;
+        let plan = base.plan(&chapters::files(project))?;
+        let format = self.preamble.as_ref()?.format(project, root, texbin)?;
+        let folder = chapters::folder(&self.path);
+        fs::create_dir_all(&folder).ok()?;
+        mirror_dirs(project, &folder, Path::new(""), 0);
+        crate::preamble::copy_notes(&folder, &self.path)?;
+        fs::write(folder.join(chapters::DRAFT), &plan.code).ok()?;
+        let job = root.file_stem()?.to_string_lossy().into_owned();
+        let relative = PathBuf::from(root.strip_prefix(project).ok()?.to_string_lossy().replace('\\', "/"));
+        let how = How { format: Some(&format), shared: self.shared, partial: false };
+        let (code, _, _) = run_xelatex(texbin, project, &folder, &relative, &folder.join("__run.log"), &how, stop);
+        if code != Some(0) || stop.requested() {
+            self.failed_drafts.0 = !stop.requested();
+            return None;
+        }
+        self.failed_drafts.0 = false;
+        let Some(skipped) = plan.skipped(&fs::read_to_string(folder.join(chapters::RECORD)).ok()?) else {
+            // Something in the other chapters changes how this one looks.
+            self.no_drafts = true;
+            return None;
+        };
+        let pictures = (!self.plain_pictures).then_some(&mut self.pictures);
+        write_pdf(texbin, project, &folder, &job, pictures, skipped).ok()?;
+        let (pdf, sync) = result_files(&folder, &job, project)?;
+        Some(self.base.as_ref()?.with(&plan, Document::open(pdf).ok()?, sync, skipped))
     }
 }
 
 impl Drop for BuildFolder {
     fn drop(&mut self) {
-        self.clear();
+        if self.place.is_none() {
+            self.clear();
+        }
     }
 }
 
@@ -593,8 +836,10 @@ pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileRes
 pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> CompileResult {
     let started = Instant::now();
     let document = Some((project.to_owned(), root.to_owned()));
-    if folder.made_for != document {
-        folder.clear();
+    folder.open(project, root);
+    if let Some(place) = &folder.place {
+        // The notes change now. If the program ends before it is done, they are of no use.
+        place.forget();
     }
     let known = folder.made_for.is_some();
     let format = folder.preamble.as_ref().and_then(|p| p.format(project, root, texbin));
@@ -614,6 +859,10 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         folder.made_for = document;
     } else if folder.made_for.is_none() {
         folder.clear();
+    }
+    if !result.ok && folder.made_for.is_some() {
+        // The notes are the old ones again.
+        folder.save();
     }
     result.elapsed_ms = started.elapsed().as_millis();
     result
@@ -645,6 +894,7 @@ fn compile_once(
     mirror_dirs(project, out_dir, Path::new(""), 0);
     // Outside the folder's notes, because it changes in every run.
     let log_path = out_dir.join("__run.log");
+    let _ = fs::remove_file(out_dir.join(chapters::RECORD));
     let job = root_rel.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let bib_record = out_dir.join("__bib.log");
     let first = if known { notes(out_dir) } else { Notes::new() };
@@ -653,6 +903,7 @@ fn compile_once(
     let mut passes = 0;
     let mut last_log = String::new();
     let mut last_status = -1;
+    let mut early: Option<std::thread::JoinHandle<Pictures>> = None;
     let mut success = false;
     let mut bib_log = known.then(|| read_lossy(&bib_record)).filter(|l| !l.is_empty()).map(|l| format!("\n--- bibliography ---\n{l}"));
     for pass in 1..=MAX_PASSES {
@@ -684,6 +935,14 @@ fn compile_once(
         if !(changed || new_bibliography) {
             break;
         }
+        if let Some(show) = folder.early.take().filter(|_| !known && !stop.requested()) {
+            early = show_early(folder, texbin, project, &job, show);
+        }
+    }
+    folder.early = None;
+    if let Some(early) = early {
+        folder.pictures = early.join().unwrap_or_else(|_| Pictures::new(folder.path.with_extension("pictures")));
+        folder.pictures.keep = folder.place.is_some();
     }
     if stop.requested() {
         last_log.push_str("\nCompilation stopped.\n");
@@ -691,7 +950,8 @@ fn compile_once(
     }
     if success {
         let _ = fs::remove_file(out_dir.join(format!("{job}.pdf")));
-        if let Err(reason) = write_pdf(texbin, project, folder, &job) {
+        let pictures = (!folder.plain_pictures).then_some(&mut folder.pictures);
+        if let Err(reason) = write_pdf(texbin, project, out_dir, &job, pictures, 0) {
             last_log.push_str(&reason);
             last_status = -1;
             success = false;
@@ -699,7 +959,7 @@ fn compile_once(
     }
     // Pages that exist although something is wrong. They do not have the final references.
     let partial = !success && folder.partial && !stop.requested() && last_log.contains("Output written on");
-    let pages = (partial && write_pdf(texbin, project, folder, &job).is_ok()).then(|| result_files(out_dir, &job, project)).flatten();
+    let pages = (partial && write_pdf(texbin, project, out_dir, &job, (!folder.plain_pictures).then_some(&mut folder.pictures), 0).is_ok()).then(|| result_files(out_dir, &job, project)).flatten();
     if let Some(bib) = bib_log {
         last_log.push_str(&bib);
     }
@@ -721,6 +981,26 @@ fn compile_once(
         Some((pdf, sync)) => CompileResult { ok: true, status: 0, passes, log: last_log, pdf: Some(pdf), sync, elapsed_ms: 0 },
         None => fail(last_status, format!("{last_log}\n! The PDF could not be read.\n"), passes),
     }
+}
+
+/// Makes a PDF of the pages so far, while LaTeX goes on with the next run.
+fn show_early(folder: &mut BuildFolder, texbin: &Path, project: &Path, job: &str, show: Early) -> Option<std::thread::JoinHandle<Pictures>> {
+    let own = folder.path.with_extension("early");
+    fs::create_dir_all(&own).ok()?;
+    for kind in ["xdv", "synctex"] {
+        fs::copy(folder.path.join(format!("{job}.{kind}")), own.join(format!("{job}.{kind}"))).ok()?;
+    }
+    let (texbin, project, job, plain) = (texbin.to_owned(), project.to_owned(), job.to_owned(), folder.plain_pictures);
+    let mut pictures = std::mem::take(&mut folder.pictures);
+    Some(std::thread::spawn(move || {
+        if write_pdf(&texbin, &project, &own, &job, (!plain).then_some(&mut pictures), 0).is_ok() {
+            if let Some((pdf, sync)) = result_files(&own, &job, &project) {
+                show(pdf, sync);
+            }
+        }
+        let _ = fs::remove_dir_all(&own);
+        pictures
+    }))
 }
 
 /// The PDF, and what connects it to the source.
@@ -870,6 +1150,36 @@ mod tests {
         assert!(res.passes >= 2, "expected rerun for toc/refs, got {} passes", res.passes);
     }
 
+    /// Students keep their work in all kinds of folders.
+    #[test]
+    fn works_in_folders_with_unusual_names() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-names");
+        let mut failed = Vec::new();
+        for name in ["Mémoire été", "تقرير", "a & b", "l'étude (1)", "50% #1", "a~b_c", "x, y; z=1", "$x^{2}", "日本", "-dash", "a.b.c"] {
+            let dir = base.join(name);
+            fs::create_dir_all(dir.join("Chapitres été")).unwrap();
+            fs::create_dir_all(dir.join("mes images")).unwrap();
+            image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 30, 30, 120])).save(dir.join("mes images/schéma 1.png")).unwrap();
+            fs::write(dir.join("Chapitres été/début.tex"), "\\section{One}\\cite{k}\n").unwrap();
+            fs::write(dir.join("réfs.bib"), "@book{k, title={T}, author={A B}, year=2000, publisher={P}}").unwrap();
+            let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\tableofcontents\n\\include{Chapitres été/début}\n\\includegraphics{mes images/schéma 1.png}\n\\bibliographystyle{plain}\\bibliography{réfs}\n\\end{document}\n";
+            let main = dir.join("Rapport final é.tex");
+            fs::write(&main, text).unwrap();
+            let mut folder = BuildFolder::new();
+            let result = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+            let found = crate::help::problems(&result.log, &dir, "Rapport final é.tex");
+            if !result.ok || !found.is_empty() || folder.pictures.ready() != 1 {
+                let log: Vec<&str> = result.log.lines().filter(|l| l.contains("rror") || l.contains("arning") || l.starts_with('!')).take(4).collect();
+                failed.push(format!("{name}: ok {}, {} pictures, {found:?}\n{log:#?}", result.ok, folder.pictures.ready()));
+            }
+        }
+        let _ = fs::remove_dir_all(base);
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
     #[test]
     fn shows_the_pages_around_a_mistake() {
         let Some(texbin) = find_texbin() else {
@@ -972,6 +1282,246 @@ mod tests {
                 let format = folder.preamble.as_ref().and_then(|p| p.format(&dir, &main, &texbin));
                 println!("preparing: {:?}, usable {}", start.elapsed(), format.is_some());
             }
+        }
+    }
+
+    /// Pages of a document as they look, for comparing.
+    fn drawn(document: &Document) -> Vec<Vec<u8>> {
+        (0..document.pages.len()).map(|page| document.image(page, 300).unwrap()).collect()
+    }
+
+    fn long_report() -> Vec<(String, String)> {
+        let words = "Some words that fill the lines of a page in this report. ".repeat(12);
+        let mut main = "\\documentclass{report}\n\\usepackage{fancyhdr,graphicx,amsmath}\n\\usepackage[colorlinks]{hyperref}\n\\pagestyle{fancy}\n\\begin{document}\n\
+            \\pagenumbering{roman}\n\\input{front}\n\\tableofcontents\n\\clearpage\n\\pagenumbering{arabic}\n\\input{words}\n".to_owned();
+        let mut files = vec![
+            ("front.tex".to_owned(), "\\chapter*{Thanks}\nTo all.\n\\clearpage\n".to_owned()),
+            ("words.tex".to_owned(), "\\newcommand{\\app}{The App}\n".to_owned()),
+            ("part 3/deep.tex".to_owned(), "\\section{Deep}\nA nested file.\n".to_owned()),
+        ];
+        for i in 1..=7 {
+            let mut text = format!("\\chapter{{Number {i}}}\\label{{c{i}}}\n");
+            for k in 0..(i % 3 + 2) {
+                text += &format!("\\section{{Part {k}}}\n\\app{{}} says: {words}\\footnote{{A note.}}\n\n{words}\nSee chapter~\\ref{{c{}}}.\n\\begin{{equation}}a^{k}=b\\end{{equation}}\n{words}\n\n{words}{words}\n\\begin{{figure}}[t]\\rule{{3cm}}{{2cm}}\\caption{{Black}}\\end{{figure}}\n", 8 - i);
+            }
+            if i == 3 {
+                text += "\\input{part 3/deep}\n";
+            }
+            files.push((format!("c{i}.tex"), text));
+            main += &if i == 5 { format!("\\include{{c{i}}}\n") } else { format!("\\input{{c{i}}}\n") };
+        }
+        // This one continues on the last page of chapter 7.
+        files.push(("end.tex".to_owned(), "\\section{The end}\nLast words.\n\nReally.\n".to_owned()));
+        main += "\\input{end}\n\\end{document}\n";
+        files.push(("main.tex".to_owned(), main));
+        files
+    }
+
+    /// Compiles, and keeps what is needed for drafts.
+    fn complete(folder: &mut BuildFolder, dir: &Path, texbin: &Path) -> Document {
+        let files = chapters::files(dir);
+        let result = compile_in(folder, dir, &dir.join("main.tex"), texbin, &Stop::default());
+        assert!(result.ok, "{}", result.log);
+        let document = Document::open(result.pdf.unwrap()).unwrap();
+        folder.remember(document.clone(), result.sync.as_ref(), files, 9999);
+        document
+    }
+
+    #[test]
+    fn a_chapter_alone_looks_like_in_the_document() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-chapters");
+        fs::create_dir_all(dir.join("part 3")).unwrap();
+        for (name, text) in long_report() {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), BuildFolder::new());
+        let edit = |name: &str, old: &str, new: &str| {
+            let text = fs::read_to_string(dir.join(name)).unwrap();
+            assert!(text.contains(old));
+            fs::write(dir.join(name), text.replacen(old, new, 1)).unwrap();
+        };
+        let before = complete(&mut folder, &dir, &texbin).pages.len();
+        // Nothing to start from yet.
+        edit("c1.tex", "Some words", "Other words");
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_none());
+        complete(&mut folder, &dir, &texbin);
+        folder.prepare(&dir, &main, &texbin, &stop);
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_none(), "nothing changed");
+        for name in ["c1.tex", "c3.tex", "part 3/deep.tex", "c5.tex", "c6.tex", "end.tex"] {
+            let old = if name.starts_with('c') { "Some words" } else if name == "end.tex" { "Last" } else { "nested" };
+            edit(name, old, "Changed");
+            let (draft, sync) = folder.draft(&dir, &main, &texbin, &stop).unwrap_or_else(|| panic!("no draft of {name}"));
+            let document = complete(&mut folder, &dir, &texbin);
+            let (a, b) = (drawn(&draft), drawn(&document));
+            assert_eq!(a.len(), b.len(), "{name}");
+            let different: Vec<usize> = (0..a.len()).filter(|i| a[*i] != b[*i]).collect();
+            assert!(different.is_empty(), "{name}: pages {different:?} of {}", a.len());
+            // Clicking leads to the same places.
+            let real = &folder.base.as_ref().unwrap().sync;
+            for line in [2, 3, 4] {
+                assert_eq!(sync.place_of(name, line), real.place_of(name, line), "{name}");
+            }
+            let page = sync.place_of("c7.tex", 3).unwrap();
+            assert_eq!(Some(page), real.place_of("c7.tex", 3));
+        }
+        // One page more. The pages after it move, and get their numbers with the complete document.
+        edit("c2.tex", "Some", "\\clearpage Some");
+        let (draft, _) = folder.draft(&dir, &main, &texbin, &stop).unwrap();
+        assert_eq!((draft.pages.len(), complete(&mut folder, &dir, &texbin).pages.len()), (before + 1, before + 1));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chapters_that_need_each_other_are_compiled_together() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-together");
+        fs::create_dir_all(dir.join("part 3")).unwrap();
+        for (name, text) in long_report() {
+            // The second chapter changes how all later ones look.
+            let text = if name == "c2.tex" { format!("{text}\\appendix\n\\newcommand{{\\late}}{{Later}}\n") } else { text };
+            let text = if name == "c4.tex" { format!("{text}\\late\n") } else { text };
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), BuildFolder::new());
+        complete(&mut folder, &dir, &texbin);
+        folder.prepare(&dir, &main, &texbin, &stop);
+        let change = |name: &str, more: &str| {
+            let text = fs::read_to_string(dir.join(name)).unwrap();
+            fs::write(dir.join(name), text + more).unwrap();
+        };
+        change("c1.tex", "More.\n");
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_some());
+        // A mistake is explained by the complete run.
+        change("c1.tex", "\\unknown\n");
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_none());
+        let text = fs::read_to_string(dir.join("c1.tex")).unwrap();
+        fs::write(dir.join("c1.tex"), text.replace("\\unknown", "")).unwrap();
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_some());
+        complete(&mut folder, &dir, &texbin);
+        // The definition is missing here, and the numbers would be wrong.
+        for _ in 0..2 {
+            change("c4.tex", "More.\n");
+            assert!(folder.draft(&dir, &main, &texbin, &stop).is_none());
+            complete(&mut folder, &dir, &texbin);
+        }
+        assert!(folder.no_drafts);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_document_opens_with_its_pages() {
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-lasting");
+        let (dir, home) = (base.join("Mémoire"), base.join("builds"));
+        fs::create_dir_all(dir.join("part 3")).unwrap();
+        for (name, text) in long_report() {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 30, 30, 120])).save(dir.join("a.png")).unwrap();
+        let first = fs::read_to_string(dir.join("c1.tex")).unwrap() + "\\includegraphics{a.png}\n";
+        fs::write(dir.join("c1.tex"), &first).unwrap();
+        let (main, stop) = (dir.join("main.tex"), Stop::default());
+        let start = || {
+            let mut folder = BuildFolder::lasting(home.clone());
+            let pages = folder.open(&dir, &main);
+            (folder, pages)
+        };
+        let (mut folder, pages) = start();
+        assert!(pages.is_none());
+        // The first pages come before all runs are done.
+        let (send, early) = std::sync::mpsc::channel();
+        folder.early = Some(Box::new(move |pdf, _| send.send(pdf).unwrap()));
+        let document = complete(&mut folder, &dir, &texbin);
+        assert!(Document::open(early.try_recv().unwrap()).unwrap().pages.len() + 1 >= document.pages.len());
+        folder.prepare(&dir, &main, &texbin, &stop);
+        assert_eq!(folder.pictures.ready(), 1);
+        drop(folder);
+
+        // The program starts again.
+        let (mut folder, pages) = start();
+        assert_eq!(drawn(&pages.unwrap().0), drawn(&document));
+        assert_eq!(folder.pictures.ready(), 1);
+        fs::write(dir.join("c1.tex"), first.replacen("Some", "New", 1)).unwrap();
+        assert!(folder.draft(&dir, &main, &texbin, &stop).is_some());
+        let result = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+        assert!(result.ok && result.passes == 1, "{} runs", result.passes);
+        // Another window, or a document that was compiled with a mistake last.
+        assert!(start().1.is_none());
+        fs::write(dir.join("c1.tex"), "\\unknown").unwrap();
+        folder.partial = true;
+        assert!(!compile_in(&mut folder, &dir, &main, &texbin, &stop).ok);
+        drop(folder);
+        assert_eq!(drawn(&start().1.unwrap().0), drawn(&document));
+
+        // The program ended in the middle of a run.
+        let (folder, _) = start();
+        folder.place.as_ref().unwrap().forget();
+        drop(folder);
+        let (mut folder, pages) = start();
+        assert!(pages.is_none());
+        fs::write(dir.join("c1.tex"), &first).unwrap();
+        assert!(compile_in(&mut folder, &dir, &main, &texbin, &stop).passes > 1);
+        // Another document in the same window.
+        fs::write(dir.join("other.tex"), "\\documentclass{article}\n\\begin{document}x\\end{document}").unwrap();
+        assert!(compile_in(&mut folder, &dir, &dir.join("other.tex"), &texbin, &stop).ok);
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 2);
+        drop(folder);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[ignore]
+    fn times_a_chapter() {
+        let (Some(dir), Some(texbin)) = (std::env::var_os("RUSTYTEX_DOCUMENT").map(PathBuf::from), find_texbin()) else {
+            return;
+        };
+        let files: Vec<String> = std::env::var("RUSTYTEX_FILES").unwrap().split(',').map(str::to_owned).collect();
+        let (main, stop, mut folder) = (dir.join("main.tex"), Stop::default(), BuildFolder::new());
+        let full = |folder: &mut BuildFolder| {
+            let before = chapters::files(&dir);
+            let result = compile_in(folder, &dir, &main, &texbin, &stop);
+            let start = Instant::now();
+            let document = Document::open(result.pdf.unwrap()).unwrap();
+            println!("complete: {} ms, {} runs, reading {:?}", result.elapsed_ms, result.passes, start.elapsed());
+            folder.remember(document.clone(), result.sync.as_ref(), before, result.elapsed_ms);
+            document
+        };
+        full(&mut folder);
+        folder.prepare(&dir, &main, &texbin, &stop);
+        println!("prepared: {:?}", folder.preamble.as_ref().map(|p| p.reason.lines().take(5).collect::<String>()));
+        for file in files {
+            let path = dir.join(&file);
+            let text = fs::read_to_string(&path).unwrap();
+            let changed = text.replacen(". ", " again. ", 1);
+            assert_ne!(changed, text);
+            fs::write(&path, changed).unwrap();
+            let start = Instant::now();
+            let plan = folder.base.as_ref().unwrap().plan(&chapters::files(&dir)).map(|p| p.pages);
+            let draft = folder.draft(&dir, &main, &texbin, &stop);
+            println!("{file}: {:?}, pages {plan:?}", start.elapsed());
+            let complete = full(&mut folder);
+            fs::write(&path, text).unwrap();
+            match draft {
+                Some((draft, _)) => {
+                    if let Some(to) = std::env::var_os("RUSTYTEX_KEEP") {
+                        let _ = fs::copy(chapters::folder(&folder.path).join("main.pdf"), Path::new(&to).join("draft.pdf"));
+                        let _ = fs::copy(folder.path.join("main.pdf"), Path::new(&to).join("full.pdf"));
+                    }
+                    let pages = plan.clone().unwrap().start.saturating_sub(1)..plan.unwrap().end + 1;
+                    let image = |d: &Document, page| (page < d.pages.len()).then(|| d.image(page, 200).unwrap());
+                    let different: Vec<usize> = pages.filter(|i| image(&draft, *i) != image(&complete, *i)).collect();
+                    println!("  {} and {} pages, different: {different:?}", draft.pages.len(), complete.pages.len());
+                }
+                None => println!("  no draft {}", folder.no_drafts),
+            }
+            full(&mut folder);
         }
     }
 

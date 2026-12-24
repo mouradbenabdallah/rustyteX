@@ -1,6 +1,7 @@
 // Reads SyncTeX data, which links places in the PDF to lines in the source files.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 
 /// SyncTeX positions are in scaled points; the preview uses PDF points.
@@ -34,6 +35,7 @@ impl Area {
 }
 
 /// A printed line of text.
+#[derive(Clone)]
 struct Row {
     page: usize,
     area: Area,
@@ -41,7 +43,7 @@ struct Row {
     pieces: Vec<(u32, usize, f32)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SyncTex {
     /// Project-relative names of the source files, by SyncTeX number.
     files: HashMap<u32, String>,
@@ -126,6 +128,31 @@ impl SyncTex {
             row.pieces.retain(|(file, _, _)| files.contains_key(file));
         }
         out.rows.retain(|row| !row.pieces.is_empty());
+        out
+    }
+
+    /// On how many different lines of these files the text of a page is.
+    pub fn lines_on(&self, page: usize, is_one: impl Fn(&str) -> bool) -> usize {
+        let pieces = self.rows.iter().filter(|r| r.page == page).flat_map(|r| &r.pieces);
+        let lines = pieces.filter(|(n, ..)| self.files.get(n).is_some_and(|f| is_one(f))).map(|(n, line, _)| (n, line));
+        lines.collect::<std::collections::HashSet<_>>().len()
+    }
+
+    /// This, but with other pages in place of `old`: `count` pages of `new`, after its first `skipped`.
+    pub fn with_pages(&self, old: &Range<usize>, new: SyncTex, skipped: usize, count: usize) -> Self {
+        let mut out = Self { files: self.files.clone(), rows: Vec::new() };
+        for row in self.rows.iter().filter(|r| !old.contains(&r.page)) {
+            let page = if row.page < old.start { row.page } else { row.page - old.len() + count };
+            out.rows.push(Row { page, ..row.clone() });
+        }
+        // The same file can have another number in the draft.
+        let after = self.files.keys().max().map_or(0, |n| n + 1);
+        out.files.extend(new.files.into_iter().map(|(n, file)| (n + after, file)));
+        for mut row in new.rows.into_iter().filter(|r| (skipped..skipped + count).contains(&r.page)) {
+            row.page = row.page - skipped + old.start;
+            row.pieces.iter_mut().for_each(|p| p.0 += after);
+            out.rows.push(row);
+        }
         out
     }
 

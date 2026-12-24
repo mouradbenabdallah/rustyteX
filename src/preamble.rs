@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::chapters::{RECORDER, START};
+use crate::kept::{self, Row};
 use crate::compile::{How, mirror_dirs, notes, personal_tree, run_tex, run_xelatex, tex_command, xelatex_name, Stop};
 
 /// The names of our own files next to the saved state.
@@ -38,12 +40,13 @@ const AFTER: &str = r"
 \def\do#1{\global\expandafter\let\csname TU/lmr/m/n/#1\endcsname\relax}\rustytex@sizes
 \global\expandafter\let\csname TU/lmr/m/n\endcsname\rustytex@shape
 @PICTURES@
+@RECORDER@
 \begingroup\catcode`\%=14 \catcode`\^^M=12 %
 \gdef\rustytex@skip{\selectfont\begingroup\catcode`\\=12 \catcode`\{=12 \catcode`\}=12 \catcode`\%=12 \catcode`\#=12 %
 \catcode`\^=12 \catcode`\~=12 \catcode`\$=12 \catcode`\&=12 \catcode`\_=12 \catcode`\^^L=12 \catcode13=12 \rustytex@line}%
 \gdef\rustytex@line#1^^M{\ifnum\inputlineno<@LINES@ \expandafter\rustytex@line\else\endgroup\rustytex@specials\fi}%
 \endgroup
-\everyjob\expandafter{\the\everyjob\rustytex@skip}
+\everyjob\expandafter{\the\everyjob @START@\rustytex@skip}
 \makeatother
 \dump
 ";
@@ -108,6 +111,30 @@ fn key(project: &Path, root: &Path, texbin: &Path) -> Option<String> {
 }
 
 impl Preamble {
+    /// Only a state that works is worth keeping.
+    pub fn rows(&self) -> Vec<Row> {
+        if self.state != State::Usable {
+            return Vec::new();
+        }
+        let mut rows = vec![vec!["preamble".to_owned(), self.key.clone()]];
+        for (path, stamp) in &self.files {
+            let [len, time] = kept::stamp(stamp.map(|(len, time)| (len, Some(time))));
+            rows.push(vec!["read".to_owned(), kept::name(path), len, time]);
+        }
+        rows
+    }
+
+    /// Reads what `rows` wrote.
+    pub fn restore(rows: &[Row], folder: &Path) -> Option<Self> {
+        let key = rows.iter().find(|r| r[0] == "preamble")?.get(1)?.clone();
+        let mut files = Vec::new();
+        for row in rows.iter().filter(|r| r[0] == "read") {
+            let [_, path, len, time] = &row[..] else { return None };
+            files.push((path.into(), kept::read_stamp(len, time).and_then(|(len, time)| Some((len, time?)))));
+        }
+        Some(Self { folder: folder.to_owned(), key, files, state: State::Usable, reason: String::new() })
+    }
+
     fn fits(&self, key: &str) -> bool {
         self.key == key && self.files.iter().all(|(path, old)| stamp(path) == *old)
     }
@@ -154,7 +181,7 @@ impl Preamble {
 }
 
 /// Copies the notes of the last run, which the next one would read.
-fn copy_notes(folder: &Path, built: &Path) -> Option<()> {
+pub fn copy_notes(folder: &Path, built: &Path) -> Option<()> {
     for (path, bytes) in notes(built) {
         fs::write(folder.join(path.strip_prefix(built).ok()?), bytes).ok()?;
     }
@@ -184,7 +211,8 @@ fn make(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path,
     let _ = run(&["-no-pdf"], &["rustytex-measure.tex"]);
     let measures = fs::read_to_string(folder.join("rustytex-measures.tex")).map_err(failed)?;
     let own_sizes = crate::project::list_tree(project).iter().any(|i| i.rel.to_ascii_lowercase().ends_with(".bb"));
-    let after = AFTER.replace("@LINES@", &lines.to_string()).replace("@PICTURES@", if own_sizes { "" } else { PICTURES });
+    let after = AFTER.replace("@LINES@", &lines.to_string()).replace("@PICTURES@", if own_sizes { "" } else { PICTURES })
+        .replace("@RECORDER@", RECORDER).replace("@START@", START);
     let before = format!("\\makeatletter {measures}{BEFORE}").replace(['\r', '\n'], " ");
     fs::write(folder.join("rustytex-preamble.tex"), format!("{before}{preamble}{after}")).map_err(failed)?;
     if !run(&["-ini", &format!("-jobname={job}")], &["&xelatex", "rustytex-preamble.tex"]) {

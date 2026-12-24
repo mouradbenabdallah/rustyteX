@@ -10,22 +10,56 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use crate::kept::{self, Row};
 use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 
 type Version = (u64, SystemTime);
 
 /// Pictures that are ready, in a folder of their own.
+#[derive(Default)]
 pub struct Pictures {
     folder: PathBuf,
     /// The version of each picture, and its ready form if it has one.
     known: HashMap<PathBuf, (Version, Option<PathBuf>)>,
     count: usize,
+    /// Leave the folder for the next start of the program.
+    pub keep: bool,
 }
 
 impl Pictures {
+    /// Pictures that are ready.
+    #[cfg(test)]
+    pub fn ready(&self) -> usize {
+        self.known.values().filter(|(_, ready)| ready.is_some()).count()
+    }
+
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder, known: HashMap::new(), count: 0 }
+        Self { folder, known: HashMap::new(), count: 0, keep: false }
+    }
+
+    pub fn rows(&self) -> Vec<Row> {
+        let row = |(path, ((len, time), ready)): (&PathBuf, &(Version, Option<PathBuf>))| {
+            let [len, time] = kept::stamp(Some((*len, Some(*time))));
+            vec!["picture".to_owned(), kept::name(path), len, time, ready.as_ref().map(|r| kept::name(r)).unwrap_or_default()]
+        };
+        let mut rows: Vec<Row> = self.known.iter().map(row).collect();
+        rows.push(vec!["pictures".to_owned(), self.count.to_string()]);
+        rows
+    }
+
+    /// Reads what `rows` wrote.
+    pub fn restore(&mut self, row: &[&str]) {
+        match row {
+            ["pictures", count] => self.count = count.parse().unwrap_or(0),
+            ["picture", path, len, time, ready] => {
+                let ready = Some(PathBuf::from(ready)).filter(|r| r.is_file());
+                if let (Some((len, Some(time))), true) = (kept::read_stamp(len, time), ready.is_some()) {
+                    self.known.insert(path.into(), ((len, time), ready));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Points the pages to pictures that are ready. None if there is nothing to change.
@@ -97,7 +131,9 @@ impl Pictures {
 
 impl Drop for Pictures {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.folder);
+        if !self.keep && !self.folder.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
     }
 }
 
@@ -551,7 +587,7 @@ mod tests {
         let mut folder = BuildFolder::new();
         let fast = compile_in(&mut folder, &dir, &main, &texbin, &Default::default());
         assert!(fast.ok, "{}", fast.log);
-        assert!(folder.pictures.known.values().filter(|(_, ready)| ready.is_some()).count() >= files.len(), "{:?}", folder.pictures.known);
+        assert!(folder.pictures.ready() >= files.len(), "{:?}", folder.pictures.known);
         assert!(!fast.log.contains("again without"), "{}", fast.log);
         folder.plain_pictures = true;
         let plain = compile_in(&mut folder, &dir, &main, &texbin, &Default::default());

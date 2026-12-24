@@ -1463,6 +1463,38 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_is_shown_before_the_rest() {
+        let (dir, mut ui) = open_app("chapter-first");
+        let document = |texts: &[&str]| crate::pdf::Document::open(crate::pdf::tests::sample(texts, "ABCDEF")).unwrap();
+        let (send, receive) = mpsc::channel();
+        let app = ui.state_mut();
+        app.compile_rx = Some(receive);
+        app.quiet = true;
+        app.stopped = true;
+        app.compile_took = Duration::from_secs(1);
+        app.compile_started = Some(Instant::now() - Duration::from_secs(5));
+        assert!(!app.should_stop());
+        send.send(News::Pages(document(&["old", "new"]), None, Some(Duration::from_millis(400)))).unwrap();
+        ui.run_steps(2);
+        let app = ui.state_mut();
+        assert_eq!(app.pdf.as_ref().unwrap().pages.len(), 2);
+        // Newer text does not have to wait for the rest, but the rest gets its turn in the end.
+        assert!(app.compile_rx.is_some() && app.should_stop());
+        app.completed = Instant::now() - COMPLETE_EVERY;
+        assert!(!app.should_stop());
+        // An incomplete document cannot be saved.
+        app.export_pdf();
+        assert!(app.toast.take().unwrap().0.contains("still being compiled"));
+        let result = CompileResult { ok: true, status: 0, passes: 1, log: String::new(), pdf: None, sync: None, elapsed_ms: 3500 };
+        send.send(News::Done(Box::new((result, Vec::new(), Some(Ok(document(&["old", "new", "more"]))))))).unwrap();
+        ui.run_steps(2);
+        let app = ui.state();
+        assert_eq!((app.pdf.as_ref().unwrap().pages.len(), app.compile_msg.as_str()), (3, "Compiled in 0.4 s (all pages: 3.5 s)"));
+        assert!(app.compile_rx.is_none() && app.drafted.is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn app_rests_when_nothing_happens() {
         let (dir, mut ui) = open_app("idle");
         let delay = |ui: &Harness<App>| ui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
