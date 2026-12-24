@@ -5,6 +5,7 @@ use std::ops::Range;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::FontId;
 
+use crate::math::ENVIRONMENTS;
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,7 +52,16 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                 let letters = bytes[i..].iter().take_while(|b| b.is_ascii_alphabetic() || **b == b'@').count();
                 if letters > 0 {
                     named = NAMED.contains(&&text[i..i + letters]).then_some(false);
+                    let name = &text[i..i + letters];
                     i += letters;
+                    let environment = text[i..].strip_prefix('{').and_then(|t| t.split_once('}')).map_or("", |(n, _)| n);
+                    if ENVIRONMENTS.contains(&environment.trim_end_matches('*')) {
+                        math = match name {
+                            "begin" => true,
+                            "end" => false,
+                            _ => math,
+                        };
+                    }
                 } else if let Some(c) = text[i..].chars().next() {
                     match c {
                         '[' | '(' => math = true,

@@ -1069,7 +1069,7 @@ mod tests {
         assert!(buffer(&ui).contains("\\item see \\ref{sec:first}\n"), "{}", buffer(&ui));
         ui.key_press(Key::Enter);
         ui.run_steps(4);
-        assert!(buffer(&ui).contains("{sec:first\n}") || buffer(&ui).contains("{sec:first}\n\n"), "Enter should work normally again");
+        assert!(buffer(&ui).contains("{sec:first\n}") || buffer(&ui).contains("{sec:first}\n  \\item "), "Enter should work normally again");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1487,6 +1487,46 @@ mod tests {
         fs::write(dir.join("main.tex"), "again").unwrap();
         ui.state_mut().reload_from_disk();
         assert_eq!(source(&ui), "typing");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn visual_editor_edits_the_same_text() {
+        let (dir, mut ui) = open_document("visual", "world");
+        let text = "\\documentclass{article}\n\\begin{document}\n\\section{Été}\nHello \\textbf{big} world\n\\begin{itemize}\n  \\item one\n\\end{itemize}\n\
+            \\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{document}\n";
+        ui.state_mut().project.as_mut().unwrap().buffer = text.into();
+        ui.state_mut().text_changed();
+        ui.get_by_label("Visual editor").click();
+        ui.run_steps(30);
+        assert!(ui.state().cfg.visual);
+        let caret = |ui: &mut Harness<App>, find: &str| {
+            let text = source(ui);
+            let at = text[..text.find(find).unwrap()].chars().count() + find.chars().count();
+            ui.state_mut().goto = Some(editor::Goto::Range(at..at, true));
+            ui.run_steps(5);
+        };
+        // Typing changes the source, and Enter continues the list.
+        caret(&mut ui, "world");
+        ui.event(Event::Text(" again".into()));
+        ui.run_steps(5);
+        assert!(source(&ui).contains("\\textbf{big} world again\n"));
+        caret(&mut ui, "one");
+        ui.key_press(Key::Enter);
+        ui.run_steps(5);
+        ui.event(Event::Text("two".into()));
+        ui.run_steps(5);
+        assert!(source(&ui).contains("  \\item one\n  \\item two\n\\end{itemize}"), "{}", source(&ui));
+        // Going through the whole text with the arrow keys shows and hides markup without trouble.
+        caret(&mut ui, "document");
+        for _ in 0..source(&ui).chars().count() {
+            ui.key_press(Key::ArrowRight);
+            ui.run_steps(1);
+        }
+        assert_eq!(ui.state().caret, source(&ui).chars().count());
+        ui.get_by_label("Visual editor").click();
+        ui.run_steps(5);
+        assert!(!ui.state().cfg.visual);
         let _ = fs::remove_dir_all(dir);
     }
 

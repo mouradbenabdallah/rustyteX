@@ -61,6 +61,7 @@ impl App {
                 let name = if verb.is_empty() { name.to_string() } else { name.to_lowercase() };
                 add(&format!("{verb}{name}"), shortcut, TopAction::Tool(*tool));
             }
+            add(if self.cfg.visual { "Use code editor" } else { "Use visual editor" }, "", TopAction::ToggleVisual);
             add("Export PDF", "Ctrl+E", TopAction::ExportPdf);
             add("Export project as ZIP", "", TopAction::ExportZip);
             add("Sync with GitHub", "", TopAction::Git);

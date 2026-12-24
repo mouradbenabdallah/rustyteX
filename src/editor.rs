@@ -13,13 +13,15 @@ use eframe::egui::{
 use super::*;
 use crate::theme::{icon, icon_button, icon_font, semibold, Palette, ACCENT};
 use crate::view::{ease_out, menu_item, BAR_HEIGHT};
-use crate::{highlight, latex, search};
+use crate::{format, highlight, latex, search, visual};
 
 /// Rows shown in the completion list.
 const VISIBLE_SUGGESTIONS: usize = 8;
 const SUGGESTION_HEIGHT: f32 = 25.0;
 /// Widest line of text in focus mode.
 const FOCUS_WIDTH: f32 = 860.0;
+/// Widest line of text in the visual editor.
+const VISUAL_WIDTH: f32 = 780.0;
 
 pub struct Tab {
     pub rel: String,
@@ -533,6 +535,21 @@ impl App {
         }
     }
 
+    /// Enter in a list item starts the next one.
+    fn continue_list(&mut self, ui: &egui::Ui, id: Id) {
+        let enter = ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none());
+        if !enter || !ui.memory(|m| m.has_focus(id)) || self.selection.as_ref().is_none_or(|s| !s.is_empty()) {
+            return;
+        }
+        let Some(project) = self.project.as_ref().filter(|p| p.active.as_deref().is_some_and(is_tex)) else {
+            return;
+        };
+        if let Some(edit) = format::next_item(&project.buffer, byte_at(&project.buffer, self.caret)) {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            self.apply(edit, &[]);
+        }
+    }
+
     fn accept_completion(&mut self, ctx: &egui::Context, id: Id) {
         let (Some(completion), Some(project)) = (self.completion.take(), self.project.as_mut()) else {
             return;
@@ -654,6 +671,7 @@ impl App {
     fn source(&mut self, ui: &mut egui::Ui, p: &Palette, name: &str, title_id: Option<Id>) {
         let id = editor_id(name);
         self.completion_keys(ui, id);
+        self.continue_list(ui, id);
         let lower = name.to_ascii_lowercase();
         let latex = [".tex", ".sty", ".cls", ".bib", ".ltx", ".def"].iter().any(|e| lower.ends_with(e));
         let spelled = [".tex", ".ltx", ".txt", ".md"].iter().any(|e| lower.ends_with(e));
@@ -663,6 +681,20 @@ impl App {
             self.misspelled = to_chars(text, &wrong);
             self.spelled_for = Some(self.revision);
         }
+        let visual = self.cfg.visual && is_tex(name);
+        if visual {
+            // Wait until the mouse is released, so the text does not move away under the pointer.
+            if !ui.input(|i| i.pointer.any_down()) {
+                let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
+                let focused = ui.memory(|m| m.has_focus(id));
+                let selection = self.selection.as_ref().filter(|_| focused);
+                let reveal = selection.map(|s| byte_at(text, s.start)..byte_at(text, s.end));
+                self.tools.visual.reveal = reveal;
+            }
+        }
+        let folder = self.document_folder().unwrap_or_default();
+        let darkness = self.darkness;
+        let mut open_table = None;
         let formula = self.formula_at_cursor();
         let mut formula_place = None;
         let Some(project) = self.project.as_mut() else {
@@ -671,10 +703,12 @@ impl App {
 
         let font = FontId::monospace(self.cfg.font_size);
         let digits = project.buffer.lines().count().max(1).to_string().len().max(3);
-        let gutter = (digits as f32 * self.cfg.font_size * 0.6 + 30.0).min(120.0);
+        let gutter = if visual { 28.0 } else { (digits as f32 * self.cfg.font_size * 0.6 + 30.0).min(120.0) };
         // In focus mode the text sits in a column in the middle.
         let focus = ui.ctx().animate_bool_responsive(Id::unique("focus_width"), self.focus);
-        let side = ((ui.available_width() - FOCUS_WIDTH).max(0.0) / 2.0) * focus;
+        let focus = if visual { 1.0 } else { focus };
+        let widest = if visual { VISUAL_WIDTH } else { FOCUS_WIDTH };
+        let side = ((ui.available_width() - widest).max(0.0) / 2.0) * focus;
         let goto = self.goto.take();
         let mut changed = std::mem::take(&mut self.suggest_now);
         let mut typed = changed;
@@ -689,7 +723,14 @@ impl App {
             let current_line = ui.painter().add(Shape::Noop);
             let marks = ui.painter().add(Shape::Noop);
             let min_height = ui.available_height();
+            let mut setting = visual::Setting { palette: p, font_size: self.cfg.font_size, width: 0.0, folder };
+            let tools = &mut self.tools;
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+                if visual {
+                    setting.width = width;
+                    let job = tools.visual_layout(ui.ctx(), text.as_str(), &setting, darkness);
+                    return ui.fonts_mut(|fonts| fonts.layout_job(job));
+                }
                 let job = highlight::layout(text.as_str(), latex, font.clone(), p, width);
                 ui.fonts_mut(|fonts| fonts.layout_job(job))
             };
@@ -699,7 +740,7 @@ impl App {
                     ui.add_space(side);
                     egui::TextEdit::multiline(&mut project.buffer)
                         .id(id)
-                        .frame(Frame::NONE.inner_margin(Margin { left: gutter as i8, right: 16, top: 10, bottom: 40 }))
+                        .frame(Frame::NONE.inner_margin(Margin { left: gutter as i8, right: if visual { 28 } else { 16 }, top: if visual { 18 } else { 10 }, bottom: 40 }))
                         .desired_width(area.width())
                         .min_size(vec2(0.0, min_height))
                         .lock_focus(true)
@@ -725,7 +766,7 @@ impl App {
             if let Some(range) = output.cursor_range {
                 let caret = galley.pos_from_cursor(range.primary).translate(origin.to_vec2());
                 active_y = Some(caret.center().y);
-                if range.is_empty() {
+                if range.is_empty() && !visual {
                     let band = Rect::from_x_y_ranges(area.x_range(), caret.y_range());
                     ui.painter().set(current_line, egui::epaint::RectShape::filled(band, 0.0, p.line));
                 }
@@ -753,7 +794,7 @@ impl App {
                 let count: usize = count.into();
                 if y + height >= clip.top() && y <= clip.bottom() {
                     let current = active_y.is_some_and(|a| a >= y && a <= y + height);
-                    if starts_line {
+                    if starts_line && !visual {
                         let color = if current { p.text } else { p.faint };
                         let at = pos2(area.left() + gutter - 16.0, y + height / 2.0);
                         let size = FontId::monospace(self.cfg.font_size - 1.5);
@@ -792,6 +833,10 @@ impl App {
                         continue;
                     }
                     for rect in range_rects(galley, origin, word) {
+                        // Hidden by the visual editor.
+                        if rect.width() < 3.0 {
+                            continue;
+                        }
                         let y = rect.bottom() - 3.0;
                         let steps = (rect.width() / 2.5).ceil().max(1.0) as usize;
                         let wave = (0..=steps).map(|i| {
@@ -803,7 +848,13 @@ impl App {
                 }
             }
 
-            if response.double_clicked() {
+            if visual {
+                let tables = visual::paint(ui, galley, origin, &self.tools.visual.placed, &setting);
+                if response.clicked() {
+                    let pointer = response.interact_pointer_pos();
+                    open_table = tables.iter().find(|(area, _)| pointer.is_some_and(|at| area.contains(at))).map(|(_, at)| *at);
+                }
+            } else if response.double_clicked() {
                 show_in_pdf = true;
             }
             if response.secondary_clicked() {
@@ -917,6 +968,9 @@ impl App {
         }
         if show_in_pdf {
             self.show_in_pdf(false);
+        }
+        if let Some(at) = open_table {
+            self.edit_table_at(at);
         }
         if let Some((formula, (place, bottom))) = formula.zip(formula_place) {
             self.formula_preview(ui, p, &formula, place, bottom);

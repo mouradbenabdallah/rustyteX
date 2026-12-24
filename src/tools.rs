@@ -18,7 +18,8 @@ use crate::theme::{icon, icon_button, icon_font, primary_button, symbol_font, Pa
 use crate::view::menu_item;
 
 const TOOLBAR_HEIGHT: f32 = 36.0;
-const BUTTON: f32 = 28.0;
+const BUTTON: f32 = 26.0;
+const GROUP_GAP: f32 = 8.0;
 const SYMBOL_CELL: f32 = 34.0;
 /// Time without typing before a formula is rendered.
 const TYPING_PAUSE: Duration = Duration::from_millis(140);
@@ -68,6 +69,8 @@ pub struct Tools {
     strokes: Vec<Vec<Pos2>>,
     recognized: Vec<&'static Symbol>,
     pub formulas: Formulas,
+    pub images: visual::Images,
+    pub visual: VisualCache,
     /// Formulas in the open file, and the revision they were found in.
     found: Vec<math::Formula>,
     found_for: Option<u64>,
@@ -75,7 +78,34 @@ pub struct Tools {
     last: Option<(usize, egui::TextureHandle, egui::Vec2)>,
 }
 
+/// The last layout of the visual editor. It is only made again when something changed.
+#[derive(Default)]
+pub struct VisualCache {
+    /// Where the cursor is, for showing the markup around it.
+    pub reveal: Option<Range<usize>>,
+    /// Changes when formulas or images are ready.
+    pub generation: u64,
+    key: Option<(u64, Option<Range<usize>>, [u32; 3])>,
+    text: String,
+    job: egui::text::LayoutJob,
+    pub placed: Vec<visual::Placed>,
+}
+
 impl Tools {
+    /// Lays out the open file for the visual editor.
+    pub fn visual_layout(&mut self, ctx: &egui::Context, text: &str, setting: &visual::Setting, darkness: f32) -> egui::text::LayoutJob {
+        let cache = &mut self.visual;
+        let numbers = [setting.width, setting.font_size, darkness].map(f32::to_bits);
+        let key = Some((cache.generation, cache.reveal.clone(), numbers));
+        if cache.key != key || cache.text != text {
+            let reveal = cache.reveal.clone();
+            (cache.job, cache.placed) = visual::layout(ctx, text, reveal, setting, &mut self.formulas, &mut self.images);
+            cache.key = key;
+            cache.text = text.to_owned();
+        }
+        cache.job.clone()
+    }
+
     #[cfg(test)]
     pub fn has_picture(&self) -> bool {
         self.last.is_some()
@@ -220,8 +250,17 @@ impl App {
         }
     }
 
+    /// Opens the table dialog for the table that starts at a position, if it can edit it.
+    pub fn edit_table_at(&mut self, at: usize) {
+        let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
+        let begin = text[at..].find("\\begin{tabular}").map(|i| at + i);
+        if let Some((table, range)) = begin.and_then(|at| Table::at(text, at + "\\begin{tabular}".len())) {
+            self.dialog = Dialog::Table(TableEditor::new(table, Some(range)));
+        }
+    }
+
     /// The folder that image paths in the document are relative to.
-    fn document_folder(&self) -> Option<PathBuf> {
+    pub fn document_folder(&self) -> Option<PathBuf> {
         let project = self.project.as_ref()?;
         let document = project.document()?;
         Some(project.root.join(document).parent()?.to_path_buf())
@@ -318,6 +357,7 @@ impl App {
     pub fn toolbar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let mut shown = self.can_format() && !self.focus;
         let mut run = None;
+        let mut switch = 58.0;
         let frame = Frame::new().fill(p.editor).inner_margin(Margin::symmetric(8, 0));
         egui::Panel::top("toolbar").exact_size(TOOLBAR_HEIGHT).frame(frame).show_collapsible(ui, &mut shown, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -329,7 +369,7 @@ impl App {
                     let w = &mut ui.visuals_mut().widgets;
                     w.inactive.bg_stroke = Stroke::NONE;
                     w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-                    let combo = egui::ComboBox::from_id_salt("heading").selected_text(name).width(112.0);
+                    let combo = egui::ComboBox::from_id_salt("heading").selected_text(name).width(98.0);
                     let response = combo.show_ui(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (name, command) in format::HEADINGS {
@@ -341,19 +381,26 @@ impl App {
                     response.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Text style"));
                 });
                 // Tools that do not fit move into a menu.
-                let mut left = ui.available_width() - BUTTON;
+                let needed: f32 = TOOLS.iter().map(|group| GROUP_GAP + group.len() as f32 * BUTTON).sum();
+                let room = ui.available_width();
+                // The switch has words when there is enough space for them.
+                switch = if room >= needed + 118.0 { 110.0 } else { 58.0 };
+                let mut left = room - switch - 4.0;
+                if left < needed {
+                    left -= 60.0;
+                }
                 let mut hidden = Vec::new();
                 for group in TOOLS {
-                    left -= 13.0 + group.len() as f32 * BUTTON;
+                    left -= GROUP_GAP + group.len() as f32 * BUTTON;
                     if left < 0.0 || !hidden.is_empty() {
                         hidden.push(group);
                         continue;
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     let x = ui.cursor().left();
                     let y = ui.max_rect().center().y;
                     ui.painter().vline(x, y - 8.0..=y + 8.0, Stroke::new(1.0, p.border));
-                    ui.add_space(7.0);
+                    ui.add_space(4.0);
                     for (name, shortcut, glyph, tool) in group {
                         let label = if shortcut.is_empty() { name.to_string() } else { format!("{name} ({shortcut})") };
                         let response = icon_button(ui, glyph, &label, true);
@@ -365,7 +412,6 @@ impl App {
                         if response.clicked() {
                             run = Some(*tool);
                         }
-                        ui.add_space(BUTTON - 26.0);
                     }
                 }
                 if !hidden.is_empty() {
@@ -385,6 +431,11 @@ impl App {
                     });
                 }
             });
+            let area = Rect::from_center_size(pos2(ui.max_rect().right() - switch / 2.0, ui.max_rect().center().y), vec2(switch, 24.0));
+            if view_switch(ui, p, area, self.cfg.visual) {
+                self.cfg.visual = !self.cfg.visual;
+                save_config(&self.cfg);
+            }
             ui.painter().hline(ui.max_rect().expand(8.0).x_range(), ui.max_rect().bottom() - 0.5, Stroke::new(1.0, p.border));
         });
         if let Some(tool) = run {
@@ -493,7 +544,10 @@ impl App {
     /// Makes formulas use the macros and packages of the document.
     pub fn update_formulas(&mut self, ctx: &egui::Context) {
         if self.tools.found_for == Some(self.revision) {
-            self.tools.formulas.update(ctx, self.texbin.as_ref());
+            let ready = self.tools.formulas.update(ctx, self.texbin.as_ref());
+            if self.tools.images.update(ctx) | ready {
+                self.tools.visual.generation += 1;
+            }
             return;
         }
         self.tools.found_for = Some(self.revision);
@@ -509,8 +563,9 @@ impl App {
             let text = document.and_then(|d| fs::read_to_string(project.root.join(d)).ok()).unwrap_or_default();
             math::preamble(&text)
         };
-        self.tools.formulas.set_preamble(preamble);
-        self.tools.formulas.update(ctx, self.texbin.as_ref());
+        if self.tools.formulas.set_preamble(preamble) | self.tools.formulas.update(ctx, self.texbin.as_ref()) {
+            self.tools.visual.generation += 1;
+        }
     }
 
     /// The formula with the cursor in it.
@@ -732,6 +787,27 @@ impl TableEditor {
         self.current.0 = self.current.0.min(self.table.rows.len() - 1);
         self.current.1 = self.current.1.min(self.table.columns.len() - 1);
     }
+}
+
+/// Switches between the code and the visual editor. Returns whether it was clicked.
+fn view_switch(ui: &mut egui::Ui, p: &Palette, area: Rect, visual: bool) -> bool {
+    let response = ui.interact(area, Id::unique("visual_switch"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, visual, "Visual editor"));
+    let on = ui.ctx().animate_bool_with_time_and_easing(response.id, visual, 0.22, egui::emath::easing::cubic_out);
+    let painter = ui.painter();
+    painter.rect_filled(area, CornerRadius::same(6), p.hover);
+    let half = vec2(area.width() / 2.0, area.height());
+    let left = Rect::from_min_size(area.min, half);
+    let right = left.translate(vec2(half.x, 0.0));
+    let thumb = left.translate(vec2(half.x * on, 0.0)).shrink(2.0);
+    painter.rect(thumb, CornerRadius::same(5), p.raised, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    for (place, name, glyph, strength) in [(left, "Code", icon::CODE, 1.0 - on), (right, "Visual", icon::EYE, on)] {
+        let color = p.muted.lerp_to_gamma(p.text, strength);
+        let (text, font) = if area.width() > 90.0 { (name, FontId::proportional(12.0)) } else { (glyph, icon_font(14.0)) };
+        painter.text(place.center(), Align2::CENTER_CENTER, text, font, color);
+    }
+    let hint = if visual { "Show the source code" } else { "Show the visual editor" };
+    response.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// An area to draw a symbol in with the mouse.

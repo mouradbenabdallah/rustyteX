@@ -24,6 +24,7 @@ mod theme;
 mod tools;
 mod update;
 mod view;
+mod visual;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -320,6 +321,7 @@ enum TopAction {
     ToggleThumbs,
     ToggleLog,
     ToggleLive,
+    ToggleVisual,
     SwitchTheme,
     FontSize(f32),
     Spelling(Language),
@@ -1009,6 +1011,10 @@ impl App {
             TopAction::ToggleLog => self.toggle_log(),
             TopAction::ToggleLive => {
                 self.cfg.live_preview = !self.cfg.live_preview;
+                save_config(&self.cfg);
+            }
+            TopAction::ToggleVisual => {
+                self.cfg.visual = !self.cfg.visual;
                 save_config(&self.cfg);
             }
             TopAction::SwitchTheme => self.switch_theme(),

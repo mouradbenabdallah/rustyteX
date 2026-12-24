@@ -145,6 +145,26 @@ pub fn list(text: &str, selection: Range<usize>, environment: &str) -> Edit {
     block(text, selection, &format!("\\begin{{{environment}}}\n{items}\\end{{{environment}}}"))
 }
 
+/// Continues a list when Enter is pressed in an item. An empty item ends the list instead.
+pub fn next_item(text: &str, at: usize) -> Option<Edit> {
+    let line = line_at(text, at);
+    let content = &text[line.clone()];
+    let indent = &content[..content.len() - content.trim_start().len()];
+    let rest = content.trim_start().strip_prefix("\\item")?;
+    if rest.starts_with(|c: char| c.is_ascii_alphabetic()) || at < line.start + indent.len() + 5 || !balanced(&text[line.start..at]) {
+        return None;
+    }
+    if !rest.trim().is_empty() {
+        return Some(Edit::marked(at..at, &format!("\n{indent}\\item \u{1}")));
+    }
+    // Go on after the end of the list.
+    let after = &text[line.end..];
+    let end = after.trim_start().strip_prefix("\\end{")?;
+    let close = text.len() - end.len() + end.find('}')? + 1;
+    let environment = text[line.end..close].trim();
+    Some(Edit::marked(line.start..close, &format!("{environment_indent}{environment}\n\u{1}", environment_indent = &indent[..indent.len().saturating_sub(2)])))
+}
+
 /// Inserts text such as `\cite{}` with the cursor at the mark `\u{1}`.
 pub fn insert(selection: Range<usize>, content: &str) -> Edit {
     Edit::marked(selection, content)
@@ -251,6 +271,19 @@ mod tests {
         let edit = list("ab", 1..1, "enumerate");
         assert_eq!(edit.apply("ab"), "a\n\\begin{enumerate}\n  \\item \n\\end{enumerate}\nb");
         assert!(edit.insert[..edit.select.start].ends_with("\\item "));
+    }
+
+    #[test]
+    fn enter_continues_and_ends_lists() {
+        let text = "\\begin{itemize}\n  \\item one\n\\end{itemize}\n";
+        let at = text.find("one").unwrap() + 3;
+        let edit = next_item(text, at).unwrap();
+        let text = edit.apply(text);
+        assert_eq!(text, "\\begin{itemize}\n  \\item one\n  \\item \n\\end{itemize}\n");
+        let edit = next_item(&text, at + 9).unwrap();
+        assert_eq!(edit.apply(&text), "\\begin{itemize}\n  \\item one\n\\end{itemize}\n\n");
+        assert!(next_item("plain", 2).is_none() && next_item("\\itemsep x", 9).is_none());
+        assert!(next_item("\\item \\ref{a}", 12).is_none(), "not inside braces");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
@@ -28,7 +28,7 @@ pub struct Formula {
     pub environment: Option<String>,
 }
 
-const ENVIRONMENTS: [&str; 7] = ["equation", "align", "gather", "multline", "displaymath", "math", "eqnarray"];
+pub const ENVIRONMENTS: [&str; 7] = ["equation", "align", "gather", "multline", "displaymath", "math", "eqnarray"];
 
 /// All complete formulas in a text.
 pub fn formulas(text: &str) -> Vec<Formula> {
@@ -36,7 +36,11 @@ pub fn formulas(text: &str) -> Vec<Formula> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        let rest = &text[i..];
+        // The middle of a letter such as é.
+        let Some(rest) = text.get(i..) else {
+            i += 1;
+            continue;
+        };
         let found = match bytes[i] {
             b'%' => {
                 i += rest.find('\n').unwrap_or(rest.len());
@@ -135,16 +139,26 @@ pub fn normalized(text: &str, formula: &Formula) -> String {
 
 /// The lines of a document that can change how formulas look.
 pub fn preamble(document: &str) -> String {
-    const PACKAGES: [&str; 10] =
-        ["mathtools", "physics", "bm", "siunitx", "mathrsfs", "cancel", "braket", "xcolor", "amsthm", "nicefrac"];
+    // The last ones are for tables.
+    const PACKAGES: [&str; 14] = [
+        "mathtools", "physics", "bm", "siunitx", "mathrsfs", "cancel", "braket", "xcolor", "amsthm", "nicefrac", "booktabs",
+        "multirow", "array", "colortbl",
+    ];
     let head = document.split("\\begin{document}").next().unwrap_or("");
     let mut out = String::new();
     let mut open = 0i32;
     for line in head.lines() {
         let line = line.trim();
         let defines = ["\\newcommand", "\\renewcommand", "\\DeclareMathOperator", "\\def\\", "\\providecommand"];
-        let loads = line.starts_with("\\usepackage") && PACKAGES.iter().any(|p| line.contains(&format!("{{{p}}}")));
-        if open > 0 || loads || defines.iter().any(|d| line.starts_with(d)) {
+        if let Some((options, names)) = line.strip_prefix("\\usepackage").and_then(|l| l.split_once('{')) {
+            let names = names.split('}').next().unwrap_or("").split(',').map(str::trim);
+            let known: Vec<&str> = names.filter(|n| PACKAGES.contains(n)).collect();
+            if !known.is_empty() {
+                out.push_str(&format!("\\usepackage{options}{{{}}}\n", known.join(",")));
+            }
+            continue;
+        }
+        if open > 0 || defines.iter().any(|d| line.starts_with(d)) {
             out.push_str(line);
             out.push('\n');
             open += line.matches('{').count() as i32 - line.matches('}').count() as i32;
@@ -255,7 +269,8 @@ type Rendered = Vec<(Key, Result<Picture, String>)>;
 /// Rendered formulas, made in the background when they are first needed.
 #[derive(Default)]
 pub struct Formulas {
-    done: HashMap<Key, Shown>,
+    /// Pictures, and when each was last used.
+    done: HashMap<Key, (Shown, Instant)>,
     queue: Vec<Key>,
     running: Option<Receiver<Rendered>>,
     preamble: String,
@@ -263,19 +278,22 @@ pub struct Formulas {
 
 impl Formulas {
     /// Uses the macros of a document. Changing them renders everything again.
-    pub fn set_preamble(&mut self, preamble: String) {
-        if self.preamble != preamble {
+    pub fn set_preamble(&mut self, preamble: String) -> bool {
+        let changed = self.preamble != preamble;
+        if changed {
             *self = Self { preamble, ..Self::default() };
         }
+        changed
     }
 
     pub fn get(&mut self, formula: &str, display: bool) -> Shown {
         let key = (formula.to_owned(), display);
-        if let Some(shown) = self.done.get(&key) {
+        if let Some((shown, used)) = self.done.get_mut(&key) {
+            *used = Instant::now();
             return shown.clone();
         }
         self.queue.push(key.clone());
-        self.done.insert(key, Shown::Waiting);
+        self.done.insert(key, (Shown::Waiting, Instant::now()));
         Shown::Waiting
     }
 
@@ -294,6 +312,10 @@ impl Formulas {
                 Ok(list) => {
                     self.running = None;
                     changed = true;
+                    // Typing in a formula leaves many old versions behind.
+                    if self.done.len() > 500 {
+                        self.done.retain(|_, (_, used)| used.elapsed().as_secs() < 20);
+                    }
                     for (key, result) in list {
                         let shown = match result {
                             Ok(picture) => {
@@ -307,7 +329,7 @@ impl Formulas {
                             }
                             Err(message) => Shown::Failed(message),
                         };
-                        self.done.insert(key, shown);
+                        self.done.insert(key, (shown, Instant::now()));
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.running = None,
@@ -336,7 +358,7 @@ mod tests {
 
     #[test]
     fn finds_formulas_and_skips_look_alikes() {
-        let text = "a $x$ \\$5 % $no$\n\\[y\\] \\begin{align*}a&=b\\\\\\end{align*} $$z$$ \\(w\\) $open\n\nend";
+        let text = "é $x$ \\$5 % $né$\n\\[y\\] \\begin{align*}a&=b\\\\\\end{align*} $$z$$ \\(w\\) $open\n\nend";
         let found: Vec<_> = formulas(text).into_iter().map(|f| (&text[f.body.clone()], f.display)).collect();
         assert_eq!(found, [("x", false), ("y", true), ("a&=b\\\\", true), ("z", true), ("w", false)]);
     }
@@ -346,8 +368,8 @@ mod tests {
         let text = "\\begin{align}a&=b \\label{eq:x}\\\\ % note\nc&=d\\nonumber\\end{align}";
         let normal = normalized(text, &formulas(text)[0]);
         assert_eq!(normal, "\\begin{aligned}a&=b \\\\ \nc&=d\\end{aligned}");
-        let document = "\\newcommand{\\R}{\\mathbb{R}}\n\\usepackage{geometry}\n\\usepackage{bm}\n\\title{x}\\begin{document}\\newcommand{\\no}{}";
-        assert_eq!(preamble(document), "\\newcommand{\\R}{\\mathbb{R}}\n\\usepackage{bm}\n");
+        let document = "\\newcommand{\\R}{\\mathbb{R}}\n\\usepackage{geometry}\n\\usepackage{graphicx, bm,booktabs}\n\\title{x}\\begin{document}\\newcommand{\\no}{}";
+        assert_eq!(preamble(document), "\\newcommand{\\R}{\\mathbb{R}}\n\\usepackage{bm,booktabs}\n");
     }
 
     #[test]
