@@ -324,87 +324,197 @@ fn mirror_dirs(project: &Path, out_dir: &Path, rel: &Path, depth: usize) {
     }
 }
 
-/// Compiles the project in `project` with `root` as the main file. Output goes to a temp dir
-/// so the user's project folder stays clean.
+/// A folder for the output of one document. While the app is open it is used again, so LaTeX finds
+/// its references and table of contents from last time and usually needs a single run.
+pub struct BuildFolder {
+    path: PathBuf,
+    /// What the last successful compilation was made for.
+    made_for: Option<(PathBuf, PathBuf)>,
+}
+
+impl BuildFolder {
+    pub fn new() -> Self {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
+        Self { path: std::env::temp_dir().join(name), made_for: None }
+    }
+
+    pub fn clear(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+        self.made_for = None;
+    }
+}
+
+impl Drop for BuildFolder {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+/// The files that LaTeX writes in one run and reads in the next.
+type Notes = std::collections::BTreeMap<PathBuf, Vec<u8>>;
+
+fn notes(folder: &Path) -> Notes {
+    // Everything else is output that no later run reads.
+    const OUTPUT: [&str; 7] = ["pdf", "log", "synctex", "xdv", "blg", "gz", "fls"];
+    let mut found = Notes::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(next) = folders.pop() {
+        for entry in fs::read_dir(&next).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if !path.extension().is_some_and(|e| OUTPUT.iter().any(|o| e == *o)) {
+                if let Ok(bytes) = fs::read(&path) {
+                    found.insert(path, bytes);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Everything a bibliography depends on: the citations and the `.bib` and `.bst` files.
+fn bibliography_input(notes: &Notes, project: &Path) -> Vec<u8> {
+    let mut input = Vec::new();
+    for (path, bytes) in notes {
+        if path.extension().is_some_and(|e| e == "bcf") {
+            input.extend(bytes);
+        } else if path.extension().is_some_and(|e| e == "aux") {
+            let text = String::from_utf8_lossy(bytes);
+            for line in text.lines().filter(|l| ["\\citation", "\\bibdata", "\\bibstyle"].iter().any(|c| l.starts_with(c))) {
+                input.extend(line.as_bytes());
+            }
+        }
+    }
+    for item in crate::project::list_tree(project) {
+        if !item.is_dir && (item.rel.ends_with(".bib") || item.rel.ends_with(".bst")) {
+            input.extend(item.rel.as_bytes());
+            input.extend(fs::read(project.join(&item.rel)).unwrap_or_default());
+        }
+    }
+    input
+}
+
+/// Whether the error is in a file from an earlier run, and not in the document.
+fn blames_notes(log: &str) -> bool {
+    let kinds = [".aux:", ".toc:", ".out:", ".bbl:", ".lof:", ".lot:", ".nav:"];
+    log.contains("File ended while scanning") || log.lines().any(|l| kinds.iter().any(|k| l.contains(k)))
+}
+
+/// Compiles once in a new folder.
+#[cfg(test)]
 pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+    compile_in(&mut BuildFolder::new(), project, root, texbin)
+}
+
+/// Compiles the project in `project` with `root` as the main file. Output goes to `folder`
+/// so the user's project folder stays clean.
+pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
     let started = Instant::now();
-    let fail = |status: i32, log: String, passes: u32| CompileResult {
-        ok: false,
-        status,
-        passes,
-        log,
-        pdf: None,
-        sync: None,
-        elapsed_ms: started.elapsed().as_millis(),
-    };
+    let document = Some((project.to_owned(), root.to_owned()));
+    if folder.made_for != document {
+        folder.clear();
+    }
+    let known = folder.made_for.is_some();
+    let mut result = compile_once(&folder.path, known, project, root, texbin);
+    if known && !result.ok && blames_notes(&result.log) {
+        folder.clear();
+        result = compile_once(&folder.path, false, project, root, texbin);
+    }
+    if result.ok {
+        folder.made_for = document;
+    } else if folder.made_for.is_none() {
+        folder.clear();
+    }
+    result.elapsed_ms = started.elapsed().as_millis();
+    result
+}
+
+/// `known` means that the folder has the notes of a successful compilation.
+fn compile_once(out_dir: &Path, known: bool, project: &Path, root: &Path, texbin: &Path) -> CompileResult {
+    let fail = |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
     let Ok(root_rel) = root.strip_prefix(project) else {
         return fail(-2, "Root file is not inside the project folder.".into(), 0);
     };
-    let raw_rel = root_rel.to_string_lossy().replace('\\', "/");
-    let root_rel = PathBuf::from(&raw_rel);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let out_dir = std::env::temp_dir().join(format!("rustytex-build-{}-{stamp}", std::process::id()));
-    if let Err(e) = fs::create_dir_all(&out_dir) {
+    let root_rel = PathBuf::from(root_rel.to_string_lossy().replace('\\', "/"));
+    if let Err(e) = fs::create_dir_all(out_dir) {
         return fail(-1, format!("Could not create temp directory: {e}"), 0);
     }
     // Mirror the project folder structure in the output directory so \include and
     // \includegraphics subfolders can write their auxiliary files.
-    mirror_dirs(project, &out_dir, Path::new(""), 0);
+    mirror_dirs(project, out_dir, Path::new(""), 0);
+    // Outside the folder's notes, because it changes in every run.
     let log_path = out_dir.join("__run.log");
+    let job = root_rel.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let bib_record = out_dir.join("__bib.log");
+    let first = if known { notes(out_dir) } else { Notes::new() };
+    let mut before = first.clone();
+    let mut bib_input = known.then(|| bibliography_input(&first, project));
     let mut passes = 0;
     let mut last_log = String::new();
     let mut last_status = -1;
     let mut success = false;
-    let mut bib_log = None;
-    let job = root_rel.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let mut bib_log = known.then(|| read_lossy(&bib_record)).filter(|l| !l.is_empty()).map(|l| format!("\n--- bibliography ---\n{l}"));
     for pass in 1..=MAX_PASSES {
         passes = pass;
-        let (code, log, timed_out) = run_xelatex(texbin, project, &out_dir, &root_rel, &log_path);
+        let (code, log, timed_out) = run_xelatex(texbin, project, out_dir, &root_rel, &log_path);
         last_log = log;
         last_status = code.unwrap_or(-1);
         success = code == Some(0) && !timed_out;
         if !success {
             break;
         }
-        if pass == 1 {
-            bib_log = run_bibliography(texbin, project, &out_dir, &job);
-            if bib_log.is_some() {
-                continue;
+        let mut after = notes(out_dir);
+        let input = bibliography_input(&after, project);
+        let mut new_bibliography = false;
+        if bib_input.as_ref() != Some(&input) {
+            bib_input = Some(input);
+            if let Some(log) = run_bibliography(texbin, project, out_dir, &job) {
+                bib_log = Some(log);
+                let with_bibliography = notes(out_dir);
+                new_bibliography = with_bibliography != after;
+                after = with_bibliography;
             }
         }
-        // A new bibliography needs two more passes: one to read it, one to resolve citations.
-        if !(needs_rerun(&last_log) || bib_log.is_some() && pass == 2) {
+        // The first run of all has nothing to compare with, so ask the log. Later, another run is
+        // needed exactly if this one would read something else than the last one did.
+        let changed = if before.is_empty() { needs_rerun(&last_log) } else { after != before };
+        before = after;
+        if !(changed || new_bibliography) {
             break;
         }
     }
     if let Some(bib) = bib_log {
         last_log.push_str(&bib);
     }
-    // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
-    let pdf_path = out_dir.join(format!("{job}.pdf"));
-    let result = if success {
-        match fs::read(&pdf_path) {
-            Ok(bytes) => CompileResult {
-                ok: true,
-                status: 0,
-                passes,
-                log: last_log,
-                pdf: Some(bytes),
-                sync: fs::read(out_dir.join(format!("{job}.synctex")))
-                    .ok()
-                    .map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project)),
-                elapsed_ms: started.elapsed().as_millis(),
-            },
-            Err(e) => fail(last_status, format!("{last_log}\nCould not read PDF output: {e}"), passes),
+    if !success && known {
+        // The run stopped in the middle of writing them.
+        for path in notes(out_dir).keys().filter(|p| !first.contains_key(*p)) {
+            let _ = fs::remove_file(path);
         }
-    } else {
-        fail(last_status, last_log, passes)
-    };
-    let _ = fs::remove_dir_all(&out_dir);
-    result
+        for (path, bytes) in &first {
+            let _ = fs::write(path, bytes);
+        }
+    }
+    if !success {
+        return fail(last_status, last_log, passes);
+    }
+    // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
+    match fs::read(out_dir.join(format!("{job}.pdf"))) {
+        Ok(bytes) => CompileResult {
+            ok: true,
+            status: 0,
+            passes,
+            log: last_log,
+            pdf: Some(bytes),
+            sync: fs::read(out_dir.join(format!("{job}.synctex"))).ok().map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project)),
+            elapsed_ms: 0,
+        },
+        Err(e) => fail(last_status, format!("{last_log}\nCould not read PDF output: {e}"), passes),
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +528,54 @@ mod tests {
         assert!(needs_rerun("No file main.toc."));
         assert!(needs_rerun("Label(s) may have changed. Rerun to get cross-references right."));
         assert!(!needs_rerun("Output written on main.pdf (1 page)."));
+    }
+
+    #[test]
+    fn compiling_again_reuses_what_latex_wrote() {
+        let Some(texbin) = find_texbin() else {
+            eprintln!("skipping: no xelatex found");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("rustytex-again-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        let write = |body: &str| {
+            let text = format!("\\documentclass{{article}}\\begin{{document}}\\tableofcontents {body} \\bibliographystyle{{plain}}\\bibliography{{refs}}\\end{{document}}");
+            fs::write(&main, text).unwrap();
+        };
+        let bib = |title: &str| fs::write(dir.join("refs.bib"), format!("@book{{k, title={{{title}}}, author={{A B}}, year=2000, publisher={{P}}}}")).unwrap();
+        let mut folder = BuildFolder::new();
+        let mut compile = || compile_in(&mut folder, &dir, &main, &texbin);
+        bib("First");
+        write("\\section{One}\\label{a} See \\ref{a} and \\cite{k}.");
+        let first = compile();
+        assert!(first.ok && first.passes >= 3, "{} {}", first.passes, first.log);
+        // Changed text, but the same headings and references: one run.
+        write("\\section{One}\\label{a} Now see \\ref{a} and \\cite{k}.");
+        let second = compile();
+        assert!(second.ok && second.passes == 1, "{} {}", second.passes, second.log);
+        // An error in between must not lose the references.
+        write("\\section{One}\\label{a} \\nonsense");
+        let broken = compile();
+        assert!(!broken.ok && broken.log.contains("Undefined control sequence"), "{}", broken.log);
+        write("\\section{One}\\label{a} Again see \\ref{a} and \\cite{k}.");
+        let third = compile();
+        assert!(third.ok && third.passes == 1 && !third.log.contains("undefined"), "{} {}", third.passes, third.log);
+        // New headings and new references need more runs, and the result is complete.
+        write("\\section{Zero}\\section{One}\\label{a} See \\ref{a} and \\cite{k}.");
+        let moved = compile();
+        assert!(moved.ok && moved.passes == 2 && !moved.log.contains("Rerun"), "{} {}", moved.passes, moved.log);
+        bib("Second");
+        let cited = compile();
+        assert!(cited.ok && cited.passes == 2, "{} {}", cited.passes, cited.log);
+        // Another package can make the old files unreadable.
+        write("\\section{One}\\label{a} See \\ref{a}.");
+        assert!(compile().ok);
+        let path = folder.path.clone();
+        assert!(path.is_dir());
+        drop(folder);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

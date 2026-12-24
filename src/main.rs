@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
-use compile::{compile_project, find_texbin, pick_root, tex_version, CompileResult};
+use compile::{compile_in, find_texbin, pick_root, tex_version, CompileResult};
 use commands::CommandPalette;
 use latex::{FileInfo, Heading};
 use pdf::{PageInfo, RenderedPage};
@@ -414,6 +414,8 @@ struct App {
     git: sync::GitPanel,
     share: Option<share::Share>,
     packages: tools::Packages,
+    /// Shared with the thread that compiles.
+    build: Arc<std::sync::Mutex<compile::BuildFolder>>,
     /// Previews in the template gallery.
     template_images: HashMap<Template, egui::TextureHandle>,
     sync: Option<SyncTex>,
@@ -487,6 +489,7 @@ impl App {
             git: Default::default(),
             share: None,
             packages: Default::default(),
+            build: Arc::new(std::sync::Mutex::new(compile::BuildFolder::new())),
             template_images: HashMap::new(),
             sync: None,
             recompile: false,
@@ -786,10 +789,12 @@ impl App {
             self.errors.clear();
             self.compile_msg = "Compiling…".into();
         }
+        let folder = self.build.clone();
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            let result = compile_project(&project_root, &root_file, &texbin);
+            let mut folder = folder.lock().unwrap_or_else(|e| e.into_inner());
+            let result = compile_in(&mut folder, &project_root, &root_file, &texbin);
             let _ = tx.send(result);
             ctx2.request_repaint();
         });
