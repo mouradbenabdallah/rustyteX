@@ -489,6 +489,10 @@ type Loaded = (PathBuf, Result<egui::ColorImage, String>);
 
 impl Images {
     pub fn get(&mut self, ctx: &egui::Context, folder: &Path, name: &str) -> Shown {
+        // Windows would connect to the computer in such a path, and sign the user in there.
+        if cfg!(windows) && name.starts_with(['/', '\\']) {
+            return Shown::Failed("Image not found".to_owned());
+        }
         let mut path = folder.join(name);
         if path.extension().is_none() {
             let found = ["pdf", "png", "jpg", "jpeg"].iter().map(|e| path.with_extension(e)).find(|p| p.is_file());
