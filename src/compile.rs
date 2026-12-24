@@ -215,11 +215,15 @@ pub fn program_in(folder: &Path) -> Option<String> {
     if !cfg!(windows) {
         return None;
     }
+    // Many templates come with one of these. No tool of TeX starts anything with such a name.
+    const SCRIPTS: [&str; 8] = ["build", "clean", "cleanup", "compile", "compiler", "compilation", "generate", "make"];
     const KINDS: [&str; 5] = ["exe", "com", "bat", "cmd", "dll"];
     let names = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
     names.into_iter().find(|name| {
-        let kind = name.trim_end_matches(['.', ' ']).rsplit_once('.').map_or("", |(_, kind)| kind);
-        KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k))
+        let (stem, kind) = name.trim_end_matches(['.', ' ']).rsplit_once('.').unwrap_or((name, ""));
+        let script = ["bat", "cmd"].iter().any(|k| kind.eq_ignore_ascii_case(k));
+        let common = script && SCRIPTS.iter().any(|s| stem.eq_ignore_ascii_case(s));
+        !common && KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k))
     })
 }
 
@@ -681,6 +685,7 @@ mod tests {
         fs::write(dir.join("main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
         fs::write(dir.join("tools/mine.exe"), "").unwrap();
         fs::write(dir.join("example.com.tex"), "").unwrap();
+        fs::write(dir.join("Compile.bat"), "").unwrap();
         assert_eq!(program_in(&dir), None);
         for name in ["cmd.exe", "rungs.CMD", "mktexpk.bat", "gsdll64.dll"] {
             fs::write(dir.join(name), "").unwrap();
