@@ -45,6 +45,7 @@ follow a moment later.
 - **Packages are loaded once** and not again for every PDF.
 - **Pictures are prepared once**, and again only when they change.
 - **Your chapter is compiled on its own** while the whole document is compiled at the same time.
+- **Writing stays quick in long files:** only the lines you see are colored and spell checked.
 
 <details>
 <summary><b>How this was measured</b></summary>
@@ -130,7 +131,8 @@ Look at the pictures of your project and add them with one click, or paste them 
   <img src="docs/templates-light.png" alt="The templates with small pictures of their first pages">
 </picture>
 <br><b>14 templates, and your own</b><br>
-Report, thesis, slides, lab report, homework, CV, letter and more. A folder of yours can be one too.
+Report, thesis, slides, lab report, homework, CV, letter and more. To add your own, choose
+<i>New project &gt; Add your own</i> and put a folder with your document there.
 </td>
 <td valign="top">
 <picture>
@@ -155,7 +157,9 @@ Invite others and see where they write. <a href="#work-together">How it works</a
 - **GitHub sync:** commit, push and pull without leaving the app
 - **Find and replace** in a file or in the whole project
 - **Spell checking** in English and French
-- **In English and French:** the app speaks the language of the computer
+- **In English and French:** the app and the Windows installer speak the language of the computer.
+  Change it under *View > Language*
+- **Fonts of TeX by name**, as in `\setmainfont{TeX Gyre Termes}`
 - **Outline, tabs and a command palette** for long documents
 - **Autosave** while you type, and safe saving that never leaves half a file
 - **Focus mode**, and full-screen presentation for slides
