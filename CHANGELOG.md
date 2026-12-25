@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A damaged picture no longer stops the PDF: every page is shown, with a gray box in place of the picture, and the list of problems names it
+- A note when a photo is only half downloaded, or lies on its side in the PDF, with a button that turns it
+- Pictures that you add are turned the right way, and WebP, GIF and BMP files are converted
+- A new picture or chapter no longer makes the next compile slow
+- Formula previews come back by themselves when LaTeX could not run for a moment, and one wrong formula no longer hides the others
+- Clear messages when there is not enough memory, and when the project folder was moved or renamed
+
 ## 3.0.0
 
 If you installed a test version of 3.0.0, install this one over it.

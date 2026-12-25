@@ -1268,6 +1268,45 @@ mod tests {
     }
 
     #[test]
+    fn the_pdf_stays_at_its_place_after_compiling() {
+        let (dir, mut ui) = open_app("place");
+        let compiled = |ui: &mut Harness<App>, texts: &str| {
+            let texts: Vec<&str> = texts.split(' ').collect();
+            let document = crate::pdf::Document::open(crate::pdf::tests::sample(&texts, "ABCDEF")).unwrap();
+            let result = CompileResult { ok: true, status: 0, passes: 1, log: String::new(), pdf: None, sync: None, elapsed_ms: 900 };
+            let (send, receive) = mpsc::channel();
+            ui.state_mut().compile_rx = Some(receive);
+            send.send(News::Done(Box::new((result, Vec::new(), Some(Ok(document)))))).unwrap();
+            ui.run_steps(8);
+        };
+        let place = |ui: &Harness<App>| ui.state().pdf.as_ref().map(|pdf| (pdf.page, pdf.offset.y.round())).unwrap();
+        compiled(&mut ui, "a b c d e f g h i");
+        assert_eq!(place(&ui), (0, 0.0));
+        for _ in 0..20 {
+            ui.event(egui::Event::PointerMoved(pos2(1000.0, 400.0)));
+            ui.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, -1.0),
+                source: egui::MouseWheelSource::Unknown,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+            ui.run_steps(3);
+        }
+        ui.run_steps(30);
+        let before = place(&ui);
+        assert!(before.0 > 0, "{before:?}");
+        for texts in ["a b c d e f g h i", "a X c Y e f g h i", "a X c Y e f g h i j k"] {
+            compiled(&mut ui, texts);
+            assert_eq!(place(&ui), before, "{texts}");
+        }
+        // A document that is shorter now shows its end.
+        compiled(&mut ui, "a");
+        assert_eq!(place(&ui).0, 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn page_buttons_glide_through_the_document() {
         let (dir, mut ui) = open_app("pages");
         let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 5];
