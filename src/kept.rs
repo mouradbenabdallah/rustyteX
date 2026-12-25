@@ -38,7 +38,7 @@ fn lock(folder: &Path) -> Option<File> {
         if file.try_lock().is_ok() {
             return Some(file);
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(10));
     }
     None
 }
