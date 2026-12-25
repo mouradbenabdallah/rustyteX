@@ -812,6 +812,7 @@ impl App {
         self.picture = None;
         self.pictures = Default::default();
         self.small_pictures = visual::Images::small();
+        self.tools.images = Default::default();
         self.sync = None;
         self.git = Default::default();
         self.recompile = false;

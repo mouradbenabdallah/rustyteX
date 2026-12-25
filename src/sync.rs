@@ -83,6 +83,11 @@ fn plural(count: usize, one: &str) -> String {
 impl App {
     /// Reads files again that another program or git changed.
     pub fn reload_from_disk(&mut self) {
+        self.pictures.look_again();
+        self.small_pictures.look_again();
+        if self.tools.images.look_again() {
+            self.tools.visual.generation += 1;
+        }
         let Some(project) = self.project.as_mut() else {
             return;
         };

@@ -523,7 +523,7 @@ impl App {
                         if !item.is_dir && project::is_picture(&item.rel) {
                             row.inner.on_hover_ui(|ui| {
                                 self.small_pictures.update(ui.ctx());
-                                picture_in(ui, p, self.small_pictures.get(ui.ctx(), &project.root, &item.rel), vec2(220.0, 180.0));
+                                picture_in(ui, p, self.small_pictures.get(ui.ctx(), std::slice::from_ref(&project.root), &item.rel), vec2(220.0, 180.0));
                             });
                         }
                     }
@@ -951,10 +951,17 @@ fn problem_row(ui: &mut egui::Ui, p: &Palette, problem: &crate::help::Problem) -
     });
     let mut job = LayoutJob::default();
     job.wrap.max_width = width - 34.0 - button.map_or(0.0, |b| b.x + 10.0);
-    let title = egui::FontFamily::Name("semibold".into());
-    job.append(&problem.title, 0.0, TextFormat::simple(FontId::new(13.0, title), p.text));
+    let (title, small) = (FontId::new(13.0, egui::FontFamily::Name("semibold".into())), FontId::proportional(12.0));
+    job.append(&problem.title, 0.0, TextFormat::simple(title.clone(), p.text));
     if let Some((file, line)) = &problem.place {
-        job.append(&format!("{file},\u{a0}line\u{a0}{line}"), 12.0, TextFormat::simple(FontId::proportional(12.0), p.muted));
+        let place = format!("{file},\u{a0}line\u{a0}{line}");
+        // Behind the title if both fit into one line, and under it otherwise.
+        let long = |text: &str, font: &FontId| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.text).size().x;
+        if long(&problem.title, &title) + 12.0 + long(&place, &small) <= job.wrap.max_width {
+            job.append(&place, 12.0, TextFormat::simple(small, p.muted));
+        } else {
+            job.append(&format!("\n{place}"), 0.0, TextFormat { line_height: Some(18.0), ..TextFormat::simple(small, p.muted) });
+        }
     }
     if !problem.advice.is_empty() {
         job.append(&format!("\n{}", problem.advice), 0.0, TextFormat { line_height: Some(19.0), ..TextFormat::simple(FontId::proportional(13.0), p.muted) });

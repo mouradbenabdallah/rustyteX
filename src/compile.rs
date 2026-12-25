@@ -1689,8 +1689,8 @@ mod tests {
     fn draw_picture(dir: &Path, number: usize) -> String {
         let seed = number as u32 * 2_654_435;
         let noise = |x: u32, y: u32| (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ seed).wrapping_mul(1_274_126_177) >> 24;
-        let name = if number % 3 == 0 { format!("photo{number:03}.jpg") } else { format!("screen{number:03}.png") };
-        let picture = if number % 3 == 0 {
+        let name = if number.is_multiple_of(3) { format!("photo{number:03}.jpg") } else { format!("screen{number:03}.png") };
+        let picture = if number.is_multiple_of(3) {
             image::RgbImage::from_fn(1600, 1000, |x, y| {
                 let wave = |k: u32| ((f64::from(x * k + seed % 700) / 210.0).sin() * 50.0 + (f64::from(y * k) / 160.0).cos() * 50.0 + 110.0) as u32;
                 image::Rgb([1, 2, 3].map(|k| (wave(k) + noise(x, y) / 9).min(255) as u8))

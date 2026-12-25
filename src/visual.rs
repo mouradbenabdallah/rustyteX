@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::SystemTime;
 
 use eframe::egui::text::{LayoutJob, LayoutSection, TextFormat};
 use eframe::egui::{
@@ -508,6 +509,11 @@ pub fn check(text: &str, reveal: Option<Range<usize>>) {
 #[derive(Default)]
 pub struct Images {
     done: HashMap<PathBuf, Shown>,
+    /// What the files were like when they were loaded.
+    seen: HashMap<PathBuf, Option<(SystemTime, u64)>>,
+    /// The files that names in the document mean, so typing does not have to ask the disk.
+    found: HashMap<String, Option<PathBuf>>,
+    folders: Vec<PathBuf>,
     channel: Option<(Sender<Loaded>, Receiver<Loaded>)>,
     /// Loads small versions, for lists.
     small: bool,
@@ -520,20 +526,23 @@ impl Images {
         Self { small: true, ..Default::default() }
     }
 
-    pub fn get(&mut self, ctx: &egui::Context, folder: &Path, name: &str) -> Shown {
-        // Windows would connect to the computer in such a path, and sign the user in there.
-        if cfg!(windows) && name.starts_with(['/', '\\']) {
+    /// Looks for the picture in all `folders`, beginning with the first one.
+    pub fn get(&mut self, ctx: &egui::Context, folders: &[PathBuf], name: &str) -> Shown {
+        if self.folders != folders {
+            self.folders = folders.to_vec();
+            self.found.clear();
+        }
+        if !self.found.contains_key(name) {
+            self.found.insert(name.to_owned(), find(folders, name));
+        }
+        let Some(path) = self.found.get(name).cloned().flatten() else {
             return Shown::Failed("Image not found".to_owned());
-        }
-        let mut path = folder.join(name);
-        if path.extension().is_none() {
-            let found = ["pdf", "png", "jpg", "jpeg"].iter().map(|e| path.with_extension(e)).find(|p| p.is_file());
-            path = found.unwrap_or(path);
-        }
+        };
         if let Some(shown) = self.done.get(&path) {
             return shown.clone();
         }
         self.done.insert(path.clone(), Shown::Waiting);
+        self.seen.insert(path.clone(), state(&path));
         let (tx, _) = self.channel.get_or_insert_with(channel);
         let (tx, ctx) = (tx.clone(), ctx.clone());
         let small = self.small;
@@ -548,11 +557,23 @@ impl Images {
 
     /// Loads the picture again the next time, because the file may have changed.
     pub fn forget(&mut self, path: &Path) {
+        self.found.clear();
         self.done.remove(path);
         // Pictures that were looked at a while ago need not stay in memory.
         if !self.small && self.done.len() > 8 {
             self.done.clear();
         }
+    }
+
+    /// Notices pictures that were added or changed by another program. Returns whether one changed.
+    pub fn look_again(&mut self) -> bool {
+        self.found.clear();
+        let changed = |path: &Path| self.seen.get(path).is_some_and(|before| state(path) != *before);
+        let old: Vec<PathBuf> = self.done.keys().filter(|path| changed(path)).cloned().collect();
+        for path in &old {
+            self.done.remove(path);
+        }
+        !old.is_empty()
     }
 
     /// Collects loaded pictures. Returns whether there were any.
@@ -575,6 +596,21 @@ impl Images {
         }
         changed
     }
+}
+
+/// The file of a picture. LaTeX allows to leave out the ending.
+fn find(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
+    // Windows would connect to the computer in such a path, and sign the user in there.
+    let foreign = |path: &Path| cfg!(windows) && path.to_string_lossy().starts_with(['/', '\\']);
+    let places = folders.iter().filter(|_| !foreign(Path::new(name)));
+    let mut files = places.flat_map(|folder| ["", ".pdf", ".png", ".jpg", ".jpeg"].map(|ending| folder.join(format!("{name}{ending}"))));
+    files.find(|path| path.is_file())
+}
+
+/// When the file was changed, and its size.
+fn state(path: &Path) -> Option<(SystemTime, u64)> {
+    let data = path.metadata().ok()?;
+    Some((data.modified().ok()?, data.len()))
 }
 
 fn load(path: &Path, largest: u32) -> Result<egui::ColorImage, String> {
@@ -610,7 +646,10 @@ pub struct Setting<'a> {
     pub palette: &'a Palette,
     pub font_size: f32,
     pub width: f32,
-    pub folder: PathBuf,
+    /// Where the pictures are.
+    pub folders: Vec<PathBuf>,
+    /// The number of files in the project. A new one can be a picture that was missing.
+    pub files: usize,
 }
 
 /// Lays out the text without its markup. Also returns what to draw between the text.
@@ -733,7 +772,7 @@ pub fn layout(
                 (size, size.y + 24.0 + caption_height(caption), 0.0)
             }
             Drawing::Image { path, caption } => {
-                let result = images.get(ctx, &look.folder, path);
+                let result = images.get(ctx, &look.folders, path);
                 let size = match &result {
                     Shown::Ready { size, .. } => *size * (room * 0.8 / size.x).min(320.0 / size.y).min(1.0),
                     _ => vec2(room * 0.6, 90.0),
@@ -921,12 +960,58 @@ mod tests {
     }
 
     #[test]
+    fn finds_pictures_like_latex() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-find-picture");
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        for name in ["plot.png", "images/plot.png", "images/roof.v2.jpg", "images/logo.pdf"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let folders = [dir.clone(), dir.join("images")];
+        let found = |name: &str| find(&folders, name).map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"));
+        assert_eq!(found("plot").as_deref(), Some("plot.png"));
+        assert_eq!(found("logo").as_deref(), Some("images/logo.pdf"));
+        assert_eq!(found("roof.v2").as_deref(), Some("images/roof.v2.jpg"));
+        assert_eq!(found("images/plot.png").as_deref(), Some("images/plot.png"));
+        assert_eq!(found("nothing"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn notices_new_and_changed_pictures() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-new-picture");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ctx, mut images) = (egui::Context::default(), Images::default());
+        let width = |images: &mut Images| {
+            let start = std::time::Instant::now();
+            loop {
+                images.update(&ctx);
+                match images.get(&ctx, std::slice::from_ref(&dir), "plot") {
+                    Shown::Waiting if start.elapsed().as_secs() < 30 => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Shown::Ready { size, .. } => return Some(size.x),
+                    _ => return None,
+                }
+            }
+        };
+        assert_eq!(width(&mut images), None);
+        for (wide, changed) in [(4, false), (8, true)] {
+            image::RgbaImage::new(wide, 2).save(dir.join("plot.png")).unwrap();
+            assert_eq!(images.look_again(), changed);
+            assert_eq!(width(&mut images), Some(wide as f32));
+            assert!(!images.look_again());
+        }
+        std::fs::remove_file(dir.join("plot.png")).unwrap();
+        assert!(images.look_again());
+        assert_eq!(width(&mut images), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn hidden_text_takes_no_space() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let mut width = f32::MAX;
         let mut output = ctx.run_ui(Default::default(), |ui| {
-            let setting = Setting { palette: crate::theme::palette(true), font_size: 14.0, width: 600.0, folder: PathBuf::new() };
+            let setting = Setting { palette: crate::theme::palette(true), font_size: 14.0, width: 600.0, folders: Vec::new(), files: 0 };
             let text = "a\\label{a very long name for a label in this document}";
             let (job, _) = layout(ui.ctx(), text, None, &setting, &mut Formulas::default(), &mut Images::default());
             let galley = ui.fonts_mut(|f| f.layout_job(job));

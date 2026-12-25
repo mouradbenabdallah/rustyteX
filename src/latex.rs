@@ -27,6 +27,8 @@ pub struct FileInfo {
     begins: bool,
     /// The main document that this part names, as in `% !TeX root = ../main.tex`.
     root: Option<String>,
+    /// The folders that `\graphicspath` names.
+    pictures: Vec<String>,
     pub french: bool,
 }
 
@@ -106,6 +108,28 @@ fn argument(text: &str) -> Option<&str> {
     if rest.starts_with('{') { braced(rest) } else { None }
 }
 
+/// The folders in `\graphicspath{{images/}{logos/}}`.
+fn picture_path(text: &str) -> Vec<String> {
+    const COMMAND: &str = "\\graphicspath";
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices(COMMAND) {
+        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+        let Some(list) = argument(&text[at + COMMAND.len()..]).filter(|_| code(line).len() == line.len()) else {
+            continue;
+        };
+        let mut rest = list.trim_start();
+        while let Some(folder) = braced(rest) {
+            found.push(folder.trim().to_owned());
+            rest = rest[folder.len() + 2..].trim_start();
+        }
+        // Many people forget the second braces.
+        if !list.contains('{') && !list.trim().is_empty() {
+            found.push(list.trim().to_owned());
+        }
+    }
+    found
+}
+
 /// The options in `[…]`.
 fn options(text: &str) -> Option<&str> {
     let text = text.trim_start().strip_prefix('[')?;
@@ -179,6 +203,7 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
     }
     info.french = crate::spell::is_french(text);
     info.root = text.lines().take(10).find_map(named_root).map(str::to_owned);
+    info.pictures = picture_path(text);
     // Printed as it is, so the commands inside mean nothing.
     let mut literal: Option<String> = None;
     for (number, line) in text.lines().enumerate() {
@@ -249,6 +274,13 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
         }
     }
     info
+}
+
+/// Where the document that starts at `root` has its pictures, besides its own folder.
+pub fn picture_folders(files: &Files, root: &str) -> Vec<String> {
+    let mut names: Vec<&str> = follow(files, root).0.into_iter().collect();
+    names.sort_unstable();
+    names.iter().filter_map(|name| files.get(*name)).flat_map(|info| info.pictures.clone()).collect()
 }
 
 /// The file that `input` means in the part `from` of a document in the folder `base`.
@@ -555,6 +587,18 @@ mod tests {
 
     fn files(sources: &[(&str, &str)]) -> Files {
         sources.iter().map(|(name, text)| ((*name).to_owned(), scan(text, false))).collect()
+    }
+
+    #[test]
+    fn finds_the_folders_of_pictures() {
+        let report = files(&[
+            ("report.tex", "\\documentclass{report}\n% \\graphicspath{{old/}}\n\\graphicspath{{images/}{ ../logos/ }}\n\\input{more}\\begin{document}\\end{document}"),
+            ("more.tex", "\\graphicspath{\n  {figures/}\n}"),
+            ("other.tex", "\\graphicspath{photos}\\documentclass{article}\\begin{document}\\end{document}"),
+        ]);
+        assert_eq!(picture_folders(&report, "report.tex"), ["figures/", "images/", "../logos/"]);
+        assert_eq!(picture_folders(&report, "other.tex"), ["photos"]);
+        assert!(picture_path("\\graphicspath").is_empty() && picture_path("\\graphicspath{{a").is_empty() && picture_path("\\graphicspath{}").is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 - Work together: share a project with an invitation and see everyone's cursor; connections are encrypted end to end
 - Missing LaTeX packages and fonts are installed with one click
 - Pictures and PDF figures of the project open in the app
-- Much faster compiling: the chapter you are writing appears first, in under a second for most reports, and the rest follows; pictures and packages are prepared only once
+- Much faster compiling: the chapter you are writing appears first, in under a second for most reports, while the whole document is compiled at the same time; pictures and packages are prepared only once
 - A document opens with the pages from last time
 - Mistakes are explained in simple words, and many are repaired with one click; the pages that work are shown anyway
 - Report a problem from the Help menu; you see and send the report yourself
@@ -23,6 +23,7 @@
 - A file that is only a part of a document gets one clear answer, and one click makes it a document
 - Documents in folders with thousands of other files, such as Downloads, open at once
 - A tab for pictures, with the other pictures of the folder
+- The visual editor finds pictures in the folders of `\graphicspath`, and shows a picture again when another program changed it
 - The preview stays sharp while you scroll and after compiling
 - Projects from other people cannot start programs on your computer; pictures from the internet are not loaded, and sessions and downloads are better protected
 - Text is saved safely, and kept if a file cannot be saved or the app fails

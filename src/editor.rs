@@ -739,7 +739,7 @@ impl App {
             return;
         };
         self.pictures.update(ui.ctx());
-        let shown = self.pictures.get(ui.ctx(), &root, &rel);
+        let shown = self.pictures.get(ui.ctx(), std::slice::from_ref(&root), &rel);
         let folder = |rel: &str| rel.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_owned());
         let here = folder(&rel);
         let items = self.project.iter().flat_map(|project| &project.items);
@@ -823,7 +823,7 @@ impl App {
                         }
                         let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
                         ui.painter().rect_filled(rect, CornerRadius::same(6), p.raised.lerp_to_gamma(p.hover, hover));
-                        if let crate::math::Shown::Ready { texture, size, .. } = self.small_pictures.get(ui.ctx(), root, one) {
+                        if let crate::math::Shown::Ready { texture, size, .. } = self.small_pictures.get(ui.ctx(), &[root.to_owned()], one) {
                             let room = rect.shrink(4.0).size();
                             let area = Rect::from_center_size(rect.center(), size * (room.x / size.x).min(room.y / size.y).min(1.0));
                             ui.painter().rect_filled(area, 0.0, egui::Color32::WHITE);
@@ -865,7 +865,7 @@ impl App {
                 self.tools.visual.reveal = reveal;
             }
         }
-        let folder = self.document_folder().unwrap_or_default();
+        let folders = if visual { self.picture_folders() } else { Vec::new() };
         let darkness = self.darkness;
         let mut open_table = None;
         let formula = self.formula_at_cursor();
@@ -896,7 +896,7 @@ impl App {
             let current_line = ui.painter().add(Shape::Noop);
             let marks = ui.painter().add(Shape::Noop);
             let min_height = ui.available_height();
-            let mut setting = visual::Setting { palette: p, font_size: self.cfg.font_size, width: 0.0, folder };
+            let mut setting = visual::Setting { palette: p, font_size: self.cfg.font_size, width: 0.0, folders, files: project.items.len() };
             let tools = &mut self.tools;
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
                 if visual {

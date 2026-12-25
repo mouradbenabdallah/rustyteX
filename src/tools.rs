@@ -79,6 +79,16 @@ pub struct Tools {
     last: Option<(usize, egui::TextureHandle, egui::Vec2)>,
 }
 
+/// What the layout of the visual editor depends on, besides the text.
+#[derive(PartialEq)]
+struct VisualKey {
+    generation: u64,
+    reveal: Option<Range<usize>>,
+    numbers: [u32; 3],
+    folders: Vec<PathBuf>,
+    files: usize,
+}
+
 /// The last layout of the visual editor. It is only made again when something changed.
 #[derive(Default)]
 pub struct VisualCache {
@@ -86,7 +96,7 @@ pub struct VisualCache {
     pub reveal: Option<Range<usize>>,
     /// Changes when formulas or images are ready.
     pub generation: u64,
-    key: Option<(u64, Option<Range<usize>>, [u32; 3])>,
+    key: Option<VisualKey>,
     text: String,
     job: egui::text::LayoutJob,
     pub placed: Vec<visual::Placed>,
@@ -97,11 +107,14 @@ impl Tools {
     pub fn visual_layout(&mut self, ctx: &egui::Context, text: &str, setting: &visual::Setting, darkness: f32) -> egui::text::LayoutJob {
         let cache = &mut self.visual;
         let numbers = [setting.width, setting.font_size, darkness].map(f32::to_bits);
-        let key = Some((cache.generation, cache.reveal.clone(), numbers));
-        if cache.key != key || cache.text != text {
-            let reveal = cache.reveal.clone();
-            (cache.job, cache.placed) = visual::layout(ctx, text, reveal, setting, &mut self.formulas, &mut self.images);
-            cache.key = key;
+        let (reveal, folders) = (cache.reveal.clone(), setting.folders.clone());
+        let key = VisualKey { generation: cache.generation, reveal, numbers, folders, files: setting.files };
+        if cache.key.as_ref() != Some(&key) || cache.text != text {
+            if cache.key.as_ref().is_some_and(|last| last.files != key.files) {
+                self.images.look_again();
+            }
+            (cache.job, cache.placed) = visual::layout(ctx, text, key.reveal.clone(), setting, &mut self.formulas, &mut self.images);
+            cache.key = Some(key);
             cache.text = text.to_owned();
         }
         cache.job.clone()
@@ -267,6 +280,17 @@ impl App {
         let project = self.project.as_ref()?;
         let document = project.document()?;
         Some(project.root.join(document).parent()?.to_path_buf())
+    }
+
+    /// Where LaTeX looks for the pictures of the document.
+    pub fn picture_folders(&self) -> Vec<PathBuf> {
+        let (Some(folder), Some(project)) = (self.document_folder(), &self.project) else {
+            return Vec::new();
+        };
+        let named = project.document().map_or(Vec::new(), |document| latex::picture_folders(&project.index, &document));
+        // Windows would connect to the computer in such a path.
+        let named = named.iter().filter(|name| !(cfg!(windows) && name.starts_with(['/', '\\'])));
+        std::iter::once(folder.clone()).chain(named.map(|name| folder.join(name))).collect()
     }
 
     /// Saves a copied picture in the project and inserts it as a figure.
