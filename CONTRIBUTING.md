@@ -1,5 +1,7 @@
 # Contributing
 
+Please follow the [code of conduct](CODE_OF_CONDUCT.md).
+
 Thank you for helping. Everybody is welcome, also with a first pull request.
 
 | I want to… | |

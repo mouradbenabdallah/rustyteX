@@ -25,7 +25,7 @@ body:
     attributes:
       label: Version of rustyteX
       description: See *Help > About rustyteX*.
-      placeholder: 3.0.1
+      placeholder: 3.1.0
     validations:
       required: true
   - type: dropdown
