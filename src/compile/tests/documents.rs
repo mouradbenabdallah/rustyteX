@@ -339,3 +339,69 @@ fn a_document_opens_with_its_pages() {
     drop(folder);
     let _ = fs::remove_dir_all(base);
 }
+
+/// Windows and other programs delete old files that nobody seems to need, also while the app is open.
+#[test]
+fn works_after_a_cleanup_of_its_files() {
+    let Some(texbin) = find_texbin() else {
+        return;
+    };
+    let rounds = std::env::var("ROUNDS").map_or(2, |n| n.parse().unwrap());
+    four_at_a_time(&[1, 2, 3, 4], |seed| {
+        let base = crate::project::unique_dir(&std::env::temp_dir(), &format!("rustytex-cleanup-{seed}"));
+        let (dir, home) = (base.join("Report"), base.join("builds"));
+        fs::create_dir_all(dir.join("part 3")).unwrap();
+        for (name, text) in long_report() {
+            fs::write(
+                dir.join(name),
+                text.replace("\\input{end}", "\\cite{one}\\bibliographystyle{plain}\\bibliography{refs}\\input{end}"),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("refs.bib"), "@book{one, title={A book}, author={A. Person}, year=2001, publisher={P}}").unwrap();
+        image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 30, 30, 120])).save(dir.join("a.png")).unwrap();
+        let first = fs::read_to_string(dir.join("c1.tex")).unwrap() + "\\includegraphics{a.png}\n";
+        fs::write(dir.join("c1.tex"), &first).unwrap();
+        let (main, stop) = (dir.join("main.tex"), Stop::default());
+        let mut folder = BuildFolder::lasting(home.clone());
+        folder.open(&dir, &main);
+        let expected = drawn(&complete(&mut folder, &dir, &texbin));
+        let mut random = *seed;
+        let mut dice = |sides: u32| {
+            random = random * 1_103_515_245 % 2_147_483_647 + 12_345;
+            (random >> 7) as u32 % sides
+        };
+        for round in 0..rounds {
+            folder.prepare(&dir, &main, &texbin, &stop);
+            if dice(2) == 0 {
+                // Between two starts of the app.
+                drop(folder);
+                folder = BuildFolder::lasting(home.clone());
+            }
+            let share = dice(4);
+            let gone = delete_some(&home, &mut |_| dice(4) <= share);
+            folder.open(&dir, &main);
+            fs::write(dir.join("c1.tex"), format!("{first}% {round}\n")).unwrap();
+            if dice(2) == 0 {
+                folder.draft(&dir, &main, &texbin, &stop);
+            }
+            let result = compile_in(&mut folder, &dir, &main, &texbin, &stop);
+            assert!(result.ok, "{seed}/{round} without {gone:?}\n{}", result.log);
+            assert!(drawn(&Document::open(result.pdf.unwrap()).unwrap()) == expected, "{seed}/{round}: other pages without {gone:?}");
+        }
+        drop(folder);
+        let _ = fs::remove_dir_all(base);
+    });
+}
+
+fn delete_some(folder: &Path, choose: &mut dyn FnMut(&Path) -> bool) -> Vec<String> {
+    let mut gone = Vec::new();
+    for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if path.is_dir() {
+            gone.extend(delete_some(&path, choose));
+        } else if choose(&path) && fs::remove_file(&path).is_ok() {
+            gone.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    gone
+}

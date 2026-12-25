@@ -161,6 +161,9 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         // The notes change now. If the program ends before it is done, they are of no use.
         place.forget();
     }
+    if !folder.is_whole() {
+        folder.clear();
+    }
     let known = folder.made_for.is_some();
     let format = folder.preamble.as_ref().and_then(|p| p.format(project, root, texbin));
     let mut result = compile_once(folder, known, project, root, texbin, format.as_deref(), stop);
@@ -329,6 +332,7 @@ fn compile_once(
         let (pdf, sync) = pages.map_or((None, None), |(pdf, sync)| (Some(pdf), sync));
         return CompileResult { pdf, sync, ..fail(last_status, last_log, passes) };
     }
+    folder.notes = before.into_keys().collect();
     folder.bibliography = bib_input;
     match result_files(out_dir, &job, project) {
         Some((pdf, sync)) => CompileResult { ok: true, status: 0, passes, log: last_log, pdf: Some(pdf), sync, elapsed_ms: 0 },

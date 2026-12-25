@@ -162,7 +162,9 @@ impl Pictures {
                 self.known.remove(path);
                 continue;
             };
-            if self.known.get(path).is_some_and(|known| known.version == version) || work.iter().any(|(p, ..)| p == path) {
+            // The ready form may have been deleted, for example when somebody cleaned up the disk.
+            let there = |known: &Known| known.version == version && known.ready.as_ref().is_none_or(|ready| ready.is_file());
+            if self.known.get(path).is_some_and(there) || work.iter().any(|(p, ..)| p == path) {
                 continue;
             }
             self.count += 1;

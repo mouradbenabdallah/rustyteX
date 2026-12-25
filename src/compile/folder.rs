@@ -31,6 +31,8 @@ pub struct BuildFolder {
     pub document: Option<(PathBuf, PathBuf)>,
     /// What the last successful compilation was made for.
     pub made_for: Option<(PathBuf, PathBuf)>,
+    /// The files that LaTeX left there for its next run.
+    pub notes: Vec<PathBuf>,
     /// What the bibliography in the folder was made from.
     pub bibliography: Option<Vec<u8>>,
     /// Pictures of all documents, also after a failed compilation.
@@ -90,6 +92,7 @@ impl BuildFolder {
             path,
             document: None,
             made_for: None,
+            notes: Vec::new(),
             bibliography: None,
             pictures,
             plain_pictures: false,
@@ -152,6 +155,8 @@ impl BuildFolder {
             return;
         };
         let mut rows = self.pictures.rows();
+        let notes = self.notes.iter().filter_map(|path| Some(path.strip_prefix(&self.path).ok()?.to_string_lossy().into_owned()));
+        rows.extend(notes.map(|name| vec!["note".to_owned(), name]));
         if let Some(base) = &self.base {
             rows.push(vec!["took".to_owned(), base.took.to_string()]);
             for (file, stamp) in &base.files {
@@ -169,6 +174,7 @@ impl BuildFolder {
         for row in rows {
             match row.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                 ["took", ms] => took = ms.parse().ok()?,
+                ["note", name] => self.notes.push(self.path.join(name)),
                 ["file", name, len, time] => {
                     files.insert(name.to_owned(), kept::read_stamp(len, time)?);
                 }
@@ -184,6 +190,12 @@ impl BuildFolder {
         Some(())
     }
 
+    /// Windows and other programs delete old files in the folders for temporary files. Without all of
+    /// its notes, LaTeX would leave out parts of the document, such as the bibliography.
+    pub fn is_whole(&self) -> bool {
+        self.notes.iter().all(|path| path.is_file())
+    }
+
     pub fn clear(&mut self) {
         if let Some(place) = &self.place {
             place.forget();
@@ -194,6 +206,7 @@ impl BuildFolder {
         self.base = None;
         self.no_drafts = false;
         self.made_for = None;
+        self.notes.clear();
         self.bibliography = None;
         self.preamble = None;
     }
@@ -204,7 +217,7 @@ impl BuildFolder {
 
     /// Makes the next compilations of the same document faster. Takes about as long as compiling.
     pub fn prepare(&mut self, project: &Path, root: &Path, texbin: &Path, stop: &Stop) {
-        if self.made_for.as_ref().is_some_and(|(p, r)| p == project && r == root) {
+        if self.made_for.as_ref().is_some_and(|(p, r)| p == project && r == root) && self.is_whole() {
             self.preamble = Preamble::prepare(self.preamble.take(), &self.preamble_folder(), &self.path, project, root, texbin, stop);
             let usable = self.preamble.as_ref().is_some_and(|p| p.format(project, root, texbin).is_some());
             if let Some(base) = self.base.as_mut().and_then(Arc::get_mut).filter(|b| usable && b.record.is_none()) {
@@ -267,7 +280,11 @@ impl BuildFolder {
         show: impl FnOnce(Document, SyncTex) + Send + 'static,
     ) -> Option<()> {
         const FAST: u128 = 500;
-        if self.no_drafts || self.made_for.as_ref() != Some(&(project.to_owned(), root.to_owned())) || program_in(project).is_some() {
+        if self.no_drafts
+            || !self.is_whole()
+            || self.made_for.as_ref() != Some(&(project.to_owned(), root.to_owned()))
+            || program_in(project).is_some()
+        {
             return None;
         }
         let base = self.base.clone().filter(|b| b.took > FAST)?;

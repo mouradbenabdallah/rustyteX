@@ -11,7 +11,7 @@ const STATE: &str = "state";
 /// Open as long as somebody uses the folder.
 const LOCK: &str = "lock";
 /// Has to change with everything that is saved.
-const VERSION: &str = concat!("1 ", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("2 ", env!("CARGO_PKG_VERSION"));
 /// For so many documents, and so long after the last compilation.
 const MOST: usize = 10;
 const LONGEST: Duration = Duration::from_secs(60 * 86400);
