@@ -294,6 +294,19 @@ pub fn not_started(program: &str, e: &io::Error) -> String {
     own_line(program, &t!("{program} could not be started, because {reason}.", program, reason = why))
 }
 
+/// A program that Linux could not start, because the system does not have an old library of it.
+pub fn needs_library(program: &str, log: &str) -> Option<String> {
+    let library = log.split("error while loading shared libraries: ").nth(1)?.split(':').next()?;
+    let package = if library.starts_with("libcrypt.") { "libxcrypt-compat" } else { library };
+    let message = t!(
+        "{program} could not be started, because {library} is missing. Install {package} with the software manager of your system.",
+        program,
+        library,
+        package
+    );
+    Some(own_line(program, &message))
+}
+
 /// LaTeX has no place for its files.
 pub fn cannot_save(e: &io::Error) -> String {
     own_line("LaTeX", &t!("LaTeX could not save its files, because {reason}.", reason = reason(e)))
@@ -326,6 +339,8 @@ pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i3
         log.push_str(&own_line("", message));
     } else if !stop.requested() && no_memory(&log) {
         log.push_str(&needs_memory());
+    } else if let Some(missing) = needs_library("LaTeX", &log) {
+        log.push_str(&missing);
     } else if !stop.requested() && crashed(code) {
         log.push_str(&crash());
     }

@@ -4,6 +4,7 @@ mod files;
 mod pictures;
 mod preview;
 mod sharing;
+mod speed;
 mod window;
 mod writing;
 

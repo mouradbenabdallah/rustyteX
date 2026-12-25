@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use super::*;
+use crate::highlight::{self, Cache};
 use crate::theme::{icon, icon_button, icon_font, semibold, Palette, ACCENT};
 use crate::view::{ease_out, menu_item, BAR_HEIGHT};
 use crate::{format, latex, search, visual};
@@ -100,6 +101,15 @@ fn to_chars(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
         chars
     };
     ranges.iter().map(|r| at(r.start)..at(r.end)).collect()
+}
+
+/// Misspelled words in some lines, in characters.
+fn misspelled(speller: &mut Speller, colored: &mut Cache, text: &str, latex: bool, lines: &Range<usize>) -> Vec<Range<usize>> {
+    let part = highlight::lines(text, lines);
+    let words = speller.check(text, colored.prose(text, latex, &part));
+    let words: Vec<Range<usize>> = words.iter().map(|r| r.start - part.start..r.end - part.start).collect();
+    let before = text[..part.start].chars().count();
+    to_chars(&text[part], &words).into_iter().map(|r| before + r.start..before + r.end).collect()
 }
 
 /// The parts of the screen covered by a range of characters.
@@ -876,12 +886,6 @@ impl App {
         let lower = name.to_ascii_lowercase();
         let latex = [".tex", ".sty", ".cls", ".bib", ".ltx", ".def"].iter().any(|e| lower.ends_with(e));
         let spelled = [".tex", ".ltx", ".txt", ".md"].iter().any(|e| lower.ends_with(e));
-        if self.spelled_for != Some(self.revision) {
-            let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
-            let wrong = if spelled { self.speller.check(text) } else { Vec::new() };
-            self.misspelled = to_chars(text, &wrong);
-            self.spelled_for = Some(self.revision);
-        }
         let visual = self.cfg.visual && is_tex(name);
         if visual {
             // Wait until the mouse is released, so the text does not move away under the pointer.
@@ -995,6 +999,7 @@ impl App {
             let mut chars = 0;
             let mut visible: Option<Range<usize>> = None;
             let mut first_line = None;
+            let mut last_line = 1;
             let mut caret_line = None;
             for row in &galley.rows {
                 let y = origin.y + row.pos.y;
@@ -1013,6 +1018,7 @@ impl App {
                         caret_line = Some(number);
                     }
                     first_line.get_or_insert(number);
+                    last_line = number;
                     let from = visible.as_ref().map_or(chars, |v| v.start);
                     visible = Some(from..chars + count);
                 }
@@ -1023,6 +1029,19 @@ impl App {
                 }
             }
             self.reading_line = caret_line.or(first_line).unwrap_or(1);
+            let lines = first_line.unwrap_or(1) - 1..last_line;
+            let checked = self.spelled_for.as_ref().is_some_and(|(revision, checked)| *revision == self.revision && *checked == lines);
+            if !checked && !typed {
+                let text = &project.buffer;
+                self.misspelled =
+                    if spelled { misspelled(&mut self.speller, &mut self.tools.colored, text, latex, &lines) } else { Vec::new() };
+                self.spelled_for = Some((self.revision, lines.clone()));
+            }
+            if !visual && !self.tools.colored.show(lines) {
+                // After a jump to another part of the file.
+                ui.ctx().request_discard("colors");
+                ui.ctx().request_repaint();
+            }
 
             // Marks for matches go behind the text, spelling lines under it.
             if let Some(visible) = visible.filter(|_| !typed) {

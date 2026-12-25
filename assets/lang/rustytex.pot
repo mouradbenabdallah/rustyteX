@@ -292,6 +292,10 @@ msgstr ""
 msgid "rustyteX has to close because of a mistake in the program. {note}"
 msgstr ""
 
+#: src/app.rs
+msgid "{message} Close the window again to leave anyway."
+msgstr ""
+
 #: src/archive.rs
 msgid "it is damaged or incomplete. Download it again"
 msgstr ""
@@ -610,6 +614,10 @@ msgstr ""
 
 #: src/compile/tex.rs
 msgid "{program} could not be started, because {reason}."
+msgstr ""
+
+#: src/compile/tex.rs
+msgid "{program} could not be started, because {library} is missing. Install {package} with the software manager of your system."
 msgstr ""
 
 #: src/compile/tex.rs

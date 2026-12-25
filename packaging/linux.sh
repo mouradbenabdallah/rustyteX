@@ -40,7 +40,7 @@ Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Section: editors
 Priority: optional
 Homepage: $repository
-Depends: ca-certificates, curl, libc6 (>= 2.35), libegl1, libfontconfig1, libgcc-s1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libxkbcommon0, perl, xz-utils
+Depends: ca-certificates, curl, libc6 (>= 2.35), libcrypt1, libegl1, libfontconfig1, libgcc-s1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libxkbcommon0, perl, xz-utils
 Recommends: ghostscript, git, xdg-desktop-portal
 Description: Offline LaTeX reader, editor and compiler
  Write LaTeX documents and see their PDF at once. TeX is included, so nothing

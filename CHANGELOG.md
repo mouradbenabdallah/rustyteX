@@ -11,6 +11,7 @@
 - The search for symbols also knows French names and the names of the groups
 - Everything fits into a small window, also with a long project name
 - The PDF stays complete when Windows or another program has deleted temporary files of the app
+- Writing in very long files is about three times faster
 
 ## 3.0.1
 

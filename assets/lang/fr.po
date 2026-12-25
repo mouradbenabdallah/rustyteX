@@ -293,6 +293,10 @@ msgstr "Votre texte est enregistré."
 msgid "rustyteX has to close because of a mistake in the program. {note}"
 msgstr "rustyteX doit se fermer à cause d’une erreur dans le programme. {note}"
 
+#: src/app.rs
+msgid "{message} Close the window again to leave anyway."
+msgstr "{message} Fermez la fenêtre encore une fois pour quitter quand même."
+
 #: src/archive.rs
 msgid "it is damaged or incomplete. Download it again"
 msgstr "il est endommagé ou incomplet. Téléchargez-le à nouveau"
@@ -612,6 +616,10 @@ msgstr "le programme est endommagé. Réinstallez rustyteX"
 #: src/compile/tex.rs
 msgid "{program} could not be started, because {reason}."
 msgstr "{program} n’a pas pu démarrer, car {reason}."
+
+#: src/compile/tex.rs
+msgid "{program} could not be started, because {library} is missing. Install {package} with the software manager of your system."
+msgstr "{program} n’a pas pu démarrer, car {library} manque. Installez {package} avec le gestionnaire de logiciels de votre système."
 
 #: src/compile/tex.rs
 msgid "LaTeX could not save its files, because {reason}."

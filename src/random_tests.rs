@@ -145,6 +145,11 @@ fn read_all(text: &str, random: &mut Random) -> (Duration, &'static str) {
     timed("outline", &mut || drop(latex::outline(&files, "main.tex")));
     timed("complete", &mut || drop(latex::complete(text, a, &files, &["é.png".into(), "x.tex".into()])));
     timed("prose", &mut || highlight::prose(text).into_iter().for_each(|r| assert!(text.get(r).is_some())));
+    timed("colors", &mut || {
+        let count = text.split('\n').count();
+        let (a, b) = (random.below(count), random.below(count + 3));
+        highlight::check(text, a.min(b)..a.max(b));
+    });
     timed("formulas", &mut || {
         for f in math::formulas(text) {
             math::normalized(text, &f);

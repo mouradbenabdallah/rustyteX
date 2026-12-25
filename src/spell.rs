@@ -8,8 +8,6 @@ use std::sync::mpsc::{self, Receiver};
 
 use spellbook::Dictionary;
 
-use crate::highlight;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     /// French when the document loads French, English otherwise.
@@ -60,10 +58,10 @@ fn load(language: Language) -> Option<Dictionary> {
     Dictionary::new(aff, dic).ok()
 }
 
-/// Words worth checking: plain text without commands, math, numbers and abbreviations.
-fn words(text: &str) -> Vec<Range<usize>> {
+/// Words worth checking in some parts of a text: no numbers and abbreviations.
+fn words(text: &str, parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    for part in highlight::prose(text) {
+    for part in parts {
         let base = part.start;
         let part = &text[part];
         let mut start = None;
@@ -159,12 +157,12 @@ impl Speller {
         correct
     }
 
-    /// Byte ranges of the misspelled words.
-    pub fn check(&mut self, text: &str) -> Vec<Range<usize>> {
+    /// Byte ranges of the misspelled words in some parts of a text.
+    pub fn check(&mut self, text: &str, parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
         if self.dictionary.is_none() {
             return Vec::new();
         }
-        words(text).into_iter().filter(|r| !self.is_correct(&text[r.clone()])).collect()
+        words(text, parts).into_iter().filter(|r| !self.is_correct(&text[r.clone()])).collect()
     }
 
     pub fn suggest(&self, word: &str) -> Vec<String> {
@@ -197,9 +195,10 @@ impl Speller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::highlight::prose;
 
     fn wrong<'a>(speller: &mut Speller, text: &'a str) -> Vec<&'a str> {
-        speller.check(text).into_iter().map(|r| &text[r]).collect()
+        speller.check(text, prose(text)).into_iter().map(|r| &text[r]).collect()
     }
 
     fn speller(language: Language) -> Speller {

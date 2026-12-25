@@ -176,43 +176,106 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
 }
 
 /// Byte ranges of normal text, without commands, math and comments.
+#[cfg(test)]
 pub fn prose(text: &str) -> Vec<Range<usize>> {
-    let mut start = 0;
-    let mut out = Vec::new();
-    for (len, kind) in runs(text) {
-        if kind == Kind::Text {
-            out.push(start..start + len);
-        }
-        start += len;
-    }
-    out
+    Cache::default().prose(text, true, &(0..text.len()))
 }
 
+/// How many lines above and below the visible ones are colored too.
+const AROUND: usize = 250;
+
 /// The colored text of the last frame, which is usually still right.
+///
+/// Colors do not move any letters. So in long files only the lines around the visible ones have
+/// them, because every color is one more piece to go through for each key.
 #[derive(Default)]
 pub struct Cache {
-    key: Option<(bool, FontId, [Color32; 6], f32)>,
+    text: String,
+    latex: bool,
+    runs: Vec<(usize, Kind)>,
+    key: Option<(FontId, [Color32; 6], f32)>,
+    /// The visible lines of the last frame, and those with colors.
+    visible: Range<usize>,
+    colored: Range<usize>,
     job: LayoutJob,
 }
 
 impl Cache {
     pub fn layout(&mut self, text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
-        let key = Some((latex, font.clone(), [p.text, p.command, p.argument, p.math, p.comment, p.muted], wrap_width));
-        if self.key != key || self.job.text != text {
-            self.job = layout(text, latex, font, p, wrap_width);
+        let key = Some((font.clone(), [p.text, p.command, p.argument, p.math, p.comment, p.muted], wrap_width));
+        if self.read(text, latex) {
+            self.key = None;
+        }
+        // Colored again before the end of the colored lines comes into view.
+        let near = self.visible.start.saturating_sub(AROUND / 4)..self.visible.end + AROUND / 4;
+        let enough = self.colored.start <= near.start && self.colored.end >= near.end;
+        if !enough {
+            self.colored = self.visible.start.saturating_sub(AROUND)..self.visible.end + AROUND;
+        }
+        if !enough || self.key != key {
+            self.job = layout(text, &self.runs, lines(text, &self.colored), font, p, wrap_width);
             self.key = key;
         }
         self.job.clone()
     }
+
+    /// Remembers which lines are visible, counted from 0. Returns whether all of them have colors.
+    pub fn show(&mut self, visible: Range<usize>) -> bool {
+        self.visible = visible;
+        self.colored.start <= self.visible.start && self.visible.end <= self.colored.end
+    }
+
+    /// Normal text in a part of the text, without commands, math and comments.
+    pub fn prose(&mut self, text: &str, latex: bool, part: &Range<usize>) -> Vec<Range<usize>> {
+        self.read(text, latex);
+        let mut start = 0;
+        let mut out = Vec::new();
+        for (len, kind) in &self.runs {
+            let range = part.start.max(start)..part.end.min(start + len);
+            if *kind == Kind::Text && !range.is_empty() {
+                out.push(range);
+            }
+            start += len;
+        }
+        out
+    }
+
+    /// Reads the text again if it changed.
+    fn read(&mut self, text: &str, latex: bool) -> bool {
+        let changed = self.text != text || self.latex != latex || self.runs.is_empty();
+        if changed {
+            self.runs = if latex { runs(text) } else { vec![(text.len(), Kind::Text)] };
+            self.text.clear();
+            self.text.push_str(text);
+            self.latex = latex;
+        }
+        changed
+    }
 }
 
-pub fn layout(text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
+/// The byte range of some lines, counted from 0.
+pub fn lines(text: &str, lines: &Range<usize>) -> Range<usize> {
+    let mut starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1));
+    let start = starts.by_ref().nth(lines.start).unwrap_or(text.len());
+    let end = if lines.is_empty() { Some(start) } else { starts.nth(lines.len() - 1) };
+    start..end.unwrap_or(text.len())
+}
+
+/// The text with colors in a part of it.
+fn layout(text: &str, runs: &[(usize, Kind)], colored: Range<usize>, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
     let line_height = Some((font.size * 1.55).round());
-    let mut job = LayoutJob::default();
+    let mut job = LayoutJob { text: String::with_capacity(text.len()), ..Default::default() };
     job.wrap.max_width = wrap_width;
-    let runs = if latex && !text.is_empty() { runs(text) } else { vec![(text.len(), Kind::Text)] };
+    let mut add = |range: Range<usize>, color: Color32| {
+        if !range.is_empty() {
+            let format = TextFormat { font_id: font.clone(), color, line_height, ..Default::default() };
+            job.append(&text[range], 0.0, format);
+        }
+    };
+    add(0..colored.start, p.text);
     let mut start = 0;
     for (len, kind) in runs {
+        let end = start + len;
         let color = match kind {
             Kind::Text | Kind::Setting => p.text,
             Kind::Command => p.command,
@@ -221,11 +284,29 @@ pub fn layout(text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f3
             Kind::Comment => p.comment,
             Kind::Brace => p.muted,
         };
-        let format = TextFormat { font_id: font.clone(), color, line_height, ..Default::default() };
-        job.append(&text[start..start + len], 0.0, format);
-        start += len;
+        add(start.max(colored.start)..end.min(colored.end), color);
+        start = end;
     }
+    add(colored.end..text.len(), p.text);
     job
+}
+
+/// Tests that the visible lines look the same as with colors everywhere.
+#[cfg(test)]
+pub fn check(text: &str, visible: Range<usize>) {
+    let p = crate::theme::palette(false);
+    let color = |job: &LayoutJob, at: usize| job.sections.iter().find(|s| at < s.byte_range.end.0).map(|s| s.format.color);
+    let everything = layout(text, &runs(text), 0..text.len(), FontId::monospace(14.0), p, 700.0);
+    let mut cache = Cache::default();
+    cache.show(visible.clone());
+    let job = cache.layout(text, true, FontId::monospace(14.0), p, 700.0);
+    assert!(cache.show(visible.clone()));
+    assert_eq!(job.text, text);
+    assert_eq!(job.sections.last().map_or(0, |s| s.byte_range.end.0), text.len());
+    assert!(job.sections.windows(2).all(|s| s[0].byte_range.end == s[1].byte_range.start));
+    for at in lines(text, &visible).step_by(7) {
+        assert_eq!(color(&job, at), color(&everything, at), "at {at} of {text:?}");
+    }
 }
 
 #[cfg(test)]
@@ -299,5 +380,41 @@ mod tests {
             assert_eq!(runs(text).iter().map(|r| r.0).sum::<usize>(), text.len(), "{text:?}");
             assert!(colored(text).iter().all(|r| !r.0.is_empty()));
         }
+    }
+
+    #[test]
+    fn finds_the_place_of_lines() {
+        let text = "é\n\nthree\n";
+        let part = |from, to| &text[lines(text, &(from..to))];
+        assert_eq!((part(0, 1), part(0, 2), part(1, 2), part(2, 3)), ("é\n", "é\n\n", "\n", "three\n"));
+        assert_eq!((part(0, 9), part(3, 9), part(7, 9), part(1, 1)), (text, "", "", ""));
+        assert_eq!((lines("", &(0..5)), lines("one", &(0..1)), lines("one", &(1..2))), (0..0, 0..3, 3..3));
+    }
+
+    #[test]
+    fn long_files_have_colors_where_they_are_visible() {
+        let text = "Some \\textbf{text}, $x$ and more. % note\n".repeat(2000);
+        for visible in [0..40, 900..940, 1980..2001] {
+            check(&text, visible);
+        }
+        let p = crate::theme::palette(false);
+        let mut cache = Cache::default();
+        let shown = |cache: &mut Cache, text: &str, visible: Range<usize>| {
+            let before = cache.show(visible);
+            let count = cache.layout(text, true, FontId::monospace(14.0), p, 700.0).sections.len();
+            (before, count < 8000)
+        };
+        assert_eq!(shown(&mut cache, &text, 0..40), (false, true), "the first time");
+        assert_eq!(shown(&mut cache, &text, 100..140), (true, true), "scrolling has no gaps");
+        assert_eq!(shown(&mut cache, &text, 240..280), (true, true), "scrolling has no gaps");
+        assert_eq!(shown(&mut cache, &text, 1500..1540), (false, true), "a jump needs new colors");
+        assert_eq!(shown(&mut cache, &text.replace("Some", "Any"), 1500..1540), (true, true), "after writing");
+        // Colors do not change the size of the text.
+        let lines = |colored| layout(&text, &runs(&text), colored, FontId::monospace(14.0), p, 200.0);
+        let mut heights = Vec::new();
+        let _ = eframe::egui::Context::default().run_ui(Default::default(), |ui| {
+            heights = [0..0, 0..text.len()].map(|c| ui.fonts_mut(|f| f.layout_job(lines(c))).rect).to_vec();
+        });
+        assert_eq!(heights[0], heights[1]);
     }
 }

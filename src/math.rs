@@ -75,7 +75,7 @@ pub fn formulas(text: &str) -> Vec<Formula> {
             b'$' if rest.starts_with("$$") => Some((2, "$$".to_owned(), true, None)),
             b'$' => Some((1, "$".to_owned(), false, None)),
             _ => {
-                i += 1;
+                i += bytes[i..].iter().take_while(|b| !b"%\\$".contains(b)).count();
                 continue;
             }
         };

@@ -52,6 +52,10 @@ fn says_why_latex_cannot_run() {
     assert_eq!(problem().0, format!("LaTeX could not be started, because {expected}"));
     let damaged = io::Error::from_raw_os_error(if cfg!(windows) { 193 } else { 8 });
     assert!(not_started("Biber", &damaged).contains("Biber could not be started, because it is damaged. Install"));
+    let output = "/tmp/par/biber: error while loading shared libraries: libcrypt.so.1: cannot open shared object file: No such file";
+    let missing = needs_library("Biber", output).unwrap();
+    assert!(missing.contains("Biber could not be started, because libcrypt.so.1 is missing. Install libxcrypt-compat with"), "{missing}");
+    assert!(needs_library("Biber", "INFO - This is Biber 2.20").is_none());
     // A folder that is not there any more has no room either.
     assert!(no_room(&base).is_none() && !base.join("__room").exists());
     assert!(no_room(&base.join("gone")).unwrap().contains("LaTeX could not save its files"));

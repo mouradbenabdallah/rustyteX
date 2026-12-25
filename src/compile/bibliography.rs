@@ -124,10 +124,11 @@ pub fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str
             log.push_str(&format!("\nI couldn't open database file {}\n", item.rel));
         }
     }
+    let shown = if tool == "biber" { "Biber" } else { "BibTeX" };
     match outcome {
         Ok((_, true)) => log.push_str(&format!("\n{tool} timed out.\n")),
-        Ok(_) => {}
-        Err(e) => log.push_str(&not_started(if tool == "biber" { "Biber" } else { "BibTeX" }, &e)),
+        Ok(_) => log.push_str(&needs_library(shown, &log).unwrap_or_default()),
+        Err(e) => log.push_str(&not_started(shown, &e)),
     }
     Some(log)
 }

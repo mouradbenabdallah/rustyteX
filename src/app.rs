@@ -104,9 +104,9 @@ pub struct App {
     /// Look for suggestions although nothing was typed.
     pub suggest_now: bool,
     pub speller: Speller,
-    /// Misspelled words, in characters, and the revision they were computed for.
+    /// Misspelled words in the visible lines, in characters, and the revision and lines they were computed for.
     pub misspelled: Vec<std::ops::Range<usize>>,
-    pub spelled_for: Option<u64>,
+    pub spelled_for: Option<(u64, std::ops::Range<usize>)>,
     /// Language found in the document, and the revision it was found in.
     pub document_language: Language,
     pub language_for: Option<u64>,
@@ -677,7 +677,7 @@ impl App {
             self.warned = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if let Some((message, ..)) = &mut self.toast {
-                message.push_str(". Close the window again to leave anyway.");
+                *message = t!("{message} Close the window again to leave anyway.", message);
             }
         }
     }
