@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::compile::quiet_command;
 
-pub const RELEASES_URL: &str = "https://github.com/mouradbenabdallah/rustyteX/releases/latest";
+pub const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 
 /// Returns the version of the latest release if it is newer than this app. Blocks for up to
 /// 15 seconds, so call it from a background thread. Any failure, such as being offline, is None.
@@ -53,9 +53,9 @@ mod tests {
 
     #[test]
     fn reads_version_from_release_address() {
-        let url = "https://github.com/mouradbenabdallah/rustyteX/releases/tag/v2.1.0";
+        let url = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/tag/v2.1.0");
         assert_eq!(tag_version(url).as_deref(), Some("2.1.0"));
-        assert_eq!(tag_version("https://github.com/mouradbenabdallah/rustyteX/releases"), None);
+        assert_eq!(tag_version(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")), None);
         assert_eq!(tag_version(""), None);
     }
 }

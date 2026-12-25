@@ -4,6 +4,7 @@ version = "3.0.1"
 edition = "2021"
 description = "Offline desktop LaTeX editor and compiler for Fedora Linux and Windows"
 license = "MIT"
+# The app takes its links from here: updates, "Report a problem" and the project page.
 repository = "https://github.com/mouradbenabdallah/rustyteX"
 readme = "README.md"
 keywords = ["latex", "tex", "editor", "pdf", "xetex"]

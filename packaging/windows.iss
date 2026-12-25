@@ -1,6 +1,10 @@
-; Inno Setup script. Build with: ISCC /DAppVersion=2.0.0 packaging\windows.iss
+; Inno Setup script. Build with: ISCC /DAppVersion=2.0.0 /DRepository=https://... packaging\windows.iss
+; Both values are in Cargo.toml.
 #ifndef AppVersion
   #error Pass the version with /DAppVersion=x.y.z
+#endif
+#ifndef Repository
+  #error Pass the address of the project with /DRepository=https://...
 #endif
 
 [Setup]
@@ -8,7 +12,7 @@ AppId={{7E0B5B0C-3C55-4B0E-9E55-2A7D7B1C6F31}
 AppName=rustyteX
 AppVersion={#AppVersion}
 AppPublisher=rustyteX
-AppPublisherURL=https://github.com/mouradbenabdallah/rustyteX
+AppPublisherURL={#Repository}
 DefaultDirName={autopf}\rustyteX
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE

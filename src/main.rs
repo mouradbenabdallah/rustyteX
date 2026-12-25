@@ -1719,7 +1719,7 @@ impl App {
                 theme::dialog_title(ui, "rustyteX", 380.0);
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.label("An offline LaTeX reader and editor for Windows and Fedora.");
-                ui.hyperlink_to("Project page", "https://github.com/mouradbenabdallah/rustyteX");
+                ui.hyperlink_to("Project page", env!("CARGO_PKG_REPOSITORY"));
                 ui.add_space(8.0);
                 if ui.checkbox(&mut self.cfg.check_updates, "Check for updates at startup").changed() {
                     save_config(&self.cfg);

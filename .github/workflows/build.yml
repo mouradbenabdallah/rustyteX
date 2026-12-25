@@ -56,9 +56,10 @@ jobs:
       - name: Build the installer and portable ZIP
         run: |
           version=$(cargo pkgid | sed 's/.*[#@]//')
+          repository=$(sed -n 's/^repository = "\(.*\)"$/\1/p' Cargo.toml)
           choco install innosetup -y --no-progress
           mkdir -p dist
-          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" packaging/windows.iss
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" "/DRepository=$repository" packaging/windows.iss
           cp LICENSE LICENSE.txt
           app=portable/rustyteX
           mkdir -p "$app/resources"
@@ -216,7 +217,7 @@ jobs:
           path: dist
           pattern: packages-*
           merge-multiple: true
-      # Anyone can check a download with: gh attestation verify FILE --repo mouradbenabdallah/rustyteX
+      # Anyone can check a download with: gh attestation verify FILE --repo OWNER/PROJECT
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: dist/*
