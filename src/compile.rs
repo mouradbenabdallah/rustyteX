@@ -986,7 +986,7 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         }
         result = compile_once(folder, known, project, root, texbin, None, stop);
     }
-    if !result.ok && !stop.requested() {
+    if !result.ok && !stop.requested() && result.passes > 0 {
         result.log.insert_str(0, &no_room(&folder.path).unwrap_or_default());
     }
     folder.finish_draft();
@@ -1013,6 +1013,10 @@ fn compile_once(
     let Ok(root_rel) = root.strip_prefix(project) else {
         return fail(-2, "Root file is not inside the project folder.".into(), 0);
     };
+    if !project.is_dir() {
+        let log = format!("{OWN}The project folder is not there any more. It was moved or renamed, or its drive is not connected.\n");
+        return fail(-2, log, 0);
+    }
     if let Some(name) = program_in(project) {
         let log = format!(
             "! The project folder contains the program {name}, which LaTeX could start by mistake.\n\
@@ -1236,6 +1240,9 @@ mod tests {
         fs::write(base.join("a.pdf"), "%PDF-1.5\nall of it\n%%EOF\n").unwrap();
         assert!(result_files(&base, "a", &project).is_some());
         assert!(crashed(None) && crashed(Some(-1_073_741_819)) && !crashed(Some(1)) && !crashed(Some(0)));
+        // The project was renamed while it is open.
+        fs::rename(&project, base.join("new name")).unwrap();
+        assert_eq!(problem().0, "The project folder is not there any more");
         let _ = fs::remove_dir_all(base);
     }
 

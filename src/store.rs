@@ -23,7 +23,7 @@ pub fn reason(e: &io::Error) -> String {
         Some(32 | 33) => IN_USE,
         Some(39 | 112) => FULL,
         Some(19) => PROTECTED,
-        Some(123 | 267) => BAD_NAME,
+        Some(123) => BAD_NAME,
         Some(111 | 206) => TOO_LONG,
         Some(15 | 21 | 51 | 53 | 55 | 59 | 64 | 67 | 1167 | 1222 | 1231) => AWAY,
         Some(362 | 377..=398 | 404 | 426) => CLOUD,
@@ -32,7 +32,7 @@ pub fn reason(e: &io::Error) -> String {
         Some(8 | 14 | 1450 | 1455) => NO_MEMORY,
         _ => match e.kind() {
             ErrorKind::PermissionDenied => FORBIDDEN,
-            ErrorKind::NotFound => GONE,
+            ErrorKind::NotFound | ErrorKind::NotADirectory => GONE,
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FULL,
             ErrorKind::ReadOnlyFilesystem => PROTECTED,
             ErrorKind::InvalidFilename => TOO_LONG,
