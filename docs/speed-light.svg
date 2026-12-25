@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 405" width="760" height="405" role="img" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>Seconds to compile after a change</title>
+<desc>50 pages: chapter 0.6 s, all pages 1.2 s, XeLaTeX on its own 6.7 s; 100 pages: chapter 0.7 s, all pages 2.0 s, XeLaTeX on its own 13.2 s; 200 pages: chapter 0.7 s, all pages 3.7 s, XeLaTeX on its own 26.4 s</desc>
+<style>.run{transform-box:fill-box;transform-origin:0 50%;animation:run linear both}@keyframes run{from{transform:scaleX(0)}}.live{display:none}
+@media(prefers-reduced-motion:reduce){.run{animation:none}}@media(prefers-reduced-motion:no-preference){.live{display:inline}}</style>
+<text x="0" y="26" font-size="21" font-weight="650" fill="#1f2328">Seconds to compile after a change</text>
+<text x="0" y="51" font-size="15" fill="#59636e">Reports with pictures, tables and formulas. Shorter is better.</text>
+<rect x="0" y="75" width="12" height="12" rx="3" fill="#c8501e"/><text x="19" y="86" font-size="15" fill="#1f2328">Your chapter</text>
+<rect x="136.2" y="75" width="12" height="12" rx="3" fill="#257de0"/><text x="155.2" y="86" font-size="15" fill="#1f2328">All pages</text>
+<rect x="249.59999999999997" y="75" width="12" height="12" rx="3" fill="#a4adb7"/><text x="268.59999999999997" y="86" font-size="15" fill="#1f2328">XeLaTeX on its own</text>
+<path d="M131.5 114V355" stroke="#d1d9e0"/>
+<text x="0" y="147.5" font-size="17" font-weight="600" fill="#1f2328">50 pages</text><text x="0" y="166.5" font-size="14" fill="#59636e">40 pictures</text>
+<path d="M132 122h9.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-9.8z" fill="#c8501e" opacity=".25"/><path class="run" style="animation-duration:0.646s" d="M132 122h9.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-9.8z" fill="#c8501e"/>
+<text x="153.8" y="135.5" font-size="15" font-weight="600" fill="#1f2328">0.6 s</text>
+<path d="M132 141h21.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-21.8z" fill="#257de0" opacity=".25"/><path class="run" style="animation-duration:1.21s" d="M132 141h21.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-21.8z" fill="#257de0"/>
+<text x="165.8" y="154.5" font-size="15" font-weight="600" fill="#1f2328">1.2 s</text>
+<path d="M132 160h138.4a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-138.4z" fill="#a4adb7" opacity=".25"/><path class="run" style="animation-duration:6.69s" d="M132 160h138.4a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-138.4z" fill="#a4adb7"/>
+<text x="282.4" y="173.5" font-size="15" font-weight="400" fill="#59636e">6.7 s</text>
+<text x="0" y="232.5" font-size="17" font-weight="600" fill="#1f2328">100 pages</text><text x="0" y="251.5" font-size="14" fill="#59636e">83 pictures</text>
+<path d="M132 207h10.3a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-10.3z" fill="#c8501e" opacity=".25"/><path class="run" style="animation-duration:0.67s" d="M132 207h10.3a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-10.3z" fill="#c8501e"/>
+<text x="154.3" y="220.5" font-size="15" font-weight="600" fill="#1f2328">0.7 s</text>
+<path d="M132 226h37.7a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-37.7z" fill="#257de0" opacity=".25"/><path class="run" style="animation-duration:1.96s" d="M132 226h37.7a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-37.7z" fill="#257de0"/>
+<text x="181.7" y="239.5" font-size="15" font-weight="600" fill="#1f2328">2.0 s</text>
+<path d="M132 245h276.4a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-276.4z" fill="#a4adb7" opacity=".25"/><path class="run" style="animation-duration:13.17s" d="M132 245h276.4a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-276.4z" fill="#a4adb7"/>
+<text x="420.4" y="258.5" font-size="15" font-weight="400" fill="#59636e">13.2 s</text>
+<text x="0" y="317.5" font-size="17" font-weight="600" fill="#1f2328">200 pages</text><text x="0" y="336.5" font-size="14" fill="#59636e">171 pictures</text>
+<path d="M132 292h10.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-10.9z" fill="#c8501e" opacity=".25"/><path class="run" style="animation-duration:0.701s" d="M132 292h10.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-10.9z" fill="#c8501e"/>
+<text x="154.9" y="305.5" font-size="15" font-weight="600" fill="#1f2328">0.7 s</text>
+<path d="M132 311h74.6a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-74.6z" fill="#257de0" opacity=".25"/><path class="run" style="animation-duration:3.69s" d="M132 311h74.6a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-74.6z" fill="#257de0"/>
+<text x="218.6" y="324.5" font-size="15" font-weight="600" fill="#1f2328">3.7 s</text>
+<path d="M132 330h558.0a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-558.0z" fill="#a4adb7" opacity=".25"/><path class="run" style="animation-duration:26.4s" d="M132 330h558.0a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-558.0z" fill="#a4adb7"/>
+<text x="702.0" y="343.5" font-size="15" font-weight="400" fill="#59636e">26.4 s</text>
+<text class="live" x="132" y="383" font-size="14" fill="#59636e">The bars run in real time.</text></svg>

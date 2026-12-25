@@ -1,77 +1,180 @@
 <div align="center">
 
-<img src="packaging/rustytex.svg" width="96" alt="">
+<img src="packaging/rustytex.svg" width="112" alt="">
 
 # rustyteX
 
-**An offline LaTeX reader and editor for Windows and Fedora, written in Rust.**
+**The fast LaTeX editor for Windows and Fedora.**<br>
+Write on the left and see the PDF on the right. It works offline, without an account, and it is free.
 
+[![Version](https://img.shields.io/github/v/release/mouradbenabdallah/rustyteX?label=version&color=c8501e)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mouradbenabdallah/rustyteX/total?color=2370cd)](https://github.com/mouradbenabdallah/rustyteX/releases)
 [![Build](https://github.com/mouradbenabdallah/rustyteX/actions/workflows/build.yml/badge.svg)](https://github.com/mouradbenabdallah/rustyteX/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/github/v/release/mouradbenabdallah/rustyteX)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
-[![MIT license](https://img.shields.io/github/license/mouradbenabdallah/rustyteX)](LICENSE)
+[![License](https://img.shields.io/github/license/mouradbenabdallah/rustyteX?color=0a7d3b)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/mouradbenabdallah/rustyteX?style=flat&color=8957e5)](https://github.com/mouradbenabdallah/rustyteX/stargazers)
 
-[Download](https://github.com/mouradbenabdallah/rustyteX/releases/latest) · [Install](#install) · [Build from source](#build-from-source)
+[![Download for Windows](https://img.shields.io/badge/Download_for-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Download for Fedora](https://img.shields.io/badge/Download_for-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Discord: bllobbby](https://img.shields.io/badge/Discord-bllobbby-5865f2?style=for-the-badge&logo=discord&logoColor=white)](#contact)
 
-![rustyteX with LaTeX source on the left and the PDF on the right](docs/screenshot-main.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/main-dark.png">
+  <img src="docs/main-light.png" alt="rustyteX with the project on the left, LaTeX source in the middle and the PDF on the right">
+</picture>
 
 </div>
 
-Open a `.tex` file, see the PDF next to the source, and edit: the preview updates by itself.
-There is no account, and your documents are ordinary files on your computer. They leave it only if
-you share a project or sync it with GitHub.
-TeX is included on Windows and installed automatically on Fedora.
+## Fast, also with 200 pages
+
+Change a word, and the chapter you are writing is there after less than a second. The other pages
+follow a moment later.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/speed-dark.svg">
+  <img src="docs/speed-light.svg" width="760" alt="Bar chart: seconds to compile after a change, for reports of 50, 100 and 200 pages. The numbers are in the table below.">
+</picture>
+
+| Report | Your chapter | All pages | XeLaTeX on its own |
+| :--- | ---: | ---: | ---: |
+| **50 pages**, 40 pictures | **0.6 s** | 1.2 s | 6.7 s |
+| **100 pages**, 83 pictures | **0.7 s** | 2.0 s | 13.2 s |
+| **200 pages**, 171 pictures | **0.7 s** | 3.7 s | 26.4 s |
+
+- **Packages are loaded once** and not again for every PDF.
+- **Pictures are prepared once**, and again only when they change.
+- **Your chapter is compiled on its own** while the whole document is compiled at the same time.
+
+<details>
+<summary><b>How this was measured</b></summary>
+<br>
+
+On an ordinary PC (Intel Core i5-12400F, Windows 11), with reports that have chapters of about
+11 pages, pictures, tables, formulas, a table of contents and sources. The times are the middle of
+eight changes in different chapters. *XeLaTeX on its own* is one run of `xelatex` with the same
+report; a finished document often needs two or three of them.
+
+The very first time, everything has to be prepared: the first pages of these reports appear after
+2 to 6 seconds, and all pages after 4 to 12 seconds. When you open a report again, the pages from
+last time are there at once.
+
+To measure your own computer, [get the source code](#build-from-source) and run
+`cargo test --release times_reports -- --ignored --nocapture`.
+
+</details>
 
 ## Features
 
-- **Opens what you have:** a single `.tex` file or a whole project folder, from the menu, by drag and drop, or from the command line
-- **Visual editor:** write with real headings, lists, formulas, tables and pictures, or switch to the LaTeX code at any time
-- **Toolbar, table editor and symbol search;** you can also draw a symbol to find it
-- **Formula preview** while you type, and pictures added by pasting them
-- **Work together** on one project, with everyone's cursor visible ([how it works](#work-together))
-- **GitHub sync:** commit, push and pull without leaving the app; it needs [Git](https://git-scm.com), and the app helps you install it
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/visual-dark.png">
+  <img src="docs/visual-light.png" alt="A formula, a heading and a chart in the visual editor">
+</picture>
+<br><b>Write without seeing code</b><br>
+Headings, formulas, tables and pictures look like the finished document. Switch between Code and
+Visual at any time.
+</td>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/mistakes-dark.png">
+  <img src="docs/mistakes-light.png" alt="Two mistakes under the editor, each with a button that repairs it">
+</picture>
+<br><b>Mistakes in simple words</b><br>
+See what is wrong and where, and repair many mistakes with one click. The pages that work are shown
+anyway.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/suggest-dark.png">
+  <img src="docs/suggest-light.png" alt="The labels of the project under the word being typed">
+</picture>
+<br><b>Suggestions while you type</b><br>
+Commands, labels, citations and files of your whole project.
+</td>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/table-dark.png">
+  <img src="docs/table-light.png" alt="The table editor with four rows of numbers">
+</picture>
+<br><b>Tables like in a spreadsheet</b><br>
+Fill in the cells, or paste them from Excel.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/symbols-dark.png">
+  <img src="docs/symbols-light.png" alt="A sum sign drawn by hand, with the best matches next to it">
+</picture>
+<br><b>Draw a symbol to find it</b><br>
+Or search it by its name.
+</td>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures-dark.png">
+  <img src="docs/pictures-light.png" alt="A picture of the project in its own tab, with the others below">
+</picture>
+<br><b>Pictures</b><br>
+Look at the pictures of your project and add them with one click, or paste them into the text.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/templates-dark.png">
+  <img src="docs/templates-light.png" alt="The templates with small pictures of their first pages">
+</picture>
+<br><b>14 templates</b><br>
+Report, thesis, slides, lab report, homework, CV, letter and more.
+</td>
+<td valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/together-dark.png">
+  <img src="docs/together-light.png" alt="The cursors of two other people in the text, with their names">
+</picture>
+<br><b>Work together</b><br>
+Invite others and see where they write. <a href="#work-together">How it works</a>
+</td>
+</tr>
+</table>
+
+**And also**
+
+- **Opens what you have:** one `.tex` file, a folder, or a ZIP from another editor. It finds the main
+  document itself, whatever its name is
+- **PDF preview** in one long scroll that keeps your place. Double-click the text to find it in the PDF, and
+  the other way round
+- **Live preview:** the PDF follows shortly after you stop typing
 - **Missing LaTeX packages** are installed with one click
-- **Continuous PDF preview:** scroll through the whole document, zoom, and keep your place when you recompile
-- **Citations and references** resolved automatically with BibTeX or Biber and repeated XeTeX runs
-- **Live preview** that updates shortly after you stop typing
-- **Jump between code and PDF** by double-clicking either one
-- **Suggestions while you type:** commands, environments, labels, citations and files
-- **Find and replace** in one file or the whole project
-- **Outline, tabs and a command palette** to move around large documents
+- **Citations and references** with BibTeX or Biber, resolved automatically
+- **GitHub sync:** commit, push and pull without leaving the app
+- **Find and replace** in a file or in the whole project
 - **Spell checking** in English and French
-- **Focus mode** for writing and **full-screen presentation** for slides
-- **Clear errors:** problems are listed under the editor; click one to jump to its line
-- **Autosave** while you type
-- **Template gallery** with previews: reports, papers, theses, slides, letters, resumes and more
-- **Welcome page** to start a project, open a folder, import a ZIP or continue a recent project
-- **ZIP import and export** to move projects between computers
-- **Light and dark themes** with an animated switch
-- **Update notifications** when a new version is released
-
-![The visual editor shows headings, formulas and lists as they will look](docs/screenshot-visual.png)
-
-| Suggestions while typing | Search in the project |
-| --- | --- |
-| ![A list of commands under the word being typed](docs/screenshot-complete.png) | ![Search results from all files](docs/screenshot-find.png) |
-
-| Welcome page | Light theme | Errors |
-| --- | --- | --- |
-| ![The welcome page with recent projects](docs/screenshot-welcome.png) | ![The light theme](docs/screenshot-light.png) | ![A LaTeX error shown with its file and line](docs/screenshot-error.png) |
+- **Outline, tabs and a command palette** for long documents
+- **Autosave** while you type, and safe saving that never leaves half a file
+- **Focus mode**, and full-screen presentation for slides
+- **Light and dark theme** with an animated switch
 
 ## Install
 
-Get the app from the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
+Everything is on the page of the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
 
 ### Windows 10 and 11
 
-Download and run the file ending in `windows-x64-setup.exe`. TeX is included, so there is nothing
-else to install. The installer is not code-signed, so Windows may show a warning: choose
-*More info*, then *Run anyway*.
+Download the file that ends in `windows-x64-setup.exe` and run it. TeX is included, so there is
+nothing else to install.
 
-To open files by double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
-If you prefer not to install anything, unpack the `portable.zip` instead.
+> [!NOTE]
+> The installer is not code-signed, so Windows may show a warning. Choose *More info*, then
+> *Run anyway*.
 
-The included TeX has the most common LaTeX packages. If a document needs another one, rustyteX
-tells you and installs it when you press *Install*.
+> [!TIP]
+> If you do not want to install anything, unpack the `portable.zip` and start `rustytex.exe`.
+
+To open files with a double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
 
 ### Fedora
 
@@ -86,12 +189,12 @@ and lets Fedora install it when you press *Install*.
 
 ## Use
 
-```
-rustytex                 # show the welcome page
-rustytex paper.tex       # open and compile one document
-rustytex my-thesis/      # open a project folder
-rustytex --relay         # run a relay for working together
-```
+Open a file or a folder, and write. If you open a chapter, rustyteX opens the whole project it
+belongs to.
+
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
+<br>
 
 | Key | Action |
 | --- | --- |
@@ -114,14 +217,35 @@ rustytex --relay         # run a relay for working together
 | Ctrl+M, Ctrl+Shift+M | Formula in the text, on its own line |
 | Ctrl+L | Show or hide the log |
 
-If you open a `.tex` file directly, that file is compiled. If you open a folder, rustyteX compiles
-its `main.tex`, or the file you are editing if there is no `main.tex`.
+</details>
+
+<details>
+<summary><b>From the command line</b></summary>
+<br>
+
+```
+rustytex                 # show the welcome page
+rustytex paper.tex       # open and compile one document
+rustytex my-thesis/      # open a project folder
+rustytex --relay         # run a relay for working together
+```
 
 To use a different TeX installation, set the `TEXBIN` environment variable to the folder that
 contains `xelatex`.
 
-At startup, rustyteX asks GitHub for the latest version number and nothing else. To turn this
-off, open *Help > About rustyteX* and untick *Check for updates at startup*.
+</details>
+
+<details>
+<summary><b>Your data</b></summary>
+<br>
+
+Your documents are ordinary files on your computer. They leave it only if you share a project or
+sync it with GitHub.
+
+At startup, rustyteX asks GitHub for the latest version number and nothing else. To turn this off,
+open *Help > About rustyteX* and untick *Check for updates at startup*.
+
+</details>
 
 ## Work together
 
@@ -133,10 +257,13 @@ it under *Join a shared project* on the welcome page. Everyone gets a full copy 
   `rustytex --relay` on any server that can be reached on TCP port 47600, and enter its address when
   you start sharing.
 
+> [!IMPORTANT]
+> Anyone who has the invitation can read and change the project while it is shared, so send it only to
+> people you trust.
+
 Everything is encrypted between the participants with a key that is part of the invitation; a relay
-only passes it on and stores nothing. Anyone who has the invitation can read and change the project
-while it is shared, so send it only to people you trust. The session ends when the person who started
-it closes the project. Deleting or renaming a file is not passed on to the others.
+only passes it on and stores nothing. The session ends when the person who started it closes the
+project. Deleting or renaming a file is not passed on to the others.
 
 ## Build from source
 
@@ -149,6 +276,16 @@ cargo run --release
 ```
 
 `cargo test` runs the tests. Those that need `xelatex` are skipped if it is not installed.
+
+## Contact
+
+A question, an idea, or something does not work?
+
+[![Discord: bllobbby](https://img.shields.io/badge/Discord-bllobbby-5865f2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/channels/@me)
+[![Open an issue](https://img.shields.io/badge/GitHub-Open_an_issue-c8501e?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/issues/new)
+
+On Discord, add **`bllobbby`** as a friend and write to me. In the app, *Help > Report a problem*
+prepares a report that you can read and change before you send it.
 
 ## Contributing
 
