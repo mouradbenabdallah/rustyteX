@@ -2,13 +2,11 @@
 
 use crate::latex::{self, FileInfo};
 use crate::spell::Language;
+use crate::store;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File};
-use std::io;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Template {
@@ -527,23 +525,44 @@ pub fn save_config(cfg: &Config) {
     let _ = crate::store::write(&path, out.as_bytes());
 }
 
+/// Where new projects go: the folder for documents, wherever the system has it.
 pub fn default_workspace() -> PathBuf {
-    if cfg!(windows) {
-        if let Some(docs) = std::env::var_os("USERPROFILE") {
-            let docs = PathBuf::from(docs).join("Documents");
-            if docs.is_dir() {
-                return docs.join("rustyteX");
-            }
-        }
-    } else if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        let docs = home.join("Documents");
-        if docs.is_dir() {
-            return docs.join("rustyteX");
-        }
-        return home.join("rustyteX");
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let usual = home.as_ref().map(|home| home.join("Documents"));
+    let folder = documents_folder(home.as_deref()).into_iter().chain(usual).find(|folder| folder.is_dir());
+    folder.or(home).unwrap_or_else(std::env::temp_dir).join("rustyteX")
+}
+
+/// The folder for documents may be on another disk or, very often, inside OneDrive.
+#[cfg(windows)]
+fn documents_folder(_: Option<&Path>) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};
+    let mut text = std::ptr::null_mut();
+    // SAFETY: the system stores a text that ends with 0, or null, and the text is freed once.
+    unsafe {
+        let result = SHGetKnownFolderPath(&FOLDERID_Documents, 0, std::ptr::null_mut(), &mut text);
+        let length = if text.is_null() { 0 } else { (0..).take_while(|i| *text.add(*i) != 0).count() };
+        let path = (result == 0 && length > 0).then(|| std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, length)));
+        CoTaskMemFree(text.cast());
+        path.map(PathBuf::from)
     }
-    std::env::temp_dir().join("rustyteX")
+}
+
+/// Its name depends on the language of the desktop.
+#[cfg(not(windows))]
+fn documents_folder(home: Option<&Path>) -> Option<PathBuf> {
+    let settings = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(home?.join(".config")))?;
+    named_documents(&fs::read_to_string(settings.join("user-dirs.dirs")).ok()?, home?)
+}
+
+#[cfg(any(not(windows), test))]
+fn named_documents(settings: &str, home: &Path) -> Option<PathBuf> {
+    let line = settings.lines().find_map(|line| line.trim().strip_prefix("XDG_DOCUMENTS_DIR="))?.trim_matches('"');
+    let folder = line.strip_prefix("$HOME").map_or_else(|| PathBuf::from(line), |rest| home.join(rest.trim_start_matches('/')));
+    // Without a folder for documents, the setting names the home folder.
+    (folder != home && folder.is_absolute()).then_some(folder)
 }
 
 /// A path for display, with the home folder written as `~`.
@@ -556,17 +575,23 @@ pub fn short_path(path: &Path) -> String {
 }
 
 /// Creates the example project and returns its folder.
-pub fn ensure_welcome(workspace: &Path) -> PathBuf {
+pub fn ensure_welcome(workspace: &Path) -> Result<PathBuf, String> {
     let dir = unique_dir(workspace, "Welcome");
-    let _ = fs::create_dir_all(&dir);
-    for (rel, content) in Template::Report.files("Welcome to rustyteX") {
+    fill(&dir, Template::Report, "Welcome to rustyteX")?;
+    Ok(dir)
+}
+
+fn fill(dir: &Path, template: Template, title: &str) -> Result<(), String> {
+    let failed = |path: &Path, e: std::io::Error| format!("Could not create {}: {}.", path.display(), store::reason(&e));
+    fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
+    for (rel, content) in template.files(title) {
         let path = dir.join(rel);
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
         }
-        let _ = fs::write(path, content);
+        fs::write(&path, content).map_err(|e| failed(&path, e))?;
     }
-    dir
+    Ok(())
 }
 
 pub fn unique_dir(parent: &Path, name: &str) -> PathBuf {
@@ -584,13 +609,32 @@ pub fn sanitize_project_name(name: &str) -> Result<String, String> {
     if name.is_empty() {
         return Err("Enter a project name.".into());
     }
-    if name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) {
-        return Err("The project name cannot contain / \\ : or NUL.".into());
+    if let Some(problem) = wrong_name(name) {
+        return Err(problem);
     }
     if name.chars().count() > 80 {
         return Err("The project name is too long.".into());
     }
     Ok(name.to_string())
+}
+
+/// Why a file or folder cannot have this name.
+pub fn wrong_name(name: &str) -> Option<String> {
+    const BAD: &str = "/\\:*?\"<>|";
+    if let Some(bad) = name.chars().find(|c| c.is_control() || BAD.contains(*c)) {
+        return Some(if bad.is_control() { "The name contains a character that cannot be seen.".into() } else { format!("The name cannot contain {bad}") });
+    }
+    if name.trim_end_matches(['.', ' ']).is_empty() {
+        return Some("Enter a name.".into());
+    }
+    is_device(name).then(|| format!("Windows keeps the name {name} for itself. Choose another one."))
+}
+
+/// Names that Windows keeps for devices, such as `aux` and `con.tex`.
+pub fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    let numbered = stem.strip_prefix("com").or(stem.strip_prefix("lpt")).is_some_and(|n| n.len() == 1 && n.starts_with(|c: char| c.is_ascii_digit()));
+    numbered || ["con", "prn", "aux", "nul"].contains(&stem.as_str())
 }
 
 pub fn create_project(parent: &Path, name: &str, template: Template) -> Result<PathBuf, String> {
@@ -599,14 +643,7 @@ pub fn create_project(parent: &Path, name: &str, template: Template) -> Result<P
     if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false) {
         return Err(format!("Folder already exists and is not empty: {}", dir.display()));
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("Could not create folder: {e}"))?;
-    for (rel, content) in template.files(&name) {
-        let path = dir.join(&rel);
-        if let Some(p) = path.parent() {
-            fs::create_dir_all(p).map_err(|e| format!("Could not create folder: {e}"))?;
-        }
-        fs::write(&path, content).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    }
+    fill(&dir, template, &name)?;
     Ok(dir)
 }
 
@@ -790,118 +827,6 @@ fn read_folder(dir: &Path) -> Vec<(String, bool)> {
         .collect()
 }
 
-// ---------- ZIP ----------
-
-const MAX_ZIP_BYTES: u64 = 600 * 1024 * 1024;
-const MAX_ZIP_FILES: usize = 5000;
-
-pub fn import_zip(zip_path: &Path, workspace: &Path) -> Result<PathBuf, String> {
-    let file = File::open(zip_path).map_err(|e| format!("Could not open ZIP: {e}"))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
-    let stem = zip_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported");
-    let stem = if sanitize_project_name(stem).is_ok() { stem.to_string() } else { "Imported".into() };
-    fs::create_dir_all(workspace).map_err(|e| format!("Could not create workspace: {e}"))?;
-    let dest = unique_dir(workspace, &stem);
-    fs::create_dir_all(&dest).map_err(|e| format!("Could not create folder: {e}"))?;
-
-    let mut total: u64 = 0;
-    let mut count = 0;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("Could not read ZIP entry: {e}"))?;
-        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            continue;
-        };
-        let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
-        if first.as_deref() == Some("__MACOSX") {
-            continue;
-        }
-        // Git settings and hooks can start programs, and exported projects do not have them either.
-        if rel.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
-            continue;
-        }
-        // On Windows a colon writes to a hidden part of another file.
-        if cfg!(windows) && rel.to_string_lossy().contains(':') {
-            continue;
-        }
-        count += 1;
-        if count > MAX_ZIP_FILES {
-            let _ = fs::remove_dir_all(&dest);
-            return Err("ZIP archive has too many files (limit 5000).".into());
-        }
-        total = total.saturating_add(entry.size());
-        if total > MAX_ZIP_BYTES {
-            let _ = fs::remove_dir_all(&dest);
-            return Err("ZIP archive is too large (limit 600 MB uncompressed).".into());
-        }
-        let out_path = dest.join(&rel);
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| format!("Could not create folder: {e}"))?;
-        } else {
-            if let Some(p) = out_path.parent() {
-                fs::create_dir_all(p).map_err(|e| format!("Could not create folder: {e}"))?;
-            }
-            let mut out = File::create(&out_path).map_err(|e| format!("Could not write {}: {e}", out_path.display()))?;
-            // Fails if there is more than the stated size.
-            io::copy(&mut entry, &mut out).map_err(|e| format!("Could not extract {}: {e}", out_path.display()))?;
-        }
-    }
-
-    // If everything was inside a single top-level folder, open that folder instead.
-    if !dest.join("main.tex").is_file() {
-        let children: Vec<PathBuf> = fs::read_dir(&dest)
-            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
-            .unwrap_or_default();
-        if children.len() == 1 && children[0].is_dir() {
-            return Ok(children[0].clone());
-        }
-    }
-    Ok(dest)
-}
-
-pub fn export_zip(root: &Path, zip_path: &Path) -> Result<(), String> {
-    let file = File::create(zip_path).map_err(|e| format!("Could not create ZIP: {e}"))?;
-    let mut writer = ZipWriter::new(file);
-    let options: SimpleFileOptions = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let mut files = Vec::new();
-    collect_export_files(root, "", &mut files, 0);
-    for rel in files {
-        let full = root.join(&rel);
-        let data = fs::read(&full).map_err(|e| format!("Could not read {}: {e}", full.display()))?;
-        writer.start_file(rel.replace('\\', "/"), options).map_err(|e| format!("ZIP error: {e}"))?;
-        use std::io::Write;
-        writer.write_all(&data).map_err(|e| format!("ZIP error: {e}"))?;
-    }
-    writer.finish().map_err(|e| format!("Could not finish ZIP: {e}"))?;
-    Ok(())
-}
-
-fn collect_export_files(root: &Path, rel: &str, out: &mut Vec<String>, level: usize) {
-    if level > 12 {
-        return;
-    }
-    let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
-    let Ok(rd) = fs::read_dir(&dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = e.file_type() else {
-            continue;
-        };
-        if is_ignored(&name, ft.is_dir()) {
-            continue;
-        }
-        let child_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        if ft.is_dir() {
-            collect_export_files(root, &child_rel, out, level + 1);
-        } else if ft.is_file() {
-            out.push(child_rel);
-        }
-    }
-}
-
 pub fn recent_add(recent: &mut Vec<PathBuf>, path: &Path) {
     recent.retain(|p| p != path && p.is_dir());
     recent.insert(0, path.to_path_buf());
@@ -982,32 +907,24 @@ mod tests {
     }
 
     #[test]
-    fn a_hostile_zip_stays_in_its_folder() {
-        use std::io::Write;
-        let base = unique_dir(&std::env::temp_dir(), "rustytex-hostile-zip");
-        fs::create_dir_all(&base).unwrap();
-        let zip = base.join("a.zip");
-        let mut writer = ZipWriter::new(File::create(&zip).unwrap());
-        let options = SimpleFileOptions::default();
-        let names = [
-            "main.tex", "../up.tex", "/abs.tex", "x/../../up2.tex", "..\\up3.tex", ".git/config", "sub/.GIT/hooks/pre-commit", "main.tex:hidden", "C:/abs2.tex",
-        ];
-        for name in names {
-            writer.start_file(name, options).unwrap();
-            writer.write_all(name.as_bytes()).unwrap();
+    fn projects_go_to_the_folder_for_documents() {
+        assert!(!default_workspace().starts_with(std::env::temp_dir()), "Windows deletes what is there");
+        #[cfg(windows)]
+        assert!(documents_folder(None).is_some_and(|folder| folder.is_dir()));
+        let home = Path::new(if cfg!(windows) { "C:/home" } else { "/home/a" });
+        assert_eq!(named_documents("# a\nXDG_MUSIC_DIR=\"$HOME/M\"\nXDG_DOCUMENTS_DIR=\"$HOME/Les documents\"\n", home), Some(home.join("Les documents")));
+        assert_eq!(named_documents("XDG_DOCUMENTS_DIR=\"$HOME/\"", home), None);
+        assert_eq!(named_documents("", home), None);
+    }
+
+    #[test]
+    fn names_that_windows_does_not_allow_are_refused() {
+        for bad in ["", "a/b", "a:b", "why?", "aux", "Con.tex", "lpt1", "..", "a\u{7}"] {
+            assert!(sanitize_project_name(bad).is_err(), "{bad}");
         }
-        writer.add_symlink("link.tex", "../../secret.tex", options).unwrap();
-        writer.finish().unwrap();
-        let space = base.join("space");
-        let folder = import_zip(&zip, &space).unwrap();
-        assert_eq!(fs::read_to_string(folder.join("main.tex")).unwrap(), "main.tex");
-        assert!(!folder.join(".git").exists() && !folder.join("sub/.GIT").exists());
-        assert!(!folder.join("link.tex").symlink_metadata().unwrap().file_type().is_symlink());
-        let count = |dir: &Path| fs::read_dir(dir).unwrap().count();
-        assert_eq!((count(&base), count(&space)), (2, 1));
-        // The second import does not touch the first.
-        assert_ne!(import_zip(&zip, &space).unwrap(), folder);
-        let _ = fs::remove_dir_all(&base);
+        for good in ["My thesis", "Rapport été", "تقرير", "auxiliary", "com", "a.b"] {
+            assert!(sanitize_project_name(good).is_ok(), "{good}");
+        }
     }
 
     #[test]

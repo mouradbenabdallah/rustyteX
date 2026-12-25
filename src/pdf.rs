@@ -51,7 +51,7 @@ impl Document {
 
     fn read(bytes: Vec<u8>) -> Result<Self, String> {
         let bytes = Arc::new(bytes);
-        let pdf = Pdf::new(bytes.clone()).map_err(|e| format!("Could not read PDF: {e}"))?;
+        let pdf = Pdf::new(bytes.clone()).map_err(|_| "The PDF is damaged.")?;
         let size = |p: &Page| {
             let (w, h) = p.render_dimensions();
             PageInfo { width: w.max(1.0), height: h.max(1.0) }
@@ -317,7 +317,7 @@ pub fn render_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) ->
 }
 
 fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Result<RenderedPage, String> {
-    let pdf = Pdf::new(bytes).map_err(|e| format!("Could not read PDF: {e}"))?;
+    let pdf = Pdf::new(bytes).map_err(|_| "The PDF is damaged.")?;
     let pages = pdf.pages();
     let page = pages.get(page_index).ok_or_else(|| "Page out of range.".to_string())?;
     let pixmap = draw(page, &RenderCache::new(), target_width);

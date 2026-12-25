@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use operational_transform::{Operation, OperationSeq};
 
 use crate::project::is_text;
+use crate::store::reason;
 
 pub const PORT: u16 = 47600;
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
@@ -753,8 +754,9 @@ impl Drop for Session {
 }
 
 fn connect(address: &str) -> io::Result<TcpStream> {
-    let mut last = io::Error::new(io::ErrorKind::NotFound, "address not found");
-    for address in address.to_socket_addrs()? {
+    let unknown = || io::Error::new(io::ErrorKind::AddrNotAvailable, "there is no such address, or this computer is offline");
+    let mut last = unknown();
+    for address in address.to_socket_addrs().map_err(|_| unknown())? {
         match TcpStream::connect_timeout(&address, Duration::from_secs(8)) {
             Ok(stream) => return Ok(stream),
             Err(e) => last = e,
@@ -922,7 +924,13 @@ fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &Sy
 
 /// Joins a shared project. Blocks until the connection is made.
 pub fn join(invitation: Invitation, name: &str, wake: Wake) -> Result<Session, String> {
-    let unreachable = |e: io::Error| format!("Could not connect to {}: {e}", invitation.address);
+    let unreachable = |e: io::Error| {
+        let help = match invitation.room {
+            Some(_) => "Try again, or ask for a new invitation.",
+            None => "The other person must be sharing now, be in the same network, and allow rustyteX in the firewall.",
+        };
+        format!("Could not connect to {}: {}. {help}", invitation.address, reason(&e))
+    };
     let mut stream = connect(&invitation.address).map_err(unreachable)?;
     if let Some(room) = &invitation.room {
         stream.write_all(format!("JOIN {room}\n").as_bytes()).map_err(unreachable)?;
@@ -1074,9 +1082,9 @@ pub fn relay(listener: TcpListener) -> io::Result<()> {
 pub fn run_relay(address: Option<&str>) -> Result<(), String> {
     let address = address.map_or(format!("0.0.0.0:{PORT}"), with_port);
     let address: SocketAddr = address.parse().map_err(|_| format!("Not an address: {address}"))?;
-    let listener = TcpListener::bind(address).map_err(|e| format!("Could not listen on {address}: {e}"))?;
+    let listener = TcpListener::bind(address).map_err(|e| format!("Could not listen on {address}: {}.", reason(&e)))?;
     println!("rustyteX relay is listening on {address}. It passes on encrypted data and stores nothing.");
-    relay(listener).map_err(|e| e.to_string())
+    relay(listener).map_err(|e| format!("The relay stopped: {}.", reason(&e)))
 }
 
 /// A message like those that a broken or malicious program could send. `dice` gives a number below

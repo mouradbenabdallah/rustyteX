@@ -1,7 +1,7 @@
 // Native XeTeX compilation for a project folder on disk.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,7 @@ use crate::kept::{self, Place, Row};
 use crate::pdf::Document;
 use crate::pictures::Pictures;
 use crate::preamble::Preamble;
+use crate::store::{patiently, reason};
 use crate::synctex::SyncTex;
 
 pub const MAX_PASSES: u32 = 4;
@@ -216,7 +217,7 @@ pub fn program_in(folder: &Path) -> Option<String> {
 
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
 /// are pictures. Leaves out the first `from` pages. Returns what went wrong.
-fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures: Option<&mut Pictures>, from: usize) -> Result<(), String> {
+fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictures: Option<&mut Pictures>, from: usize) -> Result<(), String> {
     let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
     let run = |options: &[&str], pages: &Path| -> Result<(bool, String), String> {
@@ -228,11 +229,13 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures:
             command.args(options).arg("-o").arg(out_dir.join(format!("{job}.pdf"))).arg(pages);
             command.current_dir(project).stdin(Stdio::null()).stdout(out).stderr(err).spawn()
         };
-        let mut child = start().map_err(|e| format!("Could not start xdvipdfmx: {e}"))?;
+        let mut child = start().map_err(|e| not_started("LaTeX", &e))?;
         let (code, timed_out) = wait_with_timeout(&mut child);
         let mut text = read_lossy(&report);
         if timed_out {
             text.push_str("\nWriting the PDF timed out.\n");
+        } else if crashed(code) {
+            text.push_str(CRASH);
         }
         Ok((code == Some(0) && !timed_out, text))
     };
@@ -242,7 +245,7 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures:
     if from > 0 {
         options.extend(["-s", &range]);
     }
-    if let Some(pictures) = pictures {
+    if let Some(pictures) = pictures.as_deref_mut() {
         let ready = fs::read(&pages).ok().and_then(|p| pictures.replace(&p, project));
         let target = out_dir.join("__ready.xdv");
         // If this fails, something is wrong with the document or with our pictures: do it the usual way.
@@ -259,6 +262,14 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures:
         for font in fonts_in(&run(&["-vv", "-E"], &pages)?.1) {
             text.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
         }
+    }
+    // It does not say which picture is damaged.
+    for name in pictures.map_or(Vec::new(), |p| p.damaged(&fs::read(&pages).unwrap_or_default(), project)) {
+        text.push_str(&format!("\n! Unable to load picture or PDF file '{name}'.\n"));
+    }
+    if !text.contains("\n! ") {
+        let last = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("nothing").to_owned();
+        text.push_str(&format!("\n! The PDF could not be made: {last}\n"));
     }
     Err(text)
 }
@@ -287,7 +298,7 @@ fn plain_names(project: &Path, out_dir: &Path, job: &str, biber: bool) -> Option
         let known = names.iter().position(|n| n == name);
         let number = known.unwrap_or(names.len());
         if known.is_none() {
-            fs::copy(project.join(name), folder.join(format!("b{number}.bib"))).ok()?;
+            patiently(|| fs::copy(project.join(name), folder.join(format!("b{number}.bib")))).ok()?;
             names.push(name.to_owned());
         }
         Some(format!("b{number}"))
@@ -390,10 +401,16 @@ fn run_bibliography(texbin: &Path, project: &Path, out_dir: &Path, job: &str, st
     for (i, name) in names.iter().enumerate().rev() {
         log = log.replace(&format!("b{i}.bib"), name);
     }
+    // BibTeX stops there without a clear word.
+    for item in crate::project::list_tree(project).iter().filter(|i| tool == "bibtex" && i.rel.ends_with(".bib")) {
+        if log.contains(&item.rel) && File::open(project.join(&item.rel)).is_err() {
+            log.push_str(&format!("\nI couldn't open database file {}\n", item.rel));
+        }
+    }
     match outcome {
         Ok((_, true)) => log.push_str(&format!("\n{tool} timed out.\n")),
         Ok(_) => {}
-        Err(e) => log.push_str(&format!("Could not run {tool}: {e}\n")),
+        Err(e) => log.push_str(&not_started(if tool == "biber" { "Biber" } else { "BibTeX" }, &e)),
     }
     Some(log)
 }
@@ -449,6 +466,36 @@ fn wait_or_stop(child: &mut Child, folder: Option<&Path>, stop: &Stop) -> (Optio
     }
 }
 
+/// Starts a line of the log about this computer, not about the document.
+pub const OWN: &str = "! rustyteX: ";
+
+const CRASH: &str = "\n! rustyteX: LaTeX crashed. Try again, or undo your last change.\n";
+
+/// Whether the system ended the program. Windows has large negative codes for that, others have none.
+fn crashed(code: Option<i32>) -> bool {
+    code.is_none_or(|code| code < -1)
+}
+
+fn not_started(program: &str, e: &io::Error) -> String {
+    // Not a program, for another system, or without its libraries.
+    const DAMAGED: &[i32] = if cfg!(windows) { &[126, 127, 193, 216, 14001] } else { &[8] };
+    let why = match e.kind() {
+        ErrorKind::NotFound => "a part of it is missing. Install rustyteX again".to_owned(),
+        ErrorKind::PermissionDenied => "the system blocks it. Allow it in your virus scanner, then try again".to_owned(),
+        _ if e.raw_os_error().is_some_and(|code| DAMAGED.contains(&code)) => "it is damaged. Install rustyteX again".to_owned(),
+        _ => reason(e),
+    };
+    format!("\n{OWN}{program} could not be started, because {why}.\n")
+}
+
+/// Why nothing can be saved in the folder, which TeX does not always say.
+fn no_room(folder: &Path) -> Option<String> {
+    let file = folder.join("__room");
+    let result = fs::write(&file, vec![0; 1 << 20]);
+    let _ = fs::remove_file(file);
+    result.err().map(|e| format!("{OWN}LaTeX could not save its files, because {}.\n", reason(&e)))
+}
+
 /// Runs a TeX program to its end. Returns its exit code, its output and whether it timed out.
 pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i32>, String, bool) {
     let start = || {
@@ -459,12 +506,14 @@ pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i3
     };
     let mut child = match { start }() {
         Ok(c) => c,
-        Err(e) => return (None, format!("Failed to start xelatex: {e}"), false),
+        Err(e) => return (None, not_started("LaTeX", &e), false),
     };
     let (code, timed_out) = wait_or_stop(&mut child, log_path.parent(), stop);
     let mut log = read_lossy(log_path);
     if timed_out {
         log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
+    } else if !stop.requested() && crashed(code) {
+        log.push_str(CRASH);
     }
     (code, log, timed_out)
 }
@@ -907,6 +956,17 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         folder.clear();
         result = compile_once(folder, false, project, root, texbin, None, stop);
     }
+    if !result.ok && !stop.requested() && result.log.lines().any(|line| crate::help::refused(line).is_some()) {
+        // Another program had a file open, such as a virus scanner. Mostly that is only for a moment.
+        std::thread::sleep(Duration::from_millis(400));
+        if !known {
+            folder.clear();
+        }
+        result = compile_once(folder, known, project, root, texbin, None, stop);
+    }
+    if !result.ok && !stop.requested() {
+        result.log.insert_str(0, &no_room(&folder.path).unwrap_or_default());
+    }
     folder.finish_draft();
     if result.ok {
         folder.made_for = document;
@@ -940,7 +1000,7 @@ fn compile_once(
     }
     let root_rel = PathBuf::from(root_rel.to_string_lossy().replace('\\', "/"));
     if let Err(e) = fs::create_dir_all(out_dir) {
-        return fail(-1, format!("Could not create temp directory: {e}"), 0);
+        return fail(-1, format!("{OWN}LaTeX could not save its files, because {}.\n", reason(&e)), 0);
     }
     // Mirror the project folder structure in the output directory so \include and
     // \includegraphics subfolders can write their auxiliary files.
@@ -975,6 +1035,10 @@ fn compile_once(
         if bib_input.as_ref() != Some(&input) {
             bib_input = Some(input);
             if let Some(log) = run_bibliography(texbin, project, out_dir, &job, stop) {
+                if log.contains(OWN) {
+                    // It did not run, so it has to next time.
+                    bib_input = None;
+                }
                 bib_log = Some(log);
                 let with_bibliography = notes(out_dir);
                 new_bibliography = with_bibliography != after;
@@ -1033,7 +1097,7 @@ fn compile_once(
     folder.bibliography = bib_input;
     match result_files(out_dir, &job, project) {
         Some((pdf, sync)) => CompileResult { ok: true, status: 0, passes, log: last_log, pdf: Some(pdf), sync, elapsed_ms: 0 },
-        None => fail(last_status, format!("{last_log}\n! The PDF could not be read.\n"), passes),
+        None => fail(-1, format!("{last_log}\n{OWN}The PDF is not complete. Try again.\n"), passes),
     }
 }
 
@@ -1060,7 +1124,9 @@ fn show_early(folder: &mut BuildFolder, texbin: &Path, project: &Path, job: &str
 /// The PDF, and what connects it to the source.
 fn result_files(out_dir: &Path, job: &str, project: &Path) -> Option<(Vec<u8>, Option<SyncTex>)> {
     // XeTeX writes <job>.pdf to the top of the output folder even if the root is in a subfolder.
-    let pdf = fs::read(out_dir.join(format!("{job}.pdf"))).ok()?;
+    let pdf = patiently(|| fs::read(out_dir.join(format!("{job}.pdf")))).ok()?;
+    // Without room on the disk, the end is missing, and xdvipdfmx does not notice.
+    pdf.trim_ascii_end().ends_with(b"%%EOF").then_some(())?;
     let data = fs::read(out_dir.join(format!("{job}.synctex"))).ok();
     Some((pdf, data.map(|data| SyncTex::parse(&String::from_utf8_lossy(&data), project))))
 }
@@ -1068,6 +1134,20 @@ fn result_files(out_dir: &Path, job: &str, project: &Path) -> Option<(Vec<u8>, O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    fn four_at_a_time<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        work(item);
+                    }
+                });
+            }
+        });
+    }
 
     #[test]
     fn detects_rerun_needs() {
@@ -1095,6 +1175,74 @@ mod tests {
             fs::remove_file(dir.join(name)).unwrap();
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn says_why_latex_cannot_run() {
+        let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-cannot");
+        let (project, tex) = (base.join("project"), base.join("tex"));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&tex).unwrap();
+        fs::write(project.join("main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        let problem = || {
+            let result = compile_project(&project, &project.join("main.tex"), &tex);
+            assert!(!result.ok);
+            let found = crate::help::problems(&result.log, &project, "main.tex");
+            assert_eq!(found.len(), 1, "{}", result.log);
+            (found[0].title.clone(), found[0].advice.clone())
+        };
+        assert_eq!(problem(), ("LaTeX could not be started, because a part of it is missing".into(), "Install rustyteX again.".into()));
+        let program = tex.join(format!("xelatex{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&program, "\0not a program").unwrap();
+        // Without the permission to run it, Linux does not look at what it is.
+        let expected = if cfg!(windows) { "it is damaged" } else { "the system blocks it" };
+        assert_eq!(problem().0, format!("LaTeX could not be started, because {expected}"));
+        let damaged = io::Error::from_raw_os_error(if cfg!(windows) { 193 } else { 8 });
+        assert!(not_started("Biber", &damaged).contains("Biber could not be started, because it is damaged. Install"));
+        // A folder that is not there any more has no room either.
+        assert!(no_room(&base).is_none() && !base.join("__room").exists());
+        assert!(no_room(&base.join("gone")).unwrap().contains("LaTeX could not save its files"));
+        #[cfg(target_os = "linux")]
+        {
+            std::os::unix::fs::symlink("/dev/full", base.join("__room")).unwrap();
+            assert!(no_room(&base).unwrap().contains("the disk is full. Make some room"));
+        }
+        // The end of a PDF is missing if the disk was full.
+        fs::write(base.join("a.pdf"), "%PDF-1.5\nhalf of it").unwrap();
+        assert!(result_files(&base, "a", &project).is_none());
+        fs::write(base.join("a.pdf"), "%PDF-1.5\nall of it\n%%EOF\n").unwrap();
+        assert!(result_files(&base, "a", &project).is_some());
+        assert!(crashed(None) && crashed(Some(-1_073_741_819)) && !crashed(Some(1)) && !crashed(Some(0)));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_file_in_use_for_a_moment_is_no_problem() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let Some(texbin) = find_texbin() else {
+            return;
+        };
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-moment");
+        fs::create_dir_all(&dir).unwrap();
+        let (main, part) = (dir.join("main.tex"), dir.join("part.tex"));
+        fs::write(&main, "\\documentclass{article}\\begin{document}\\input{part}\\end{document}").unwrap();
+        fs::write(&part, "Hello").unwrap();
+        let mut folder = BuildFolder::new();
+        let log = folder.path.join("__run.log");
+        let user = fs::OpenOptions::new().read(true).share_mode(0).open(&part).unwrap();
+        // Ends when LaTeX has met the closed file once.
+        let scanner = std::thread::spawn(move || {
+            let started = Instant::now();
+            while !read_lossy(&log).contains("Permission denied") && started.elapsed() < TIMEOUT {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(user);
+        });
+        let result = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
+        scanner.join().unwrap();
+        assert!(result.ok, "{}", result.log);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1211,8 +1359,9 @@ mod tests {
             return;
         };
         let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-names");
-        let mut failed = Vec::new();
-        for name in ["Mémoire été", "تقرير", "a & b", "l'étude (1)", "50% #1", "a~b_c", "x, y; z=1", "$x^{2}", "日本", "-dash", "a.b.c"] {
+        let failed = Mutex::new(Vec::new());
+        let names = ["Mémoire été", "تقرير", "a & b", "l'étude (1)", "50% #1", "a~b_c", "x, y; z=1", "$x^{2}", "日本", "-dash", "a.b.c"];
+        four_at_a_time(&names, |name| {
             let dir = base.join(name);
             fs::create_dir_all(dir.join("Chapitres été")).unwrap();
             fs::create_dir_all(dir.join("mes images")).unwrap();
@@ -1227,9 +1376,10 @@ mod tests {
             let found = crate::help::problems(&result.log, &dir, "Rapport final é.tex");
             if !result.ok || !found.is_empty() || folder.pictures.ready() != 1 {
                 let log: Vec<&str> = result.log.lines().filter(|l| l.contains("rror") || l.contains("arning") || l.starts_with('!')).take(4).collect();
-                failed.push(format!("{name}: ok {}, {} pictures, {found:?}\n{log:#?}", result.ok, folder.pictures.ready()));
+                failed.lock().unwrap().push(format!("{name}: ok {}, {} pictures, {found:?}\n{log:#?}", result.ok, folder.pictures.ready()));
             }
-        }
+        });
+        let mut failed = failed.into_inner().unwrap();
         // Biber has other weak points than BibTeX. It does not come with every TeX.
         let program = format!("biber{}", std::env::consts::EXE_SUFFIX);
         for name in ["Mémoire été", "تقرير", "$x^{2}"].iter().filter(|_| texbin.join(&program).is_file()) {
@@ -1289,9 +1439,9 @@ mod tests {
         for (name, text, used) in [("rapport é", report, true), ("color", color, true), ("writes", writes, false), ("native", native, false)] {
             documents.push((name.to_owned(), vec![("main.tex".to_owned(), text.to_owned()), ("own.tex".to_owned(), own.to_owned())], Some(used)));
         }
-        for (name, files, expected) in documents {
+        four_at_a_time(&documents, |(name, files, expected)| {
             let dir = std::env::temp_dir().join(format!("rustytex preamble {name} {}", std::process::id()));
-            for (rel, text) in &files {
+            for (rel, text) in files {
                 fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
                 fs::write(dir.join(rel), text).unwrap();
             }
@@ -1330,7 +1480,7 @@ mod tests {
                 assert!(after.ok && after.passes == 1);
             }
             let _ = fs::remove_dir_all(&dir);
-        }
+        });
     }
 
     /// Set RUSTYTEX_DOCUMENT to a project folder to see how long its compilation takes.

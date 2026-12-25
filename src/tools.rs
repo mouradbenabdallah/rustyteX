@@ -124,6 +124,15 @@ impl Tools {
     pub fn has_picture(&self) -> bool {
         self.last.is_some()
     }
+
+    #[cfg(test)]
+    pub fn formula(&mut self, formula: &str) -> String {
+        match self.formulas.get(formula, false) {
+            Shown::Waiting => "waiting".into(),
+            Shown::Ready { .. } => "ready".into(),
+            Shown::Failed(message) => message,
+        }
+    }
 }
 
 /// The table dialog.
@@ -197,7 +206,7 @@ impl App {
             text.replace_range(edit.range, &edit.insert);
             match store::write(&path, text.as_bytes()) {
                 Ok(()) => self.toast(format!("Added the {package} package to {document}"), false),
-                Err(e) => self.toast(format!("Could not add the {package} package to {document}: {e}"), true),
+                Err(e) => self.toast(format!("Could not add the {package} package to {document}: {}.", store::reason(&e)), true),
             }
         }
         0
@@ -304,12 +313,14 @@ impl App {
         let path = images.join(&name);
         let pixels: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
         let [width, height] = image.resolution().map(|n| n as u32);
-        let saved = fs::create_dir_all(&images).map_err(|e| e.to_string()).and_then(|_| {
-            image::save_buffer(&path, &pixels, width, height, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())
-        });
-        match saved {
+        let mut png = std::io::Cursor::new(Vec::new());
+        if image::write_buffer_with_format(&mut png, &pixels, width, height, image::ExtendedColorType::Rgba8, image::ImageFormat::Png).is_err() {
+            self.toast("This picture is empty. Copy it again.", true);
+            return;
+        }
+        match fs::create_dir_all(&images).and_then(|_| store::write(&path, png.get_ref())) {
             Ok(()) => self.insert_figure(&format!("images/{name}")),
-            Err(e) => self.toast(format!("Could not save the image: {e}"), true),
+            Err(e) => self.toast(format!("Could not save the picture: {}.", store::reason(&e)), true),
         }
     }
 
@@ -336,9 +347,9 @@ impl App {
         let names = std::iter::once(format!("{stem}.{extension}")).chain((2..).map(|n| format!("{stem}-{n}.{extension}")));
         let mut names = names.filter(|n| !images.join(n).exists());
         let name = names.next().unwrap_or_default();
-        match fs::create_dir_all(&images).and_then(|_| fs::copy(path, images.join(&name))) {
+        match fs::create_dir_all(&images).and_then(|_| store::patiently(|| fs::copy(path, images.join(&name)))) {
             Ok(_) => self.insert_figure(&format!("images/{name}")),
-            Err(e) => self.toast(format!("Could not copy the image: {e}"), true),
+            Err(e) => self.toast(format!("Could not copy the picture: {}.", store::reason(&e)), true),
         }
     }
 

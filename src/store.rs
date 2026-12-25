@@ -1,41 +1,111 @@
 // Writing files so that a crash, a full disk or another program never costs the user text.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Why something did not work, in simple words that continue a sentence.
+pub fn reason(e: &io::Error) -> String {
+    const IN_USE: &str = "another program is using it. Close it there, then try again";
+    const FULL: &str = "the disk is full. Make some room, then try again";
+    const FORBIDDEN: &str = "the system does not allow it. The file or its folder may be write-protected";
+    const PROTECTED: &str = "the disk is write-protected";
+    const BAD_NAME: &str = "the name has a character that is not allowed there";
+    const TOO_LONG: &str = "its path is too long. Move the project to a folder with a shorter one";
+    const GONE: &str = "it is not there any more";
+    const AWAY: &str = "the drive or the network folder is not connected";
+    const CLOUD: &str = "it is still in the cloud. Go online and start OneDrive, then try again";
+    const DEFECT: &str = "the disk has an error in this place. Copy your work to another disk soon";
+    const BLOCKED: &str = "Windows or the virus scanner blocks it";
+    const NO_MEMORY: &str = "there is not enough memory. Close other programs, then try again";
+    let known = match e.raw_os_error().filter(|_| cfg!(windows)) {
+        Some(32 | 33) => IN_USE,
+        Some(39 | 112) => FULL,
+        Some(19) => PROTECTED,
+        Some(123 | 267) => BAD_NAME,
+        Some(111 | 206) => TOO_LONG,
+        Some(15 | 21 | 51 | 53 | 55 | 59 | 64 | 67 | 1167 | 1222 | 1231) => AWAY,
+        Some(362 | 377..=398 | 404 | 426) => CLOUD,
+        Some(23 | 1117 | 1392 | 1393) => DEFECT,
+        Some(225 | 226 | 1260 | 4551) => BLOCKED,
+        Some(8 | 14 | 1450 | 1455) => NO_MEMORY,
+        _ => match e.kind() {
+            ErrorKind::PermissionDenied => FORBIDDEN,
+            ErrorKind::NotFound => GONE,
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FULL,
+            ErrorKind::ReadOnlyFilesystem => PROTECTED,
+            ErrorKind::InvalidFilename => TOO_LONG,
+            ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => IN_USE,
+            ErrorKind::OutOfMemory => NO_MEMORY,
+            ErrorKind::ConnectionRefused => "nobody answers there",
+            ErrorKind::TimedOut => "it took too long",
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => "there is no connection",
+            ErrorKind::AddrInUse => "another program already uses this port",
+            _ => return e.to_string(),
+        },
+    };
+    known.to_owned()
+}
+
+/// Whether another program has the file open.
+fn in_use(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
+}
+
+/// Tries again for a moment if another program has the file open. Virus scanners and OneDrive look
+/// at every new file, but not for long.
+pub fn patiently<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..5 {
+        match work() {
+            Err(e) if in_use(&e) => std::thread::sleep(Duration::from_millis(25)),
+            result => return result,
+        }
+    }
+    work()
+}
 
 /// Replaces a file as a whole: it has either the old or the new content, even if the computer
 /// stops in the middle.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    patiently(|| {
+        let finish = |new: &Path, path: &Path| {
+            // A program that reads the file, such as a virus scanner, can forbid replacing it.
+            fs::rename(new, path).or_else(|_| fs::write(path, bytes))
+        };
+        match create(path, |file| file.write_all(bytes), finish) {
+            // The file may be changed, but the folder may not.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && path.is_file() => fs::write(path, bytes),
+            result => result,
+        }
+    })
+}
+
+/// The same for content that is made piece by piece.
+pub fn write_with(path: &Path, fill: impl FnMut(&mut File) -> io::Result<()>) -> io::Result<()> {
+    create(path, fill, |new, path| patiently(|| fs::rename(new, path)))
+}
+
+fn create(path: &Path, mut fill: impl FnMut(&mut File) -> io::Result<()>, finish: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     // A link stays a link, and the file it points to changes.
     let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let old = match OpenOptions::new().write(true).open(path) {
         Ok(file) => Some(file.metadata()?.permissions()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
         // Read-only or used by another program.
         Err(e) => return Err(e),
     };
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
+    let name = path.file_name().ok_or(ErrorKind::InvalidInput)?.to_string_lossy();
     // The dot hides it from the file list, from ZIP files and from shared projects.
     let new = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
-    let mut file = match File::create(&new) {
-        Ok(file) => file,
-        // The file may be changed, but the folder may not.
-        Err(e) if old.is_some() && e.kind() == io::ErrorKind::PermissionDenied => return fs::write(path, bytes),
-        Err(e) => return Err(e),
-    };
-    let result = file.write_all(bytes).and_then(|_| file.sync_data());
+    let mut file = File::create(&new)?;
+    let result = fill(&mut file).and_then(|_| file.sync_data());
     drop(file);
-    if let Err(e) = result {
-        let _ = fs::remove_file(&new);
-        return Err(e);
-    }
-    if let Some(permissions) = old {
-        let _ = fs::set_permissions(&new, permissions);
-    }
-    let result = fs::rename(&new, path).or_else(|_| {
-        // A program that reads the file, such as a virus scanner, can forbid replacing it.
-        fs::write(path, bytes)
+    let result = result.and_then(|_| {
+        if let Some(permissions) = old {
+            let _ = fs::set_permissions(&new, permissions);
+        }
+        finish(&new, path)
     });
     let _ = fs::remove_file(&new);
     result
@@ -108,7 +178,43 @@ mod tests {
         drop(reader);
         assert_eq!(fs::read(&path).unwrap(), b"four");
         assert!(write(&dir.join("missing/a.tex"), b"x").is_err());
+        assert!(write_with(&path, |file| file.write_all(b"half").and(Err(ErrorKind::StorageFull.into()))).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"four", "a file that could not be finished replaces nothing");
+        write_with(&path, |file| file.write_all(b"five")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"five");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "nothing is left behind");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reasons_are_in_simple_words() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-reasons");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(reason(&fs::read(dir.join("a.tex")).unwrap_err()), "it is not there any more");
+        assert!(reason(&ErrorKind::StorageFull.into()).starts_with("the disk is full"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let path = dir.join("open.pdf");
+            fs::write(&path, "old").unwrap();
+            // Like Adobe Reader, which nobody may disturb while it shows a file.
+            let reader = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+            assert!(reason(&write(&path, b"new").unwrap_err()).starts_with("another program is using it"));
+            assert_eq!(fs::read(&path).unwrap(), b"old");
+            // Like a virus scanner, which is finished in a moment.
+            let mut reader = Some(reader);
+            let mut tries = 0;
+            let result = patiently(|| {
+                tries += 1;
+                if tries == 4 {
+                    reader = None;
+                }
+                fs::write(&path, b"new")
+            });
+            assert!(result.is_ok() && tries == 4, "{result:?} after {tries} tries");
+            assert!(reason(&fs::write(dir.join("a?.tex"), "x").unwrap_err()).contains("character"));
+            assert!(reason(&fs::read(&dir).unwrap_err()).contains("does not allow"));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 }

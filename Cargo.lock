@@ -2865,11 +2865,13 @@ dependencies = [
  "egui_kittest",
  "getrandom 0.4.4",
  "hayro",
+ "icu_normalizer",
  "image",
  "operational-transform",
  "rfd",
  "snow",
  "spellbook",
+ "windows-sys 0.61.2",
  "winresource",
  "zip",
 ]

@@ -15,11 +15,16 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "x11"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 getrandom = "0.4"
+# Also part of the window toolkit, so it adds nothing.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 operational-transform = "0.6"
 rfd = "0.18"
 snow = "0.10"
 spellbook = "0.4.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

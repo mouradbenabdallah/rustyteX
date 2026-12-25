@@ -146,11 +146,13 @@ impl App {
         match next.map(|t| t.rel.clone()) {
             Some(next) => {
                 if !self.select_file(&next) {
+                    self.picture = picture;
                     return;
                 }
             }
             None => {
                 if !self.save_active() {
+                    self.picture = picture;
                     return;
                 }
             }
@@ -462,7 +464,7 @@ impl App {
                 continue;
             }
             if let Err(e) = store::write(&project.root.join(&rel), new.as_bytes()) {
-                failed = Some(format!("Could not save {rel}: {e}"));
+                failed = Some(format!("Could not save {rel}: {}.", store::reason(&e)));
                 continue;
             }
             total += count;

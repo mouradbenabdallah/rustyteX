@@ -120,7 +120,7 @@ fn run(program: &Path, args: &[&str], texbin: Option<&Path>) -> Result<(bool, St
         }
         command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stdout(out).stderr(err).spawn()
     };
-    let mut child = start().map_err(|e| format!("Could not start {}: {e}", program.display()))?;
+    let mut child = start().map_err(|e| format!("Could not start {}: {}.", program.display(), crate::store::reason(&e)))?;
     let started = Instant::now();
     let success = loop {
         match child.try_wait() {

@@ -2,14 +2,16 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::compile::OWN;
 use crate::format::need_package;
 use crate::latex::joined;
 use crate::project::{is_picture, is_text, list_tree};
+use crate::store::{reason, write};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -254,6 +256,15 @@ fn located(line: &str) -> Option<(&str, usize, &str)> {
 
 fn is_error(line: &str) -> bool {
     line.starts_with("! ") || located(line).is_some_and(|(_, _, message)| message.chars().count() > 3 && !line.starts_with(['(', ' ', '<', 'l']))
+}
+
+/// The file that the system did not let LaTeX read, which are its last words then.
+pub fn refused(line: &str) -> Option<&str> {
+    const WHY: [&str; 4] = ["Permission denied", "Invalid argument", "Input/output error", "Too many open files"];
+    // Mostly not at the start of a line, because it comes from another output.
+    let (_, rest) = line.split_once("xelatex.exe: ").or_else(|| line.split_once("xelatex: "))?;
+    let (file, why) = rest.rsplit_once(": ")?;
+    WHY.contains(&why.trim_end()).then(|| file.trim_start_matches("./"))
 }
 
 /// The document without its comments, in the same places.
@@ -746,7 +757,9 @@ impl Project<'_> {
                 return self.picture(&name, &place, &line);
             }
             let kind = Path::new(&name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-            if ["sty", "cls"].contains(&kind.as_str()) {
+            if let Some((title, advice)) = self.unreadable(&name) {
+                (title, advice, None)
+            } else if ["sty", "cls"].contains(&kind.as_str()) {
                 let stem = name.trim_end_matches(".sty").trim_end_matches(".cls").to_owned();
                 let known = crate::latex::PACKAGES.split_whitespace().chain(NEEDS.iter().map(|(p, _)| *p));
                 place = self.find(|l| l.contains(&stem) && (l.contains("package") || l.contains("\\documentclass"))).or(place);
@@ -757,6 +770,9 @@ impl Project<'_> {
                 let (advice, fix) = self.other_file(&name, &place);
                 (format!("The file {name} is not in the project"), advice, fix)
             }
+        } else if let Some(why) = text.strip_prefix("The PDF could not be made: ") {
+            let advice = format!("Undo your last change, or remove the last picture or font you added. The program that writes the PDF said: {why}");
+            answer("The PDF could not be made", &advice, None)
         } else if text.contains("TeX capacity exceeded") {
             answer("This needs too much memory", "Mostly a command calls itself without end. Look at the commands you defined.", None)
         } else if text.contains("can't write on file") || text.contains("Permission denied") {
@@ -802,7 +818,28 @@ impl Project<'_> {
         (format!("Did you mean {meant}?"), self.swap(place, &format!("{{{old}}}"), &format!("{{{new}}}")))
     }
 
+    /// The line where a command uses this file.
+    fn uses(&self, command: &str, file: &str) -> Option<(String, usize)> {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        self.find(|line| line.contains(command) && line.contains(stem))
+    }
+
+    /// Why LaTeX does not find a file that is there: another program uses it, or it is in the cloud.
+    fn unreadable(&self, name: &str) -> Option<(String, String)> {
+        let name = name.trim_start_matches("./");
+        let file = self.files.iter().find(|f| f.as_str() == name || f.strip_suffix(".tex") == Some(name))?;
+        let why = reason(&File::open(self.root.join(file)).err()?);
+        let (why, advice) = why.split_once(". ").unwrap_or((&why, "Look at the file outside rustyteX, then recompile"));
+        Some((format!("LaTeX cannot read {file}, because {why}"), format!("{advice}.")))
+    }
+
     fn picture(&self, name: &str, place: &Option<(String, usize)>, line: &str) -> (String, String, Option<Fix>, Option<(String, usize)>) {
+        // Not known if the PDF writer found the mistake.
+        let place = &place.clone().or_else(|| self.uses("\\includegraphics", name));
+        if let Some((title, advice)) = self.unreadable(name) {
+            return (title, advice, None, place.clone());
+        }
         let path = self.files.iter().find(|f| f.as_str() == name.trim_start_matches("./"));
         let Some(bytes) = path.and_then(|p| fs::read(self.root.join(p)).ok()) else {
             let (advice, fix) = self.other_file(name, place);
@@ -861,11 +898,19 @@ impl Project<'_> {
                 add(format!("Two things are labeled “{name}”"), "References to it may show the wrong number. Rename one of them.".into(), None, place);
             } else if let Some(name) = line.strip_prefix("No file ").map(|n| n.trim_end_matches('.')).filter(|n| n.ends_with(".tex")) {
                 let place = self.find(|l| l.contains("\\include{") && l.contains(name.trim_end_matches(".tex")));
+                if let Some((title, advice)) = self.unreadable(name) {
+                    add(title, advice, None, place);
+                    continue;
+                }
                 let (advice, fix) = self.other_file(name, &place);
                 add(format!("The file {name} is not in the project"), advice, fix, place);
             } else if let Some(name) = line.strip_prefix("I couldn't open database file ").or_else(|| between(line, "Cannot find '", "'")) {
                 let name = name.trim();
                 let place = self.find(|l| l.contains("bib") && l.contains(name.trim_end_matches(".bib")));
+                if let Some((title, advice)) = self.unreadable(name) {
+                    add(title, advice, None, place);
+                    continue;
+                }
                 let (advice, fix) = self.other_file(name, &place);
                 add(format!("The bibliography {name} is not in the project"), advice, fix, place);
             } else if line.contains("Invalid UTF-8 byte") {
@@ -908,9 +953,23 @@ pub fn problems(log: &str, root: &Path, main: &str) -> Vec<Problem> {
     let files = list_tree(root).into_iter().filter(|i| !i.is_dir).map(|i| i.rel).collect();
     let project = Project { root, main, files, texts: RefCell::default() };
     let lines: Vec<&str> = log.lines().collect();
-    let mut out: Vec<Problem> = Vec::new();
+    let own = lines.iter().filter_map(|line| line.strip_prefix(OWN)).map(|text| {
+        let (title, advice) = text.split_once(". ").unwrap_or((text.trim_end_matches('.'), ""));
+        Problem { advice: advice.to_owned(), ..title.into() }
+    });
+    let mut out: Vec<Problem> = own.collect();
+    if out.iter().any(|p| p.title.starts_with("LaTeX could not")) {
+        // Everything else in the log only follows from that.
+        return out;
+    }
+    let no_sources = out.iter().any(|p| p.title.starts_with("Bib"));
+    if let Some(file) = lines.iter().find_map(|line| refused(line)) {
+        let again = || (format!("LaTeX could not read {file}"), "Another program used it for a moment. Recompile.".to_owned());
+        let (title, advice) = project.unreadable(file).unwrap_or_else(again);
+        out.push(Problem { place: project.uses("\\in", file), advice, ..title.into() });
+    }
     let mut raws = HashSet::new();
-    let starts: Vec<usize> = (0..lines.len()).filter(|i| is_error(lines[*i])).collect();
+    let starts: Vec<usize> = (0..lines.len()).filter(|i| is_error(lines[*i]) && !lines[*i].starts_with(OWN)).collect();
     for (n, start) in starts.iter().enumerate() {
         if out.len() >= 30 {
             break;
@@ -953,7 +1012,8 @@ pub fn problems(log: &str, root: &Path, main: &str) -> Vec<Problem> {
         let (title, advice, fix, place) = project.explain(&message);
         out.push(Problem { place, title, advice, fix, warning: false, raw: message.raw });
     }
-    out.extend(project.warnings(log));
+    // Without BibTeX or Biber, no source is known.
+    out.extend(project.warnings(log).into_iter().filter(|p| !no_sources || !p.raw.contains("Warning: Citation ")));
     out
 }
 
@@ -1003,6 +1063,18 @@ impl Change {
     }
 }
 
+/// What to do with a file that is neither text nor a picture.
+pub fn cannot_open(name: &str) -> String {
+    let extension = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
+    match extension.as_str() {
+        "doc" | "docx" | "odt" | "rtf" => format!("{name} is a Word document. To use its text, copy it into a .tex file."),
+        "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" => format!("{name} is packed. Unpack it first, then open the folder."),
+        "pdf" => format!("{name} is a PDF. Open the .tex file that it was made from."),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => format!("{name} is a picture. Open a document first, then drop the picture into it."),
+        _ => format!("rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."),
+    }
+}
+
 /// Text files of the project that are not in UTF-8.
 pub fn old_encodings(root: &Path) -> Vec<PathBuf> {
     let files = list_tree(root).into_iter().filter(|i| !i.is_dir && is_text(&i.rel)).map(|i| root.join(i.rel));
@@ -1011,9 +1083,12 @@ pub fn old_encodings(root: &Path) -> Vec<PathBuf> {
 
 /// Makes a PNG from a picture in another format.
 pub fn convert_picture(from: &Path, to: &Path) -> Result<(), String> {
-    let bytes = fs::read(from).map_err(|e| e.to_string())?;
-    let picture = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
-    picture.save_with_format(to, image::ImageFormat::Png).map_err(|e| e.to_string())
+    let failed = |e| format!("Could not convert the picture: {}.", reason(&e));
+    let bytes = fs::read(from).map_err(failed)?;
+    let picture = image::load_from_memory(&bytes).map_err(|_| "The picture is damaged.")?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).map_err(|_| "The picture is damaged.")?;
+    write(to, png.get_ref()).map_err(failed)
 }
 
 #[cfg(test)]
@@ -1189,6 +1264,84 @@ mod tests {
         let _ = fs::remove_dir_all(base);
         let failed = failed.into_inner().unwrap();
         assert!(failed.is_empty(), "{} of {} failed\n{}", failed.len(), cases.len(), failed.join("\n========\n"));
+    }
+
+    /// Compiles a document and returns the titles and advice of its problems.
+    fn found(dir: &Path, body: &str) -> Option<Vec<(String, String, Option<usize>)>> {
+        let texbin = find_texbin()?;
+        fs::write(dir.join("main.tex"), format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n")).unwrap();
+        let result = compile_in(&mut BuildFolder::new(), dir, &dir.join("main.tex"), &texbin, &Default::default());
+        let problems = problems(&result.log, dir, "main.tex").into_iter();
+        Some(problems.map(|p| (p.title, p.advice, p.place.map(|(_, line)| line))).collect())
+    }
+
+    #[test]
+    fn problems_of_the_computer_come_first() {
+        let citation = "LaTeX Warning: Citation `a' on page 1 undefined on input line 3.";
+        let titles = |log: &str| -> Vec<String> { problems(log, Path::new("nowhere"), "main.tex").into_iter().map(|p| p.title).collect() };
+        // Other mistakes stay visible, because Biber may be blocked for good.
+        let log = format!("! rustyteX: Biber could not be started, because Windows or the virus scanner blocks it.\n./main.tex:4: Missing $ inserted.\n{citation}\n");
+        let found = titles(&log);
+        assert!(found.len() == 2 && found[0].starts_with("Biber could not be started") && !found[1].contains("source"), "{found:?}");
+        assert_eq!(titles(citation).len(), 1);
+        assert_eq!(titles(&format!("! rustyteX: LaTeX could not save its files, because the disk is full. Make some room, then try again.\n{log}")).len(), 2);
+    }
+
+    #[test]
+    fn finds_the_file_that_latex_may_not_read() {
+        assert_eq!(refused("xelatex: ./parts/a b.tex: Permission denied"), Some("parts/a b.tex"));
+        assert_eq!(refused("(c:/tex/l3backend-xetex.def)xelatex.exe: intro.tex: Permission denied\r"), Some("intro.tex"));
+        assert_eq!(refused("This is about xelatex: a program: really"), None);
+        assert_eq!(refused("No file main.aux."), None);
+    }
+
+    #[test]
+    fn names_the_damaged_picture() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-damaged");
+        fs::create_dir_all(&dir).unwrap();
+        let mut noise = image::RgbImage::new(120, 90);
+        noise.enumerate_pixels_mut().for_each(|(x, y, p)| *p = image::Rgb([(x * y) as u8, (x * 7) as u8, (y * 5) as u8]));
+        noise.save(dir.join("good.png")).unwrap();
+        let png = fs::read(dir.join("good.png")).unwrap();
+        // A download that stopped, and the same with the name of another kind.
+        fs::write(dir.join("half.png"), &png[..png.len() / 2]).unwrap();
+        fs::write(dir.join("photo.jpg"), &png[..png.len() / 2]).unwrap();
+        for name in ["half.png", "photo.jpg"] {
+            let Some(found) = found(&dir, &format!("\\includegraphics{{good.png}}\n\n\\includegraphics{{{name}}}")) else {
+                return;
+            };
+            let expected = (format!("LaTeX cannot read the picture {name}"), "The file is damaged. Copy or export the picture again.".to_owned(), Some(7));
+            assert_eq!(found, [expected]);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn files_in_use_are_not_called_missing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-in-use");
+        fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(20, 20).save(dir.join("plot.png")).unwrap();
+        fs::write(dir.join("intro.tex"), "Hello").unwrap();
+        fs::write(dir.join("refs.bib"), "@book{a, title={T}, author={K}, year={1984}, publisher={P}}").unwrap();
+        let cases = [
+            ("intro.tex", "\\input{intro}"),
+            ("intro.tex", "\\include{intro}"),
+            ("plot.png", "\\includegraphics{plot.png}"),
+            ("plot.png", "\\includegraphics{plot}"),
+            ("refs.bib", "\\cite{a}\\bibliographystyle{plain}\\bibliography{refs}"),
+        ];
+        for (name, body) in cases {
+            let user = fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(name)).unwrap();
+            let Some(found) = found(&dir, body) else {
+                return;
+            };
+            drop(user);
+            let expected = (format!("LaTeX cannot read {name}, because another program is using it"), "Close it there, then try again.".to_owned(), Some(5));
+            assert!(found.contains(&expected), "{body}: {found:?}");
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

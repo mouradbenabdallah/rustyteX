@@ -693,7 +693,8 @@ impl App {
         };
         let p = &self.colors();
         let age = since.elapsed().as_secs_f32();
-        let life = if *error { 6.0 } else { 2.5 };
+        // A long message takes longer to read.
+        let life = if *error { 6.0_f32 } else { 2.5 }.max(message.len() as f32 / 16.0);
         if age > life {
             self.toast = None;
             return;
@@ -898,13 +899,14 @@ impl App {
             return;
         };
         let root = project.root.clone();
+        let failed = |what: &str, name: &str, e: std::io::Error| format!("Could not {what} {name}: {}.", store::reason(&e));
         let result = (|| -> Result<(), String> {
             if fix.change == Change::Encoding {
                 for path in old_encodings(&root) {
-                    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
                     let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
+                    let bytes = fs::read(&path).map_err(|e| failed("read", &rel, e))?;
                     store::rescue(&root, &rel, "original", &bytes).ok_or("Could not keep a copy of the old file.")?;
-                    store::write(&path, decode(&bytes).0.as_bytes()).map_err(|e| e.to_string())?;
+                    store::write(&path, decode(&bytes).0.as_bytes()).map_err(|e| failed("save", &rel, e))?;
                 }
                 return Ok(());
             }
@@ -918,9 +920,9 @@ impl App {
                 project.buffer = fix.change.apply(&project.buffer).ok_or(gone)?;
             } else {
                 let path = root.join(&file);
-                let text = read_text(&path).map_err(|e| e.to_string())?;
+                let text = read_text(&path).map_err(|e| failed("read", &file, e))?;
                 let new = fix.change.apply(&text).ok_or(gone)?;
-                store::write(&path, new.as_bytes()).map_err(|e| e.to_string())?;
+                store::write(&path, new.as_bytes()).map_err(|e| failed("save", &file, e))?;
             }
             Ok(())
         })();
@@ -1002,6 +1004,9 @@ mod tests {
 
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+
+    /// Other tests and compilations may be using the whole computer.
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     fn open_app(name: &str) -> (PathBuf, Harness<'static, App>) {
         let dir = project::unique_dir(&std::env::temp_dir(), &format!("rustytex-ui-{name}"));
@@ -1866,6 +1871,45 @@ mod tests {
     }
 
     #[test]
+    fn zip_files_are_exported_and_imported() {
+        let (dir, mut ui) = open_app("zip");
+        let zip = dir.with_extension("zip");
+        let ctx = ui.ctx.clone();
+        let message = |ui: &mut Harness<App>| {
+            let started = Instant::now();
+            while ui.state().busy.is_some() {
+                assert!(started.elapsed() < PATIENCE, "still busy");
+                std::thread::sleep(Duration::from_millis(5));
+                ui.run_steps(1);
+            }
+            ui.state().toast.as_ref().map_or(String::new(), |(message, ..)| message.clone())
+        };
+        ui.state_mut().export_zip(dir.clone(), zip.clone(), &ctx);
+        assert!(message(&mut ui).starts_with("Project exported to "));
+        assert!(ui.state_mut().open_path(&zip, &ctx));
+        assert_eq!(message(&mut ui), "Project imported from ZIP");
+        let root = ui.state().project.as_ref().unwrap().root.clone();
+        assert!(root.starts_with(dir.with_extension("imported")) && root.join("parts/intro.tex").is_file(), "{root:?}");
+        // A file that is no ZIP file leaves everything as it is.
+        fs::write(&zip, b"Rar!\x1a\x07\x01\x00").unwrap();
+        assert!(ui.state_mut().open_path(&zip, &ctx));
+        assert!(message(&mut ui).ends_with("it is a RAR file. Unpack it, then open the folder."));
+        assert_eq!(ui.state().project.as_ref().unwrap().root, root);
+        for name in ["zip", "imported"] {
+            let path = dir.with_extension(name);
+            let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_window_that_cannot_open_is_explained() {
+        let text = no_window(Some(&eframe::Error::AppCreation("no OpenGL { a: 1 }".into())));
+        assert!(text.contains("Update the driver of your graphics card") && text.ends_with("no OpenGL)"), "{text}");
+        assert!(no_window(None).contains("Install the newest version"));
+    }
+
+    #[test]
     fn formula_preview_follows_the_cursor() {
         if find_texbin().is_none() {
             return;
@@ -1875,15 +1919,13 @@ mod tests {
         ui.run_steps(3);
         assert!(source(&ui).contains("$world$"));
         ui.state_mut().project.as_mut().unwrap().last_edit = None;
-        let picture = |ui: &Harness<App>| ui.state().tools.has_picture();
-        for _ in 0..200 {
+        let started = Instant::now();
+        while !ui.state().tools.has_picture() {
             ui.run_steps(2);
-            if picture(&ui) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
+            let formula = ui.state_mut().tools.formula("world");
+            assert!(started.elapsed() < PATIENCE, "the formula should be rendered: {formula}");
+            std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(picture(&ui), "the formula should be rendered");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1991,12 +2033,10 @@ mod tests {
         fs::set_permissions(texbin.join(tlmgr.0), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         ui.run_steps(2);
         ui.get_by_role_and_label(Role::Button, "Install").click();
-        for _ in 0..200 {
+        let started = Instant::now();
+        while ui.query_by_label("No connection").is_none() && started.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
             ui.run_steps(1);
-            if ui.query_by_label("No connection").is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
         }
         ui.get_by_label("No connection");
         ui.get_by_role_and_label(Role::Button, "Try again");
@@ -2015,7 +2055,8 @@ mod tests {
         fs::write(dir.join("images/broken.png"), "no picture").unwrap();
         ui.state_mut().project.as_mut().unwrap().refresh();
         let wait = |ui: &mut Harness<App>, label: &str| {
-            for _ in 0..200 {
+            let started = Instant::now();
+            while started.elapsed() < PATIENCE {
                 ui.run_steps(1);
                 if ui.query_by_label(label).is_some() {
                     return;
@@ -2083,7 +2124,8 @@ mod tests {
         ben.state_mut().begin_session(session, false);
 
         let both = |ann: &mut Harness<App>, ben: &mut Harness<App>, done: &dyn Fn(&App, &App) -> bool, what: &str| {
-            for _ in 0..200 {
+            let started = Instant::now();
+            while started.elapsed() < PATIENCE {
                 ann.run_steps(1);
                 ben.run_steps(1);
                 if done(ann.state(), ben.state()) {

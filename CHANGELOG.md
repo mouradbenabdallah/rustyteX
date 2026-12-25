@@ -16,6 +16,11 @@
 - Much faster compiling: the chapter you are writing appears first, in under a second for most reports, while the whole document is compiled at the same time; pictures and packages are prepared only once
 - A document opens with the pages from last time
 - Mistakes are explained in simple words, and many are repaired with one click; the pages that work are shown anyway
+- When a file cannot be opened or saved, the app says why and what to do: another program is using it, the disk is full, OneDrive has not downloaded it, or a virus scanner blocks it
+- Importing a ZIP says what is wrong with a damaged, locked or RAR file, leaves no half-finished folder behind, and keeps accents in names from a Mac
+- Importing and exporting run in the background, and pictures are packed faster
+- New projects go to the real Documents folder, also when it is in OneDrive or on another disk
+- A damaged picture is named, with the line that uses it
 - Report a problem from the Help menu; you see and send the report yourself
 - Works for Windows users with an accent in their name, and with accents and spaces in the names of folders and bibliographies
 - The Fedora package comes with French for LaTeX

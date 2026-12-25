@@ -98,7 +98,7 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("{rel} was not saved, because it is outside the project."));
     }
     let folder = path.parent().unwrap_or(root);
-    fs::create_dir_all(folder).and_then(|_| store::write(&path, bytes)).map_err(|e| format!("Could not save {rel}: {e}"))
+    fs::create_dir_all(folder).and_then(|_| store::write(&path, bytes)).map_err(|e| format!("Could not save {rel}: {}.", store::reason(&e)))
 }
 
 impl App {
@@ -277,7 +277,8 @@ impl App {
             let files = self.shareable_files();
             std::thread::spawn(move || {
                 let session = collab::host(&project, &name, files.clone(), relay.as_deref(), wake);
-                let _ = tx.send(session.map(|s| (s, files)).map_err(|e| format!("Could not start sharing: {e}")));
+                let what = relay.map_or("Could not start sharing".to_owned(), |relay| format!("Could not use the relay {relay}"));
+                let _ = tx.send(session.map(|s| (s, files)).map_err(|e| format!("{what}: {}.", store::reason(&e))));
                 ctx.request_repaint();
             });
         } else {
@@ -501,7 +502,7 @@ impl App {
                     let name = project::sanitize_project_name(&project).unwrap_or_else(|_| "Project".into());
                     let parent = if cfg!(test) { std::env::temp_dir() } else { project::default_workspace() };
                     share.root = project::unique_dir(&parent, &format!("{name} (shared)"));
-                    fs::create_dir_all(&share.root).map_err(|e| format!("Could not create a folder: {e}"))?;
+                    fs::create_dir_all(&share.root).map_err(|e| format!("Could not create a folder for the project: {}.", store::reason(&e)))?;
                     if files == 0 {
                         self.open_shared(ctx);
                     }
@@ -598,7 +599,7 @@ impl App {
         let file = share.root.join(&path);
         if !share.docs.contains_key(&path) && !share.pictures.contains_key(&path) && stays_inside(&share.root, &file) && file.is_file() {
             // A file that is not shared, because of its size or encoding, must not be lost.
-            fs::rename(&file, share.root.join(&other_name)).map_err(|e| format!("Could not keep your {path}: {e}"))?;
+            fs::rename(&file, share.root.join(&other_name)).map_err(|e| format!("Could not keep your {path}: {}.", store::reason(&e)))?;
             renamed = Some(other_name.clone());
         }
         if is_text(&path) {

@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use crate::kept::{self, Row};
+use crate::store::guarded;
 use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 
@@ -85,6 +86,30 @@ impl Pictures {
             }
         }
         if changes.is_empty() { None } else { rewrite(pages, &changes) }
+    }
+
+    /// The PNG pictures of these pages that are damaged.
+    pub fn damaged(&self, pages: &[u8], project: &Path) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for special in specials(pages).unwrap_or_default() {
+            let Some(name) = picture_name(pages, &special).and_then(|name| std::str::from_utf8(&pages[name]).ok()) else {
+                continue;
+            };
+            let path = project.join(name);
+            let ready = self.known.get(&path).is_some_and(|(_, ready)| ready.is_some());
+            if ready || found.iter().any(|f| f == name) {
+                continue;
+            }
+            let file = fs::read(&path).unwrap_or_default();
+            let works = || match image::load_from_memory(&file) {
+                Err(e) if !matches!(e, image::ImageError::Limits(_)) => Err(String::new()),
+                _ => Ok(()),
+            };
+            if file.starts_with(b"\x89PNG") && guarded(works).is_err() {
+                found.push(name.to_owned());
+            }
+        }
+        found
     }
 
     fn prepare<'a>(&mut self, pictures: impl Iterator<Item = &'a PathBuf>) {

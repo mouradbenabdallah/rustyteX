@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::compile::quiet_command;
+use crate::store::reason;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
@@ -118,7 +119,7 @@ fn raw(folder: &Path, args: &[&str]) -> Result<String, String> {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not start git: {e}"))?;
+        .map_err(|e| format!("Could not start Git: {}.", reason(&e)))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -290,7 +291,7 @@ pub fn fetch(folder: &Path) -> Result<(), String> {
 
 pub fn clone(address: &str, folder: &Path) -> Result<(), String> {
     let parent = folder.parent().ok_or("Choose a folder.")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder: {e}"))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("Could not create the folder {}: {}.", parent.display(), reason(&e)))?;
     raw(parent, &["clone", "--", address, &folder.to_string_lossy()]).map(drop)
 }
 

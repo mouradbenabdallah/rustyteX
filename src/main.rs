@@ -3,6 +3,7 @@
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod archive;
 mod chapters;
 mod collab;
 mod commands;
@@ -53,7 +54,7 @@ use spell::{Language, Speller};
 use synctex::SyncTex;
 use tools::Tool;
 use project::{
-    create_project, ensure_welcome, export_zip, import_zip, is_text, is_tex,
+    create_project, ensure_welcome, is_text, is_tex,
     list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
 };
 
@@ -454,8 +455,18 @@ fn ask_tex_version(texbin: Option<PathBuf>) -> Arc<OnceLock<String>> {
     version
 }
 
+/// Work in the background that the user waits for, and what happens after it.
+struct Busy {
+    text: String,
+    since: Instant,
+    done: Receiver<After>,
+}
+
+type After = Box<dyn FnOnce(&mut App, &egui::Context) + Send>;
+
 struct App {
     cfg: Config,
+    busy: Option<Busy>,
     project: Option<ProjectState>,
     dialog: Dialog,
     show_log: bool,
@@ -619,6 +630,7 @@ impl App {
             git: Default::default(),
             share: None,
             packages: Default::default(),
+            busy: None,
             picture: None,
             pictures: Default::default(),
             small_pictures: visual::Images::small(),
@@ -651,16 +663,20 @@ impl App {
         if path.is_dir() {
             return self.open_project(path.to_path_buf(), ctx, true);
         }
-        if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-            return self.import(path, ctx);
-        }
-        let (true, Some(dir), Some(name)) = (path.is_file(), path.parent(), path.file_name()) else {
-            self.toast(format!("File not found: {}", path.display()), true);
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
             return false;
         };
         let name = name.to_string_lossy().into_owned();
+        if let Err(e) = path.metadata() {
+            self.toast(format!("Could not open {name}: {}.", store::reason(&e)), true);
+            return false;
+        }
+        if name.to_ascii_lowercase().ends_with(".zip") {
+            self.import(path, ctx);
+            return true;
+        }
         if !is_text(&name) {
-            self.toast(format!("Not a LaTeX or text file: {}", path.display()), true);
+            self.toast(help::cannot_open(&name), true);
             return false;
         }
         // A file of the project that is open.
@@ -723,11 +739,11 @@ impl App {
                     }
                 }
                 Err(e) => {
-                    // Try again after a while.
-                    p.last_edit = Some(Instant::now());
+                    // Try again after a while. Looking whether the file is free takes a moment.
+                    p.last_edit = Some(Instant::now() + Duration::from_secs(4));
                     let copy = store::rescue(&p.root, &rel, &std::process::id().to_string(), p.buffer.as_bytes());
                     let copy = copy.map_or(String::new(), |c| format!(" Your text is kept in {}", c.display()));
-                    let msg = format!("Could not save {}: {e}.{copy}", path.display());
+                    let msg = format!("Could not save {rel}: {}.{copy}", store::reason(&e));
                     self.toast(msg, true);
                     return false;
                 }
@@ -737,9 +753,11 @@ impl App {
     }
 
     fn open_project(&mut self, dir: PathBuf, ctx: &egui::Context, auto_compile: bool) -> bool {
-        if !dir.is_dir() {
-            self.toast(format!("Folder not found: {}", dir.display()), true);
-            self.cfg.recent.retain(|p| *p != dir);
+        if let Err(e) = fs::read_dir(&dir) {
+            self.toast(format!("Could not open the folder {}: {}.", project::short_path(&dir), store::reason(&e)), true);
+            if e.kind() == std::io::ErrorKind::NotFound {
+                self.cfg.recent.retain(|p| *p != dir);
+            }
             return false;
         }
         // Never drop unsaved text: stay on the current file if it cannot be saved.
@@ -774,8 +792,7 @@ impl App {
             }
         }
         if let Some(rel) = first {
-            let path = p.root.join(&rel);
-            match read_text(&path) {
+            match read_text(&p.root.join(&rel)) {
                 Ok(text) => {
                     p.tabs.push(editor::Tab::new(&rel));
                     p.active = Some(rel);
@@ -784,7 +801,7 @@ impl App {
                     p.update_index();
                 }
                 Err(e) => {
-                    self.toast(format!("Could not read {}: {e}", path.display()), true);
+                    self.toast(format!("Could not open {rel}: {}.", store::reason(&e)), true);
                 }
             }
         }
@@ -850,26 +867,91 @@ impl App {
     fn open_example(&mut self, ctx: &egui::Context) {
         let ws = project::default_workspace();
         let existing = ws.join("Welcome");
-        let dir = if existing.is_dir() { existing } else { ensure_welcome(&ws) };
-        self.open_project(dir, ctx, true);
+        match if existing.is_dir() { Ok(existing) } else { ensure_welcome(&ws) } {
+            Ok(dir) => drop(self.open_project(dir, ctx, true)),
+            Err(e) => self.toast(e, true),
+        }
     }
 
-    fn import(&mut self, zip: &Path, ctx: &egui::Context) -> bool {
-        let workspace = project::default_workspace();
-        let _ = fs::create_dir_all(&workspace);
-        match import_zip(zip, &workspace) {
-            Ok(dir) => {
-                let opened = self.open_project(dir, ctx, true);
-                if opened {
-                    self.toast("Project imported from ZIP", false);
-                }
-                opened
+    /// Does something in the background, and then `after` with the result. The user sees `text` if
+    /// it takes a while.
+    fn work<T: Send + 'static>(
+        &mut self, ctx: &egui::Context, text: String, work: impl FnOnce() -> T + Send + 'static, after: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
+    ) {
+        // One after the other. The first one is mostly done in a moment.
+        if self.busy.is_some() {
+            return;
+        }
+        let (tx, done) = mpsc::channel::<After>();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = work();
+            let _ = tx.send(Box::new(move |app, ctx| after(app, ctx, result)));
+            ctx.request_repaint();
+        });
+        self.busy = Some(Busy { text, since: Instant::now(), done });
+    }
+
+    fn update_busy(&mut self, ctx: &egui::Context) {
+        let Some(busy) = &self.busy else {
+            return;
+        };
+        match busy.done.try_recv() {
+            Ok(after) => {
+                self.busy = None;
+                after(self, ctx);
             }
-            Err(e) => {
-                self.toast(e, true);
-                false
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.busy = None;
+                self.toast("That did not work. Try again.", true);
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                // A window that is gone again at once would only be a flash.
+                if busy.since.elapsed() > Duration::from_millis(300) {
+                    theme::dialog(ctx, "busy").show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(16.0));
+                            ui.add_space(4.0);
+                            ui.label(&busy.text);
+                        });
+                    });
+                }
             }
         }
+    }
+
+    fn import(&mut self, zip: &Path, ctx: &egui::Context) {
+        let text = format!("Importing {}…", zip.file_name().unwrap_or_default().to_string_lossy());
+        let zip = zip.to_owned();
+        let workspace = if cfg!(test) { zip.with_extension("imported") } else { project::default_workspace() };
+        self.work(ctx, text, move || archive::import(&zip, &workspace), |app, ctx, result| match result {
+            Ok((dir, renamed)) => {
+                if app.open_project(dir, ctx, true) {
+                    let note = match renamed {
+                        0 => "Project imported from ZIP".to_owned(),
+                        1 => "Project imported. One file has a new name, because Windows does not allow the old one".into(),
+                        n => format!("Project imported. {n} files have new names, because Windows does not allow the old ones"),
+                    };
+                    app.toast(note, false);
+                }
+            }
+            Err(e) => app.toast(e, true),
+        });
+    }
+
+    fn export_zip(&mut self, root: PathBuf, zip: PathBuf, ctx: &egui::Context) {
+        // Otherwise the ZIP file would have an older text. The message says why it cannot be saved.
+        if !self.save_active() {
+            return;
+        }
+        let text = format!("Exporting {}…", zip.file_name().unwrap_or_default().to_string_lossy());
+        let to = zip.clone();
+        self.work(ctx, text, move || archive::export(&root, &to), move |app, _, result| match result {
+            Ok(left_out) if left_out.is_empty() => app.toast(format!("Project exported to {}", zip.display()), false),
+            Ok(left_out) => app.toast(format!("Exported, but without {}", left_out.join("; ")), true),
+            Err(e) => app.toast(e, true),
+        });
     }
 
     /// Shows `rel` in the editor. Returns whether it is now the active file.
@@ -900,14 +982,13 @@ impl App {
             return false;
         }
         if !is_text(rel) {
-            self.toast("rustyteX cannot show this kind of file.", false);
+            self.toast(help::cannot_open(rel.rsplit('/').next().unwrap_or(rel)), false);
             return false;
         }
-        let path = p.root.join(rel);
-        let text = match read_text(&path) {
+        let text = match read_text(&p.root.join(rel)) {
             Ok(t) => t,
             Err(e) => {
-                self.toast(format!("Could not read {}: {e}", path.display()), true);
+                self.toast(format!("Could not open {rel}: {}.", store::reason(&e)), true);
                 return false;
             }
         };
@@ -1124,7 +1205,7 @@ impl App {
             self.completed = Instant::now();
             let shown = document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
             if let Err(e) = shown {
-                self.errors = vec![e.into()];
+                self.errors = vec![help::Problem { advice: format!("{e} Recompile to make a new one."), ..help::Problem::from("rustyteX cannot show the PDF") }];
                 self.show_log = true;
                 self.bottom_tab = BottomTab::Problems;
                 self.compile_msg = "PDF preview failed".into();
@@ -1132,7 +1213,9 @@ impl App {
         } else {
             let mut errs = found;
             if errs.iter().all(|p| p.warning) {
-                errs.push(format!("Compilation failed (exit status {}). Open the log for details.", res.status).into());
+                self.log.push_str(&format!("\nLaTeX ended with exit status {}.\n", res.status));
+                let advice = "Undo your last change, or look at the end of the log.".to_owned();
+                errs.push(help::Problem { advice, ..help::Problem::from("LaTeX stopped without saying why") });
             }
             self.errors = errs;
             if !self.quiet || self.packages.missing.is_some() {
@@ -1229,11 +1312,7 @@ impl App {
                     if path.extension().is_none() {
                         path.set_extension("zip");
                     }
-                    let _ = self.save_active();
-                    match export_zip(&root, &path) {
-                        Ok(()) => self.toast(format!("Project exported to {}", path.display()), false),
-                        Err(e) => self.toast(e, true),
-                    }
+                    self.export_zip(root, path, ctx);
                 }
             }
             TopAction::Save => {
@@ -1330,9 +1409,9 @@ impl App {
             if path.extension().is_none() {
                 path.set_extension("pdf");
             }
-            match fs::write(&path, pdf.bytes.as_slice()) {
+            match store::write(&path, pdf.bytes.as_slice()) {
                 Ok(()) => self.toast(format!("PDF saved to {}", path.display()), false),
-                Err(e) => self.toast(format!("Could not save PDF: {e}"), true),
+                Err(e) => self.toast(format!("Could not save {}: {}.", path.file_name().unwrap_or_default().to_string_lossy(), store::reason(&e)), true),
             }
         }
     }
@@ -1589,6 +1668,8 @@ impl App {
                         && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
                     if !valid {
                         *error = Some("Enter a valid relative path such as chapter1.tex or sections/intro.tex.".into());
+                    } else if let Some(problem) = rel.split('/').find_map(project::wrong_name) {
+                        *error = Some(problem);
                     } else if !is_text(&rel) {
                         *error = Some("Use a text/LaTeX extension: .tex, .bib, .sty, .cls, .txt or .md.".into());
                     } else if let Some(p) = self.project.as_ref() {
@@ -1610,7 +1691,7 @@ impl App {
                                     }
                                     self.select_file(&rel2);
                                 }
-                                Err(e) => *error = Some(format!("Could not create file: {e}")),
+                                Err(e) => *error = Some(format!("Could not create the file: {}.", store::reason(&e))),
                             }
                         }
                     }
@@ -1703,6 +1784,7 @@ impl App {
         self.check_closing(&ctx);
         self.shortcuts(&ctx);
         self.poll_compile(&ctx);
+        self.update_busy(&ctx);
         self.update_packages(&ctx);
         if let Some(pdf) = self.pdf.as_mut() {
             pdf.poll(&ctx);
@@ -1741,18 +1823,30 @@ fn read_text(path: &Path) -> std::io::Result<String> {
     Ok(help::decode(&fs::read(path)?).0)
 }
 
-fn main() -> eframe::Result {
+/// Why there is no window. Windows shows nothing by itself.
+fn no_window(error: Option<&eframe::Error>) -> String {
+    match error.map(ToString::to_string) {
+        Some(e) => {
+            // A list of technical settings can follow.
+            let short = e.split(" {").next().unwrap_or(&e);
+            format!("rustyteX cannot open its window. Update the driver of your graphics card, restart the computer, then try again.\n\n({short})")
+        }
+        None => "rustyteX cannot start because of a mistake in the program. Install the newest version.".into(),
+    }
+}
+
+fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("rustyteX {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+        return;
     }
     if let Some(at) = args.iter().position(|a| a == "--relay") {
         if let Err(e) = collab::run_relay(args.get(at + 1).map(String::as_str)) {
             eprintln!("{e}");
             std::process::exit(1);
         }
-        return Ok(());
+        return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("rustyteX {} — native offline LaTeX editor", env!("CARGO_PKG_VERSION"));
@@ -1762,7 +1856,7 @@ fn main() -> eframe::Result {
         println!();
         println!("Environment variables:");
         println!("  TEXBIN   folder containing xelatex (default: the included TeX, or an installed one)");
-        return Ok(());
+        return;
     }
     store::note_crashes();
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
@@ -1786,11 +1880,26 @@ fn main() -> eframe::Result {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
-        "rustyteX",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, load_config(), open)))),
-    )
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let start = |cc: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
+            let app = App::new(&cc.egui_ctx, load_config(), open);
+            started.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(Box::new(app))
+        };
+        eframe::run_native("rustyteX", options, Box::new(start))
+    }));
+    let problem = match &result {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => Some(no_window(Some(e))),
+        // Later, the window itself says what happened.
+        Err(_) => (!started.into_inner()).then(|| no_window(None)),
+    };
+    if let Some(problem) = problem {
+        eprintln!("{problem}");
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("rustyteX").set_description(&problem).show();
+    }
+    std::process::exit(1);
 }
 
 #[cfg(test)]
@@ -1855,25 +1964,6 @@ mod tests {
         assert!(pdf.textures.contains_key(&5) && pdf.textures.contains_key(&6));
         assert!(bytes <= PICTURE_MEMORY + 2 * 1600 * 2000 * 4, "{bytes}");
         assert!(pdf.textures.len() > 4, "some are kept for going back");
-    }
-
-    #[test]
-    fn zip_roundtrip_keeps_project_files() {
-        let base = unique_dir(&std::env::temp_dir(), "rustytex-zip-test");
-        let src = base.join("src");
-        let out = base.join("out.zip");
-        fs::create_dir_all(src.join("chapters")).unwrap();
-        fs::write(src.join("main.tex"), "\\documentclass{article}").unwrap();
-        fs::write(src.join("chapters/one.tex"), "Hello").unwrap();
-        fs::write(src.join("main.aux"), "junk").unwrap();
-        export_zip(&src, &out).unwrap();
-        let dest = base.join("workspace");
-        fs::create_dir_all(&dest).unwrap();
-        let extracted = import_zip(&out, &dest).unwrap();
-        assert!(extracted.join("main.tex").is_file());
-        assert!(extracted.join("chapters/one.tex").is_file());
-        assert!(!extracted.join("main.aux").exists());
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
