@@ -13,14 +13,16 @@ fn main() {
 /// one. See src/templates.rs.
 fn templates() {
     println!("cargo:rerun-if-changed=assets/templates");
-    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("assets/templates");
+    let root = Path::new("assets/templates");
     let mut list = String::from("&[\n");
-    for folder in sorted(&root).into_iter().filter(|path| path.is_dir()) {
+    for folder in sorted(root).into_iter().filter(|path| path.is_dir()) {
         let mut files = Vec::new();
         collect(&folder, &folder, &mut files);
         list += &format!("({:?}, &[\n", folder.file_name().unwrap().to_string_lossy());
         for (name, path) in files {
-            list += &format!("({name:?}, include_bytes!({path:?}).as_slice()),\n");
+            // Not the whole path, because somebody may move the project to another folder.
+            let path = format!("/{}", path.display()).replace('\\', "/");
+            list += &format!("({name:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {path:?})).as_slice()),\n");
         }
         list += "]),\n";
     }
