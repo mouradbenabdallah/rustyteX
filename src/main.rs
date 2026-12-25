@@ -1192,7 +1192,13 @@ impl App {
         if res.ok {
             let had_errors = self.errors.iter().any(|p| !p.warning);
             self.errors = found;
-            if had_errors && self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
+            if self.errors.iter().any(|p| !p.warning) {
+                // The pages are there, but something is missing on them, such as a damaged picture.
+                if !self.quiet {
+                    self.show_log = true;
+                    self.bottom_tab = BottomTab::Problems;
+                }
+            } else if had_errors && self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
                 self.show_log = false;
             }
             let seconds = res.elapsed_ms as f32 / 1000.0;

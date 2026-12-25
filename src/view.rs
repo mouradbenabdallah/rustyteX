@@ -1724,6 +1724,18 @@ mod tests {
         let app = ui.state();
         assert_eq!((app.pdf.as_ref().unwrap().pages.len(), app.compile_msg.as_str()), (3, "Compiled in 0.4 s (all pages: 3.5 s)"));
         assert!(app.compile_rx.is_none() && app.drafted.is_none());
+        // A damaged picture: the pages are there, but the user has to know. Not while writing.
+        for quiet in [true, false] {
+            let app = ui.state_mut();
+            let (send, receive) = mpsc::channel();
+            (app.compile_rx, app.quiet, app.show_log) = (Some(receive), quiet, false);
+            let result = CompileResult { ok: true, status: 0, passes: 1, log: String::new(), pdf: None, sync: None, elapsed_ms: 3500 };
+            let found = vec![crate::help::Problem::from("LaTeX cannot read the picture a.png")];
+            send.send(News::Done(Box::new((result, found, Some(Ok(document(&["old"]))))))).unwrap();
+            ui.run_steps(2);
+            let app = ui.state();
+            assert_eq!((app.errors.len(), app.pdf.as_ref().unwrap().pages.len(), app.show_log), (1, 1, !quiet));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 
