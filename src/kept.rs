@@ -33,8 +33,14 @@ fn home() -> Option<PathBuf> {
 
 fn lock(folder: &Path) -> Option<File> {
     let file = File::create(folder.join(LOCK)).ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+    // On Linux, a program that is just being started holds the locks of this one for a moment.
+    for _ in 0..20 {
+        if file.try_lock().is_ok() {
+            return Some(file);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    None
 }
 
 impl Place {
