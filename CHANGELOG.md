@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.1.0
+## 3.1.1
 
 - Packages for Ubuntu, Debian and Arch with TeX included, and an archive for every other Linux
 - The app and the Windows installer also speak French. The app uses the language of the computer; to change it, choose *View > Language*
