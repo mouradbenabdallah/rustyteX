@@ -220,7 +220,8 @@ pub fn program_in(folder: &Path) -> Option<String> {
 fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictures: Option<&mut Pictures>, from: usize) -> Result<(), String> {
     let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
-    let run = |options: &[&str], pages: &Path| -> Result<(bool, String), String> {
+    // Whether it worked, what it wrote, and whether it crashed.
+    let run = |options: &[&str], pages: &Path| -> Result<(bool, String, bool), String> {
         let start = || {
             let out = File::create(&report)?;
             let err = out.try_clone()?;
@@ -234,10 +235,8 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictu
         let mut text = read_lossy(&report);
         if timed_out {
             text.push_str("\nWriting the PDF timed out.\n");
-        } else if crashed(code) {
-            text.push_str(CRASH);
         }
-        Ok((code == Some(0) && !timed_out, text))
+        Ok((code == Some(0) && !timed_out, text, crashed(code) && !timed_out))
     };
     // The options that XeTeX uses, but with less effort for compressing text, which saves little.
     let range = format!("{}-", from + 1);
@@ -253,7 +252,7 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictu
             return Ok(());
         }
     }
-    let (success, mut text) = run(&options, &pages)?;
+    let (success, mut text, crash) = run(&options, &pages)?;
     if success {
         return Ok(());
     }
@@ -263,13 +262,13 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictu
             text.push_str(&format!("\n! Font file `{font}.pfb' not found.\n"));
         }
     }
-    // It does not say which picture is damaged.
+    // It does not say which picture is damaged, and on Linux it crashes then.
     for name in pictures.map_or(Vec::new(), |p| p.damaged(&fs::read(&pages).unwrap_or_default(), project)) {
         text.push_str(&format!("\n! Unable to load picture or PDF file '{name}'.\n"));
     }
     if !text.contains("\n! ") {
-        let last = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("nothing").to_owned();
-        text.push_str(&format!("\n! The PDF could not be made: {last}\n"));
+        let last = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("nothing");
+        text = if crash { text + CRASH } else { format!("{text}\n! The PDF could not be made: {last}\n") };
     }
     Err(text)
 }

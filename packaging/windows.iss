@@ -7,7 +7,7 @@
 AppId={{7E0B5B0C-3C55-4B0E-9E55-2A7D7B1C6F31}
 AppName=rustyteX
 AppVersion={#AppVersion}
-AppPublisher=Mourad Ben Abdallah
+AppPublisher=rustyteX
 AppPublisherURL=https://github.com/mouradbenabdallah/rustyteX
 DefaultDirName={autopf}\rustyteX
 DisableProgramGroupPage=yes
