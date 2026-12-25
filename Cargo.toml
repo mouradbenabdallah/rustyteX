@@ -1,6 +1,6 @@
 [package]
 name = "rustytex"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2021"
 description = "Offline desktop LaTeX editor and compiler for Fedora Linux and Windows"
 license = "MIT"

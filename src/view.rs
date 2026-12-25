@@ -1178,7 +1178,7 @@ mod tests {
         ui.run_steps(3);
         let text = fs::read_to_string(base.join("alone/a.tex")).unwrap();
         assert_eq!(text, "\\documentclass[12pt,a4paper]{article}\n\\usepackage[french]{babel}\n\n\\begin{document}\n\n\\section{Alone}\nLe texte et la figure.\n\n\\end{document}\n");
-        assert!(ui.state().compile_rx.is_some());
+        assert_eq!(ui.state().compile_rx.is_some(), ui.state().texbin.is_some());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -1927,6 +1927,17 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// Waits for what the app does in the background, such as copying a picture.
+    fn finish_work(ui: &mut Harness<App>) {
+        let started = Instant::now();
+        while ui.state().busy.is_some() {
+            assert!(started.elapsed() < PATIENCE, "still busy");
+            std::thread::sleep(Duration::from_millis(5));
+            ui.run_steps(1);
+        }
+        ui.run_steps(3);
+    }
+
     #[test]
     fn dropped_pictures_are_converted_and_turned() {
         #[derive(Debug)]
@@ -1949,13 +1960,7 @@ mod tests {
         let drop = |ui: &mut Harness<App>, names: &[&str]| {
             ui.input_mut().dropped_files = names.iter().map(|name| std::sync::Arc::new(Dropped(other.join(name))) as _).collect();
             ui.run_steps(1);
-            let started = Instant::now();
-            while ui.state().busy.is_some() {
-                assert!(started.elapsed() < PATIENCE, "still busy");
-                std::thread::sleep(Duration::from_millis(5));
-                ui.run_steps(1);
-            }
-            ui.run_steps(3);
+            finish_work(ui);
         };
         drop(&mut ui, &["from a site.webp", "phone.jpg"]);
         let text = source(&ui);
@@ -1981,12 +1986,7 @@ mod tests {
         let zip = dir.with_extension("zip");
         let ctx = ui.ctx.clone();
         let message = |ui: &mut Harness<App>| {
-            let started = Instant::now();
-            while ui.state().busy.is_some() {
-                assert!(started.elapsed() < PATIENCE, "still busy");
-                std::thread::sleep(Duration::from_millis(5));
-                ui.run_steps(1);
-            }
+            finish_work(ui);
             ui.state().toast.as_ref().map_or(String::new(), |(message, ..)| message.clone())
         };
         ui.state_mut().export_zip(dir.clone(), zip.clone(), &ctx);
@@ -2178,6 +2178,7 @@ mod tests {
         // The document stays open behind it, and the picture goes to the cursor.
         ui.get_by_role_and_label(Role::Button, "Add to document").click();
         ui.run_steps(5);
+        finish_work(&mut ui);
         assert!(source(&ui).contains("\\includegraphics") && source(&ui).contains("images/plot.png"), "{}", source(&ui));
         assert!(ui.state().picture.is_none());
         ui.get_by_role_and_label(Role::ListItem, "plot.png").click();

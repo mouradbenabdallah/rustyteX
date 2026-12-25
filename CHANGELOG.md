@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.1
 
 - A damaged picture no longer stops the PDF: every page is shown, with a gray box in place of the picture, and the list of problems names it
 - A note when a photo is only half downloaded, or lies on its side in the PDF, with a button that turns it
