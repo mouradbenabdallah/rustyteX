@@ -1,17 +1,20 @@
 // Lightweight LaTeX syntax coloring for the editor.
 
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId};
 
+use crate::latex::{literal, Literal};
 use crate::math::ENVIRONMENTS;
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Text,
-    /// Settings in square brackets, such as `[width=3cm]`.
+    /// Settings in square brackets, such as `[width=3cm]`, and program code.
     Setting,
     Command,
     Argument,
@@ -20,31 +23,32 @@ enum Kind {
     Brace,
 }
 
-/// Commands whose argument is a name or file rather than text.
-const NAMED: [&str; 22] = [
-    "begin",
-    "end",
-    "ref",
-    "eqref",
-    "pageref",
-    "autoref",
-    "cref",
-    "cite",
-    "citep",
-    "citet",
-    "label",
-    "usepackage",
-    "documentclass",
-    "input",
-    "include",
-    "includegraphics",
-    "bibliography",
-    "bibliographystyle",
-    "addbibresource",
-    "url",
-    "parencite",
-    "textcite",
-];
+/// Commands whose arguments are names, files or settings rather than text.
+const NAMED: &str = "begin end ref eqref pageref autoref cref Cref nameref vref label cite citep citet Citet citeauthor \
+    citeyear autocite footcite fullcite supercite parencite textcite nocite bibitem gls Gls glspl url usepackage \
+    RequirePackage documentclass input include subfile includegraphics includepdf graphicspath lstinputlisting inputminted \
+    bibliography bibliographystyle addbibresource hypersetup geometry lstset lstdefinestyle lstdefinelanguage sisetup \
+    captionsetup setlist tikzset usetikzlibrary pgfplotsset tcbset tcbuselibrary definecolor colorlet color pagecolor \
+    setlength addtolength setcounter addtocounter newcounter numberwithin hspace vspace pagestyle thispagestyle \
+    pagenumbering selectlanguage setmainlanguage setdefaultlanguage setotherlanguage setmainfont setsansfont setmonofont \
+    usetheme usecolortheme usefonttheme useinnertheme useoutertheme setbeamertemplate setbeamercolor setbeamerfont \
+    theoremstyle DeclareMathOperator cmidrule";
+
+/// Commands where that is only true for the first argument, as in `\textcolor{red}{text}`.
+const NAMED_ONCE: &str = "href hyperref textcolor colorbox newtheorem foreignlanguage newacronym resizebox adjustbox";
+
+/// Drawings, in which most words are commands.
+const DRAWINGS: [&str; 4] = ["tikzpicture", "circuitikz", "pgfpicture", "axis"];
+
+/// Whether the arguments of the last command are names.
+#[derive(Clone, Copy, PartialEq)]
+enum Named {
+    No,
+    /// An argument may follow, and more behind it.
+    Next(bool),
+    /// Inside that many braces of an argument.
+    Inside(usize, bool),
+}
 
 /// The name in the braces at the start of the text. Names are short.
 fn argument(text: &str) -> &str {
@@ -54,18 +58,32 @@ fn argument(text: &str) -> &str {
 
 /// Splits the text into colored runs. The lengths always add up to the length of the text.
 fn runs(text: &str) -> Vec<(usize, Kind)> {
+    static NAMES: LazyLock<HashMap<&str, bool>> = LazyLock::new(|| {
+        let once = NAMED_ONCE.split_whitespace().map(|name| (name, false));
+        NAMED.split_whitespace().map(|name| (name, true)).chain(once).collect()
+    });
+    let names = &*NAMES;
     let bytes = text.as_bytes();
     let mut out: Vec<(usize, Kind)> = Vec::new();
     let mut push = |len: usize, kind: Kind| match out.last_mut() {
+        _ if len == 0 => {}
         Some(last) if last.1 == kind => last.0 += len,
         _ => out.push((len, kind)),
     };
     let mut i = 0;
     let mut math = false;
-    // Some(true): inside the braces of a NAMED command. Some(false): such braces may follow.
-    let mut named: Option<bool> = None;
+    let mut named = Named::No;
     let mut setting = false;
+    let mut drawing = false;
+    // A block of program code that starts after `\begin{…}`.
+    let mut code: Option<Range<usize>> = None;
     while i < bytes.len() {
+        if let Some(block) = code.take_if(|block| block.start <= i) {
+            push(block.end.saturating_sub(i), Kind::Setting);
+            i = block.end.max(i);
+            (named, setting, math) = (Named::No, false, false);
+            continue;
+        }
         let start = i;
         let kind = match bytes[i] {
             b'%' => {
@@ -76,16 +94,30 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                 i += 1;
                 let letters = bytes[i..].iter().take_while(|b| b.is_ascii_alphabetic() || **b == b'@').count();
                 if letters > 0 {
-                    named = NAMED.contains(&&text[i..i + letters]).then_some(false);
                     let name = &text[i..i + letters];
+                    match literal(text, start) {
+                        Some(literal) if name == "begin" => code = Some(literal.code),
+                        Some(Literal { code, end }) => {
+                            push(code.start - start, Kind::Command);
+                            push(code.len(), Kind::Setting);
+                            push(end - code.end, Kind::Command);
+                            i = end;
+                            continue;
+                        }
+                        None => {}
+                    }
+                    // Commands inside an argument belong to it.
+                    if !matches!(named, Named::Inside(..)) {
+                        named = names.get(name).map_or(Named::No, |more| Named::Next(*more));
+                    }
                     i += letters;
-                    let environment = argument(&text[i..]);
-                    if ENVIRONMENTS.contains(&environment.trim_end_matches('*')) {
-                        math = match name {
-                            "begin" => true,
-                            "end" => false,
-                            _ => math,
-                        };
+                    let environment = argument(&text[i..]).trim_end_matches('*');
+                    if name == "begin" || name == "end" {
+                        if ENVIRONMENTS.contains(&environment) {
+                            math = name == "begin";
+                        } else if DRAWINGS.contains(&environment) {
+                            drawing = name == "begin";
+                        }
                     }
                 } else if let Some(c) = text[i..].chars().next() {
                     match c {
@@ -104,12 +136,15 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
             }
             b'{' | b'}' | b'[' | b']' => {
                 // More arguments may follow directly, as in \begin{tabular}[t]{rcc}.
-                let more = matches!(bytes.get(i + 1), Some(b'{' | b'['));
-                setting = bytes[i] == b'[' && named == Some(false);
+                let next = matches!(bytes.get(i + 1), Some(b'{' | b'['));
+                setting = bytes[i] == b'[' && matches!(named, Named::Next(_));
                 named = match (bytes[i], named) {
-                    (b'{', Some(_)) => Some(true),
-                    (b'}' | b']', Some(_)) if more => Some(false),
-                    (b'}' | b']', _) => None,
+                    (b'{', Named::Next(more)) => Named::Inside(1, more),
+                    (b'{', Named::Inside(depth, more)) => Named::Inside(depth + 1, more),
+                    (b'}', Named::Inside(depth, more)) if depth > 1 => Named::Inside(depth - 1, more),
+                    (b'}', Named::Inside(_, true)) if next => Named::Next(true),
+                    (b'}', _) => Named::No,
+                    (b']', Named::Next(_)) if !next => Named::No,
                     (_, state) => state,
                 };
                 i += 1;
@@ -122,14 +157,15 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                             // A blank line ends math, so one missing $ does not color the whole file.
                     if bytes.get(i) == Some(&b'\n') {
                         math = false;
-                        named = None;
+                        named = Named::No;
                         setting = false;
                     }
                 }
-                match (named, math) {
-                    (Some(true), _) => Kind::Argument,
+                match named {
+                    Named::Inside(..) => Kind::Argument,
                     _ if setting => Kind::Setting,
-                    (_, true) => Kind::Math,
+                    _ if math => Kind::Math,
+                    _ if drawing => Kind::Setting,
                     _ => Kind::Text,
                 }
             }
@@ -224,6 +260,32 @@ mod tests {
                 ("$x$", Kind::Math),
             ]
         );
+    }
+
+    #[test]
+    fn program_code_is_not_latex() {
+        assert_eq!(
+            colored("\\verb|\\a $x%|, $x$"),
+            [("\\verb|", Kind::Command), ("\\a $x%", Kind::Setting), ("|", Kind::Command), (", ", Kind::Text), ("$x$", Kind::Math)]
+        );
+        let block = "\\begin{lstlisting}[language=C]\nint x = 5 % 2; // {$\n\\end{lstlisting}";
+        let shown = colored(block);
+        assert_eq!(shown[4], ("[language=C]\nint x = 5 % 2; // {$\n", Kind::Setting));
+        assert_eq!(shown[5], ("\\end", Kind::Command));
+        // Being written, or with a mistake.
+        for text in ["\\verb", "\\verb|", "\\verb|x\ny", "\\begin{verbatim}", "\\lstinline[a", "\\lstinline{$}", "\\verbatiminput{x}"] {
+            assert_eq!(colored(text).iter().map(|r| r.0.len()).sum::<usize>(), text.len(), "{text}");
+        }
+        assert_eq!(colored("\\verb|x\ny").last(), Some(&("\ny", Kind::Text)));
+    }
+
+    #[test]
+    fn settings_are_not_text() {
+        let words = |text| prose(text).into_iter().map(|r| &text[r]).collect::<String>();
+        assert_eq!(words("\\hypersetup{pdftitle={A \\b c}, linkcolor=blue}Yes"), "Yes");
+        assert_eq!(words("\\textcolor{red}{Yes}\\href{https://a.b}{and}\\setlength{\\parindent}{2 cm}"), "Yesand");
+        assert_eq!(words("\\cite[page 5]{key} a \\begin{tikzpicture}\\draw (0,0) node {x};\\end{tikzpicture}b"), " a b");
+        assert_eq!(words("\\caption{\\label{fig:a} Yes}"), " Yes");
     }
 
     #[test]

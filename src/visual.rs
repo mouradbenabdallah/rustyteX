@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use eframe::egui::text::{LayoutJob, LayoutSection, TextFormat};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Stroke};
 
+use crate::latex::{literal, Literal};
 use crate::math::{self, Formula, Formulas, Shown};
 use crate::pdf;
 use crate::theme::{semibold_family, Palette};
@@ -311,6 +312,13 @@ impl<'a> Parser<'a> {
             return end;
         }
         let name = &text[i + 1..i + 1 + letters];
+        if let Some(Literal { code, end }) = literal(text, i).filter(|literal| name != "begin" && literal.end <= limit) {
+            let touched = self.touched(&(i..end));
+            self.markup(i..code.start, touched);
+            self.push(code.clone(), Kind::Text(Style { mono: true, ..style }));
+            self.markup(code.end..end, touched);
+            return end;
+        }
         let mut at = i + 1 + letters;
         if bytes.get(at) == Some(&b'*') {
             at += 1;
@@ -452,7 +460,7 @@ impl<'a> Parser<'a> {
                 let source = text[whole.clone()].to_owned();
                 return self.drawing(whole, Drawing::Table { source, caption: String::new() });
             }
-            ("verbatim" | "lstlisting" | "minted" | "tikzpicture", Some(whole)) => {
+            (name, Some(whole)) if name == "tikzpicture" || literal(text, i).is_some() => {
                 self.push(whole.clone(), Kind::Code);
                 return whole.end;
             }
@@ -953,6 +961,14 @@ mod tests {
         assert_eq!(seen(text, Some(caret)), "One\nA \\textbf{bold \\emph{word}} and <x^2>, 5% knuth.");
         let caret = text.find("x^2").unwrap();
         assert_eq!(seen(text, Some(caret)), "One\nA bold word and $x^2$, 5% knuth.");
+    }
+
+    #[test]
+    fn shows_program_code_as_it_is() {
+        let text = "Use \\verb|\\section{x} $|, \\lstinline{a_b}.\n\\begin{lstlisting}\n$x$ % \\item\n\\end{lstlisting}\n";
+        let shown = "Use \\section{x} $, a_b.\n\\begin{lstlisting}\n$x$ % \\item\n\\end{lstlisting}\n";
+        assert_eq!(seen(text, None), shown);
+        assert_eq!(seen(text, text.find("{x}")), shown.replace("\\section{x} $", "\\verb|\\section{x} $|"));
     }
 
     #[test]

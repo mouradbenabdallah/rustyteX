@@ -73,9 +73,14 @@ fn words(text: &str) -> Vec<Range<usize>> {
                 (true, None) => start = Some(i),
                 (false, Some(from)) => {
                     let word = part[from..i].trim_end_matches(['\'', '’']);
+                    // Parts of addresses, file names and keys: name@example.com, main.tex, Ctrl+S.
+                    let joins = |c: Option<char>| c.is_some_and(|c| "@/_+.".contains(c));
+                    let mut after = part[i..].chars();
+                    let mark = after.next();
+                    let joined = joins(part[..from].chars().next_back()) || joins(mark) && after.next().is_some_and(char::is_alphanumeric);
                     let latin = word.chars().all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | 'à'..='ÿ' | 'À'..='Ý' | 'œ' | 'Œ' | '\'' | '’'));
                     let shouting = word.chars().skip(1).any(char::is_uppercase);
-                    if latin && !shouting && word.chars().count() > 1 {
+                    if latin && !shouting && !joined && word.chars().count() > 1 {
                         out.push(base + from..base + from + word.len());
                     }
                     start = None;
@@ -209,6 +214,29 @@ mod tests {
         assert!(s.suggest("browwn").contains(&"brown".to_owned()));
         s.learn("Browwn");
         assert_eq!(wrong(&mut s, text), ["jmup"]);
+    }
+
+    #[test]
+    fn templates_have_no_mistakes() {
+        let mut s = speller(Language::English);
+        let mut found = Vec::new();
+        for template in crate::templates::built_in() {
+            for (name, bytes) in template.files("My project").unwrap() {
+                let text = String::from_utf8(bytes.into_owned()).unwrap_or_default();
+                let words = if name.ends_with(".tex") { wrong(&mut s, &text) } else { Vec::new() };
+                // The name of a person.
+                let words = words.into_iter().filter(|word| *word != "Lamport");
+                found.extend(words.map(|word| format!("{}/{name}: {word}", template.id)));
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    #[test]
+    fn skips_addresses_and_file_names() {
+        let mut s = speller(Language::English);
+        assert_eq!(wrong(&mut s, "Write to abcd@efgh.tn or see main.texx and wwww.abcd.tn/efgh. Press Ctrrl+Zzzz. Mistke."), ["Mistke"]);
+        assert_eq!(wrong(&mut s, "Yes/noo. Noo."), ["Noo"]);
     }
 
     #[test]

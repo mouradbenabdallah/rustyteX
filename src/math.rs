@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 
 use crate::compile::{tex_command, wait_with_timeout, xelatex_name};
+use crate::latex::literal;
 use crate::pdf;
 use crate::store::patiently;
 
@@ -51,6 +52,10 @@ pub fn formulas(text: &str) -> Vec<Formula> {
             i += 1;
             continue;
         };
+        if let Some(code) = (bytes[i] == b'\\').then(|| literal(text, i)).flatten() {
+            i = code.end;
+            continue;
+        }
         let found = match bytes[i] {
             b'%' => {
                 i += rest.find('\n').unwrap_or(rest.len());
@@ -474,6 +479,8 @@ mod tests {
     #[test]
     fn finds_formulas_and_skips_look_alikes() {
         let text = "é $x$ \\$5 % $né$\n\\[y\\] \\begin{align*}a&=b\\\\\\end{align*} $$z$$ \\(w\\) $open\n\nend";
+        let code = "\\verb|$no$| \\verb$no$ \\begin{lstlisting}\necho $PATH $HOME\n\\end{lstlisting} $v$";
+        assert_eq!(formulas(code).into_iter().map(|f| &code[f.body]).collect::<Vec<_>>(), ["v"]);
         let found: Vec<_> = formulas(text).into_iter().map(|f| (&text[f.body.clone()], f.display)).collect();
         assert_eq!(found, [("x", false), ("y", true), ("a&=b\\\\", true), ("z", true), ("w", false)]);
     }

@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 
 use crate::search::fuzzy;
 
@@ -184,6 +185,41 @@ fn plain(title: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Blocks that print their text as it is.
+const LITERAL: [&str; 8] = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "filecontents", "filecontents*"];
+
+/// Text that is printed as it is, such as program code. Commands, `$` and `%` mean nothing in it.
+#[derive(Debug, PartialEq)]
+pub struct Literal {
+    pub code: Range<usize>,
+    /// Behind the closing mark of `\verb|x|`, and before the `\end` of a block.
+    pub end: usize,
+}
+
+/// The program code that starts with the backslash at `at`: `\verb|x|`, `\lstinline{x}` or a block.
+pub fn literal(text: &str, at: usize) -> Option<Literal> {
+    let rest = &text[at..];
+    if let Some(name) = rest.strip_prefix("\\begin{") {
+        let name = &name[..name.bytes().take(20).position(|b| b == b'}')?];
+        let start = at + "\\begin{}".len() + name.len();
+        let end = LITERAL.contains(&name).then(|| text[start..].find(&format!("\\end{{{name}}}")).map_or(text.len(), |i| start + i))?;
+        return Some(Literal { code: start..end, end });
+    }
+    let command = ["\\verb", "\\lstinline"].into_iter().find(|command| rest.starts_with(command))?;
+    let mut start = at + command.len();
+    start += usize::from(text[start..].starts_with('*'));
+    if command == "\\lstinline" && text[start..].starts_with('[') {
+        start += text[start..].find([']', '\n']).filter(|i| text[start + i..].starts_with(']'))? + 1;
+    }
+    let open = text[start..].chars().next().filter(|c| !c.is_alphanumeric() && !c.is_whitespace())?;
+    let close = if open == '{' && command != "\\verb" { '}' } else { open };
+    start += open.len_utf8();
+    // It has to end in the same line.
+    let end = start + text[start..].find([close, '\n']).unwrap_or(text.len() - start);
+    let closed = text[end..].starts_with(close);
+    Some(Literal { code: start..end, end: end + if closed { close.len_utf8() } else { 0 } })
+}
+
 pub fn scan(text: &str, bibliography: bool) -> FileInfo {
     let mut info = FileInfo::default();
     if bibliography {
@@ -208,16 +244,20 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
     info.root = text.lines().take(10).find_map(named_root).map(str::to_owned);
     info.pictures = picture_path(text);
     // Printed as it is, so the commands inside mean nothing.
-    let mut literal: Option<String> = None;
+    let mut until: Option<String> = None;
     for (number, line) in text.lines().enumerate() {
-        if let Some(end) = &literal {
+        if let Some(end) = &until {
             if line.contains(end.as_str()) {
-                literal = None;
+                until = None;
             }
             continue;
         }
         let line = code(line);
+        let mut done = 0;
         for (at, _) in line.match_indices('\\') {
+            if at < done {
+                continue;
+            }
             let rest = &line[at + 1..];
             let len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
             let (name, rest) = rest.split_at(len);
@@ -253,16 +293,16 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
                 }
                 "begin" => match argument(rest).unwrap_or("") {
                     "document" => info.begins = true,
-                    block @ ("verbatim" | "verbatim*" | "Verbatim" | "lstlisting" | "minted" | "comment" | "filecontents"
-                    | "filecontents*") => {
+                    block if LITERAL.contains(&block) => {
                         let end = format!("\\end{{{block}}}");
                         if !rest.contains(&end) {
-                            literal = Some(end);
+                            until = Some(end);
                         }
                         break;
                     }
                     _ => {}
                 },
+                "verb" | "lstinline" => done = literal(line, at).map_or(0, |literal| literal.end),
                 "label" => info.labels.extend(argument(rest).map(str::to_owned)),
                 "bibitem" => info.cites.extend(argument(rest).map(|key| (key.to_owned(), String::new()))),
                 "newcommand" | "renewcommand" | "DeclareMathOperator" | "newcommandx" | "NewDocumentCommand" => {
@@ -604,6 +644,31 @@ mod tests {
                 && picture_path("\\graphicspath{{a").is_empty()
                 && picture_path("\\graphicspath{}").is_empty()
         );
+    }
+
+    #[test]
+    fn program_code_is_not_part_of_the_document() {
+        let found = |text: &str| literal(text, 0).map(|found| (text[found.code].to_owned(), text[found.end..].to_owned()));
+        for (text, code, rest) in [
+            ("\\verb|\\a{%|b", "\\a{%", "b"),
+            ("\\verb*+é+", "é", ""),
+            ("\\verb{x{b", "x", "b"),
+            ("\\lstinline[language=C]{int x}b", "int x", "b"),
+            ("\\lstinline!x!b", "x", "b"),
+            ("\\begin{verbatim}\n$\\end{verbatim}b", "\n$", "\\end{verbatim}b"),
+            // Without an end.
+            ("\\verb|x\ny", "x", "\ny"),
+            ("\\verb|x", "x", ""),
+            ("\\begin{lstlisting}x", "x", ""),
+        ] {
+            assert_eq!(found(text), Some((code.to_owned(), rest.to_owned())), "{text}");
+        }
+        for text in ["\\verb", "\\verb x", "\\verbatiminput{a}", "\\begin{center}|x|", "\\begin{", "\\lstinline[a", "\\lstinline[a\n]|x|"] {
+            assert!(found(text).is_none(), "{text}");
+        }
+        let guide = files(&[("a.tex", "Use \\verb|\\section{...}| or \\verb+\\label{no}+.\n\\section{One}\\verb|\\cite|\\label{yes}")]);
+        assert_eq!(outline(&guide, "a.tex").iter().map(|heading| heading.title.as_str()).collect::<Vec<_>>(), ["One"]);
+        assert_eq!(guide["a.tex"].labels, ["yes"]);
     }
 
     #[test]
