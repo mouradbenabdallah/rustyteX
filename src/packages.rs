@@ -11,6 +11,8 @@ use crate::compile::{personal_fonts, personal_tree, quiet_command, tex_command};
 const TIMEOUT: Duration = Duration::from_secs(900);
 /// Packages for older versions of TeX Live, which the normal servers stop offering every spring.
 const ARCHIVE: &str = "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive";
+/// Sends each download to a server nearby, for when the usual one does not answer.
+const MIRROR: &str = "https://mirror.ctan.org/systems/texlive/tlnet";
 
 /// Stands for the program that `biblatex` needs, which is not a file that TeX reads.
 const BIBER: &str = "biber";
@@ -182,11 +184,13 @@ impl Tlmgr<'_> {
     /// Runs tlmgr and repairs what commonly keeps it from working.
     fn run(&mut self, args: &[&str]) -> Result<String, String> {
         let mut updated = false;
-        for _ in 0..4 {
+        for _ in 0..5 {
             let (success, output) = self.once(args)?;
             let archive = self.options.iter().any(|o| o.starts_with(ARCHIVE));
             if let Some(year) = outdated(&output).filter(|_| !archive) {
                 self.options.extend(["--repository".to_owned(), format!("{ARCHIVE}/{year}/tlnet-final")]);
+            } else if !success && output.contains("could not get texlive.tlpdb") && !self.options.iter().any(|o| o == "--repository") {
+                self.options.extend(["--repository".to_owned(), MIRROR.to_owned()]);
             } else if output.contains("tlmgr itself needs to be updated") && !updated {
                 updated = true;
                 self.once(&["update", "--self"])?;

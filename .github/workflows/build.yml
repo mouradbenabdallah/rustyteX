@@ -352,6 +352,7 @@ jobs:
       - name: Install
         run: |
           bash tests/loud.sh dnf install -y ./dist/*.rpm
+          command -v su > /dev/null || bash tests/loud.sh dnf install -y util-linux
           test -x /usr/bin/xelatex || { echo 'TeX was not installed'; exit 1; }
           useradd -m amina
           cp -r tests /home/amina/
