@@ -13,10 +13,10 @@ Write on the left and see the PDF on the right. It works offline, without an acc
 [![License](https://img.shields.io/github/license/mouradbenabdallah/rustyteX?color=0a7d3b)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/mouradbenabdallah/rustyteX?style=flat&color=8957e5)](https://github.com/mouradbenabdallah/rustyteX/stargazers)
 
-[![Download for Windows](https://img.shields.io/badge/Download_for-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
-[![Download for Ubuntu](https://img.shields.io/badge/Download_for-Ubuntu-e95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
-[![Download for Fedora](https://img.shields.io/badge/Download_for-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
-[![Download for Arch](https://img.shields.io/badge/Download_for-Arch-1793d1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download_for-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.1/rustyteX-3.1.1-windows-x64-setup.exe)
+[![Download for Ubuntu](https://img.shields.io/badge/Download_for-Ubuntu-e95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.1/rustytex_3.1.1_amd64.deb)
+[![Download for Fedora](https://img.shields.io/badge/Download_for-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.1/rustytex-3.1.1-1.x86_64.rpm)
+[![Download for Arch](https://img.shields.io/badge/Download_for-Arch-1793d1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.1/rustytex-bin-3.1.1-1-x86_64.pkg.tar.zst)
 [![Discord: bllobbby](https://img.shields.io/badge/Discord-bllobbby-5865f2?style=for-the-badge&logo=discord&logoColor=white)](#contact)
 
 <picture>
