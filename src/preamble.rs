@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::chapters::{RECORDER, START};
 use crate::kept::{self, Row};
-use crate::compile::{How, mirror_dirs, notes, personal_tree, run_tex, run_xelatex, tex_command, xelatex_name, Stop};
+use crate::compile::{How, mirror_dirs, no_memory, notes, personal_tree, run_tex, run_xelatex, tex_command, xelatex_name, Stop};
+use crate::project::{is_picture, is_text};
 
 /// The names of our own files next to the saved state.
 const OURS: &str = "rustytex-";
@@ -102,15 +103,41 @@ fn split(text: &str) -> Option<(&str, usize)> {
     None
 }
 
-fn key(project: &Path, root: &Path, texbin: &Path) -> Option<String> {
+/// Everything but the files it reads that the state depends on, and the files that do not matter.
+fn key(project: &Path, root: &Path, texbin: &Path) -> Option<(String, Vec<String>)> {
     let text = fs::read_to_string(root).ok()?;
     let (preamble, _) = split(&text)?;
-    // Packages can look for files that are not there yet, or remember the date.
-    let names: Vec<String> = crate::project::list_tree(project).into_iter().map(|i| i.rel).collect();
+    let (names, others) = names(project, preamble);
+    // Packages can remember the date.
     let day = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400);
     let installed = stamp(&texbin.join("../../texmf-dist/ls-R"));
     let personal = personal_tree().map(|t| stamp(&t.join("tlpkg/texlive.tlpdb")));
-    Some(format!("{}\n{}\n{day} {installed:?} {personal:?}\n{names:?}\n{preamble}", root.display(), texbin.display()))
+    Some((format!("{}\n{}\n{day} {installed:?} {personal:?}\n{names:?}\n{preamble}", root.display(), texbin.display()), others))
+}
+
+/// The files of the project that can change what the preamble does, and all others. Packages look
+/// for files that may not be there, such as `hyperref.cfg`. But a picture, a chapter or a list of
+/// sources matters only if it is named in the preamble, or in a file that is named there.
+fn names(project: &Path, preamble: &str) -> (Vec<String>, Vec<String>) {
+    let mut others: Vec<String> = crate::project::list_tree(project).into_iter().filter(|i| !i.is_dir).map(|i| i.rel).collect();
+    let (mut names, mut text) = (Vec::new(), preamble.to_owned());
+    loop {
+        let matters = |rel: &String| {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            let (stem, kind) = name.rsplit_once('.').unwrap_or((name, ""));
+            let common = is_picture(name) || ["tex", "bib", "txt", "md"].iter().any(|k| kind.eq_ignore_ascii_case(k));
+            !common || text.contains(stem)
+        };
+        let found: Vec<String> = others.extract_if(.., |rel| matters(rel)).collect();
+        if found.is_empty() {
+            names.sort();
+            return (names, others);
+        }
+        for rel in found.iter().filter(|rel| is_text(rel) && !rel.ends_with(".bib")) {
+            text += &String::from_utf8_lossy(&fs::read(project.join(rel)).unwrap_or_default());
+        }
+        names.extend(found);
+    }
 }
 
 impl Preamble {
@@ -138,8 +165,10 @@ impl Preamble {
         Some(Self { folder: folder.to_owned(), key, files, state: State::Usable, reason: String::new() })
     }
 
-    fn fits(&self, key: &str) -> bool {
-        self.key == key && self.files.iter().all(|(path, old)| stamp(path) == *old)
+    fn fits(&self, (key, others): &(String, Vec<String>)) -> bool {
+        // A new file can take the place of one that a package reads.
+        let instead = |path: &Path| others.iter().any(|rel| path.file_name().is_some_and(|name| name == rel.as_str()));
+        self.key == *key && self.files.iter().all(|(path, old)| stamp(path) == *old && !instead(path))
     }
 
     /// The folder with the saved state, if it may be used for this document.
@@ -165,14 +194,16 @@ impl Preamble {
                 }
                 let (files, state, reason) = match files {
                     Ok(files) => (files, State::Made, String::new()),
+                    // That says nothing about the document.
+                    Err(reason) if no_memory(&reason) => return None,
                     Err(reason) => (Vec::new(), State::Refused, reason),
                 };
-                Self { folder: folder.to_owned(), key, files, state, reason }
+                Self { folder: folder.to_owned(), key: key.0, files, state, reason }
             }
         };
         if new.state == State::Made {
-            let same = same_result(folder, built, project, root, texbin, stop);
-            if !stop.requested() {
+            let (same, log) = same_result(folder, built, project, root, texbin, stop);
+            if !stop.requested() && !no_memory(&log) {
                 new.state = if same { State::Usable } else { State::Refused };
                 if !same {
                     new.reason = "The result is different.".to_owned();
@@ -202,25 +233,24 @@ fn make(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path,
     let job = root.file_stem().unwrap_or_default().to_string_lossy();
     let text = fs::read_to_string(root).map_err(failed)?;
     let (preamble, lines) = split(&text).ok_or("No preamble.")?;
-    let run = |options: &[&str], input: &[&str]| {
+    let run = |options: &[&str], input: &[&str]| -> Result<(), String> {
         let mut command = tex_command(&texbin.join(xelatex_name()), texbin);
         command.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "-recorder"]).args(options);
         command.arg(format!("-output-directory={}", folder.display())).args(input).current_dir(project);
-        run_tex(command, &folder.join("__run.log"), stop).0 == Some(0)
+        let (code, output, _) = run_tex(command, &folder.join("__run.log"), stop);
+        if code == Some(0) { Ok(()) } else { Err(output) }
     };
     let read = |kind: &str| String::from_utf8_lossy(&fs::read(folder.join(format!("{job}.{kind}"))).unwrap_or_default()).into_owned();
     let log = || read("log");
     fs::write(folder.join("rustytex-measure.tex"), MEASURE).map_err(failed)?;
-    let _ = run(&["-no-pdf"], &["rustytex-measure.tex"]);
+    run(&["-no-pdf"], &["rustytex-measure.tex"])?;
     let measures = fs::read_to_string(folder.join("rustytex-measures.tex")).map_err(failed)?;
     let own_sizes = crate::project::list_tree(project).iter().any(|i| i.rel.to_ascii_lowercase().ends_with(".bb"));
     let after = AFTER.replace("@LINES@", &lines.to_string()).replace("@PICTURES@", if own_sizes { "" } else { PICTURES })
         .replace("@RECORDER@", RECORDER).replace("@START@", START);
     let before = format!("\\makeatletter {measures}{BEFORE}").replace(['\r', '\n'], " ");
     fs::write(folder.join("rustytex-preamble.tex"), format!("{before}{preamble}{after}")).map_err(failed)?;
-    if !run(&["-ini", &format!("-jobname={job}")], &["&xelatex", "rustytex-preamble.tex"]) {
-        return Err(log());
-    }
+    run(&["-ini", &format!("-jobname={job}")], &["&xelatex", "rustytex-preamble.tex"])?;
     fs::rename(folder.join(format!("{job}.fmt")), folder.join(format!("{FORMAT}.fmt"))).map_err(failed)?;
     // Files that stay open and programs that ran are not part of a saved state.
     let log = log();
@@ -329,16 +359,16 @@ fn pages(xdv: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Whether a run with the saved state gives what the normal run in `built` gave.
-fn same_result(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> bool {
+/// Whether a run with the saved state gives what the normal run in `built` gave, and its log.
+fn same_result(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> (bool, String) {
     let (Some(job), Ok(relative)) = (root.file_stem(), root.strip_prefix(project)) else {
-        return false;
+        return (false, String::new());
     };
     if copy_notes(folder, built).is_none() {
-        return false;
+        return (false, String::new());
     }
     let relative = PathBuf::from(relative.to_string_lossy().replace('\\', "/"));
-    let (code, ..) = run_xelatex(texbin, project, folder, &relative, &folder.join("__run.log"), &How { format: Some(folder), ..Default::default() }, stop);
+    let (code, log, _) = run_xelatex(texbin, project, folder, &relative, &folder.join("__run.log"), &How { format: Some(folder), ..Default::default() }, stop);
     let inside = |folder: &Path| -> Vec<(PathBuf, Vec<u8>)> {
         let ours = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(OURS));
         let found = notes(folder).into_iter().filter(|(path, _)| !ours(path));
@@ -346,7 +376,7 @@ fn same_result(folder: &Path, built: &Path, project: &Path, root: &Path, texbin:
     };
     let job = job.to_string_lossy();
     let [normal, saved] = [built, folder].map(|f| pages(&fs::read(f.join(format!("{job}.xdv"))).ok()?));
-    code == Some(0) && normal.is_some() && normal == saved && inside(built) == inside(folder)
+    (code == Some(0) && normal.is_some() && normal == saved && inside(built) == inside(folder), log)
 }
 
 #[cfg(test)]
@@ -360,6 +390,29 @@ mod tests {
         for text in ["\\begin{document}", "x\ny \\begin{document}\n\\begin{document}", "%&other\nx\n\\begin{document}", "x\n"] {
             assert_eq!(split(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn only_files_that_the_preamble_can_notice_matter() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-names");
+        fs::create_dir_all(dir.join("images")).unwrap();
+        for (name, text) in [
+            ("main.tex", ""), ("mine.sty", "\\IfFileExists{crest}{}{}"), ("settings.tex", "\\input{colors}"), ("colors.tex", "\\newcommand{\\logo}{logo}"),
+            ("refs.bib", "photo"), ("chapter-1.tex", ""), ("images/photo.jpg", ""), ("images/logo.png", ""), ("crest.pdf", ""), ("hyperref.cfg", ""),
+        ] {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let (matter, others) = names(&dir, "\\input{settings}\\addbibresource{refs.bib}");
+        assert_eq!(matter, ["colors.tex", "crest.pdf", "hyperref.cfg", "images/logo.png", "mine.sty", "refs.bib", "settings.tex"]);
+        assert_eq!(others, ["images/photo.jpg", "chapter-1.tex", "main.tex"]);
+        let state = |files: &[&str]| {
+            let files = files.iter().map(|name| (Path::new("tex").join(name), None)).collect();
+            Preamble { folder: PathBuf::new(), key: "k".into(), files, state: State::Usable, reason: String::new() }
+        };
+        let now = ("k".to_owned(), others);
+        assert!(state(&["article.cls", "photo.jpg"]).fits(&now));
+        assert!(!state(&["article.cls", "chapter-1.tex"]).fits(&now), "TeX would take the one in the project");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

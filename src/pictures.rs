@@ -4,25 +4,46 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use crate::images;
 use crate::kept::{self, Row};
 use crate::store::guarded;
 use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
+use image::metadata::Orientation;
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 
 type Version = (u64, SystemTime);
+
+/// What is wrong with a picture that LaTeX reads without a word.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Flaw {
+    /// It cannot be shown. A gray box is in its place.
+    Damaged,
+    /// A photo without its end.
+    Cut,
+    /// A photo that other programs turn, because the camera was held like that.
+    Turned,
+}
+
+#[derive(Debug)]
+struct Known {
+    version: Version,
+    /// Its ready form, if it has one.
+    ready: Option<PathBuf>,
+    flaw: Option<Flaw>,
+}
 
 /// Pictures that are ready, in a folder of their own.
 #[derive(Default)]
 pub struct Pictures {
     folder: PathBuf,
-    /// The version of each picture, and its ready form if it has one.
-    known: HashMap<PathBuf, (Version, Option<PathBuf>)>,
+    known: HashMap<PathBuf, Known>,
     count: usize,
     /// Leave the folder for the next start of the program.
     pub keep: bool,
@@ -32,7 +53,7 @@ impl Pictures {
     /// Pictures that are ready.
     #[cfg(test)]
     pub fn ready(&self) -> usize {
-        self.known.values().filter(|(_, ready)| ready.is_some()).count()
+        self.known.values().filter(|known| known.ready.is_some()).count()
     }
 
     pub fn new(folder: PathBuf) -> Self {
@@ -40,11 +61,13 @@ impl Pictures {
     }
 
     pub fn rows(&self) -> Vec<Row> {
-        let row = |(path, ((len, time), ready)): (&PathBuf, &(Version, Option<PathBuf>))| {
-            let [len, time] = kept::stamp(Some((*len, Some(*time))));
-            vec!["picture".to_owned(), kept::name(path), len, time, ready.as_ref().map(|r| kept::name(r)).unwrap_or_default()]
+        let row = |(path, known): (&PathBuf, &Known)| {
+            // What is wrong with a picture is found again.
+            let ready = known.ready.as_ref().filter(|_| known.flaw.is_none())?;
+            let [len, time] = kept::stamp(Some((known.version.0, Some(known.version.1))));
+            Some(vec!["picture".to_owned(), kept::name(path), len, time, kept::name(ready)])
         };
-        let mut rows: Vec<Row> = self.known.iter().map(row).collect();
+        let mut rows: Vec<Row> = self.known.iter().filter_map(row).collect();
         rows.push(vec!["pictures".to_owned(), self.count.to_string()]);
         rows
     }
@@ -56,7 +79,7 @@ impl Pictures {
             ["picture", path, len, time, ready] => {
                 let ready = Some(PathBuf::from(ready)).filter(|r| r.is_file());
                 if let (Some((len, Some(time))), true) = (kept::read_stamp(len, time), ready.is_some()) {
-                    self.known.insert(path.into(), ((len, time), ready));
+                    self.known.insert(path.into(), Known { version: (len, time), ready, flaw: None });
                 }
             }
             _ => {}
@@ -65,21 +88,13 @@ impl Pictures {
 
     /// Points the pages to pictures that are ready. None if there is nothing to change.
     pub fn replace(&mut self, pages: &[u8], project: &Path) -> Option<Vec<u8>> {
-        let specials = specials(pages)?;
-        let mut found = Vec::new();
-        for special in &specials {
-            let Some(name) = picture_name(pages, special) else {
-                continue;
-            };
-            let path = project.join(std::str::from_utf8(&pages[name.clone()]).ok()?);
-            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-                found.push((special.clone(), name, path));
-            }
-        }
-        self.prepare(found.iter().map(|(_, _, path)| path));
+        let found = used(pages, project);
+        let kinds = ["png", "jpg", "jpeg"];
+        let prepared = |path: &&PathBuf| path.extension().is_some_and(|e| kinds.iter().any(|kind| e.eq_ignore_ascii_case(kind)));
+        self.prepare(found.iter().map(|(_, _, path)| path).filter(prepared));
         let mut changes = Vec::new();
         for (special, name, path) in found {
-            let ready = self.known.get(&path).and_then(|(_, ready)| ready.as_ref()?.to_str());
+            let ready = self.known.get(&path).and_then(|known| known.ready.as_ref()?.to_str());
             // These characters would need to be written differently.
             if let Some(ready) = ready.map(|r| r.replace('\\', "/")).filter(|r| !r.contains(['(', ')'])) {
                 changes.push((special, name, ready.into_bytes()));
@@ -88,39 +103,62 @@ impl Pictures {
         if changes.is_empty() { None } else { rewrite(pages, &changes) }
     }
 
-    /// The PNG pictures of these pages that are damaged.
-    pub fn damaged(&self, pages: &[u8], project: &Path) -> Vec<String> {
-        let mut found: Vec<String> = Vec::new();
-        for special in specials(pages).unwrap_or_default() {
-            let Some(name) = picture_name(pages, &special).and_then(|name| std::str::from_utf8(&pages[name]).ok()) else {
-                continue;
-            };
-            let path = project.join(name);
-            let ready = self.known.get(&path).is_some_and(|(_, ready)| ready.is_some());
-            if ready || found.iter().any(|f| f == name) {
+    /// Puts a gray box in the place of damaged pictures, which would stop the whole PDF. Returns
+    /// whether there are any that it did not know.
+    pub fn leave_out(&mut self, pages: &[u8], project: &Path) -> bool {
+        let mut any = false;
+        for (.., path) in used(pages, project) {
+            if self.known.get(&path).is_some_and(|known| known.ready.is_some()) {
                 continue;
             }
-            let file = fs::read(&path).unwrap_or_default();
+            let (Some(version), Ok(file)) = (version(&path), fs::read(&path)) else {
+                continue;
+            };
             let works = || match image::load_from_memory(&file) {
                 Err(e) if !matches!(e, image::ImageError::Limits(_)) => Err(String::new()),
                 _ => Ok(()),
             };
-            if file.starts_with(b"\x89PNG") && guarded(works).is_err() {
-                found.push(name.to_owned());
+            if !file.starts_with(b"\x89PNG") || guarded(works).is_ok() {
+                continue;
+            }
+            self.count += 1;
+            let target = self.folder.join(format!("{}.pdf", self.count));
+            let made = fs::create_dir_all(&self.folder).and_then(|()| fs::write(&target, gray_box(&file)));
+            if made.is_ok() {
+                self.known.insert(path, Known { version, ready: Some(target), flaw: Some(Flaw::Damaged) });
+                any = true;
             }
         }
-        found
+        any
+    }
+
+    /// What is wrong with the pictures of these pages, as lines for the log.
+    pub fn flaws(&self, pages: &[u8], project: &Path) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for (_, name, path) in used(pages, project) {
+            let name = String::from_utf8_lossy(&pages[name]);
+            let line = match self.known.get(&path).and_then(|known| known.flaw) {
+                Some(Flaw::Damaged) => format!("\n! Unable to load picture or PDF file '{name}'.\n"),
+                Some(Flaw::Cut) => format!("\n{CUT}'{name}'\n"),
+                Some(Flaw::Turned) => format!("\n{TURNED}'{name}'\n"),
+                None => continue,
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines.concat()
     }
 
     fn prepare<'a>(&mut self, pictures: impl Iterator<Item = &'a PathBuf>) {
         let mut work: Vec<(PathBuf, Version, PathBuf)> = Vec::new();
         for path in pictures {
             // Missing here means that TeX found it somewhere else.
-            let Some(version) = fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?))) else {
+            let Some(version) = version(path) else {
                 self.known.remove(path);
                 continue;
             };
-            if self.known.get(path).is_some_and(|(known, _)| *known == version) || work.iter().any(|(p, ..)| p == path) {
+            if self.known.get(path).is_some_and(|known| known.version == version) || work.iter().any(|(p, ..)| p == path) {
                 continue;
             }
             self.count += 1;
@@ -136,18 +174,22 @@ impl Pictures {
             for _ in 0..threads {
                 scope.spawn(|| {
                     while let Some((path, version, target)) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        // A broken picture is left to xdvipdfmx, which says what is wrong with it.
-                        let pdf = std::panic::catch_unwind(|| fs::read(path).ok().and_then(|png| to_pdf(&png))).ok().flatten();
-                        let ready = pdf.filter(|pdf| fs::write(target, pdf).is_ok()).map(|_| target.clone());
+                        let known = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+                            let pdf = std::panic::catch_unwind(|| fs::read(path).ok().and_then(|png| to_pdf(&png))).ok().flatten();
+                            let ready = pdf.filter(|pdf| fs::write(target, pdf).is_ok()).map(|_| target.clone());
+                            Known { version: *version, ready, flaw: None }
+                        } else {
+                            Known { version: *version, ready: None, flaw: photo_flaw(path).ok().flatten() }
+                        };
                         if let Ok(mut done) = done.lock() {
-                            done.push((path.clone(), (*version, ready)));
+                            done.push((path.clone(), known));
                         }
                     }
                 });
             }
         });
-        for (path, entry) in done.into_inner().unwrap_or_else(|e| e.into_inner()) {
-            if let Some((_, Some(old))) = self.known.insert(path, entry) {
+        for (path, known) in done.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            if let Some(old) = self.known.insert(path, known).and_then(|old| old.ready) {
                 let _ = fs::remove_file(old);
             }
         }
@@ -160,6 +202,41 @@ impl Drop for Pictures {
             let _ = fs::remove_dir_all(&self.folder);
         }
     }
+}
+
+fn version(path: &Path) -> Option<Version> {
+    let file = fs::metadata(path).ok()?;
+    Some((file.len(), file.modified().ok()?))
+}
+
+/// The log says these before the name of a photo.
+pub const CUT: &str = "rustyteX Warning: A photo without its end: ";
+pub const TURNED: &str = "rustyteX Warning: A photo that lies on its side: ";
+
+/// Finds what is wrong with a JPEG photo. Reads only its start and its end, if nothing is.
+fn photo_flaw(path: &Path) -> std::io::Result<Option<Flaw>> {
+    let mut file = fs::File::open(path)?;
+    let mut bytes = vec![0; 128 * 1024];
+    let mut len = 0;
+    while let n @ 1.. = file.read(&mut bytes[len..])? {
+        len += n;
+    }
+    bytes.truncate(len);
+    if !bytes.starts_with(b"\xff\xd8") {
+        return Ok(None);
+    }
+    let turned = images::orientation(&bytes) != Orientation::NoTransforms;
+    let mut end = [0; 64];
+    let from = file.metadata()?.len().saturating_sub(end.len() as u64);
+    file.seek(SeekFrom::Start(from))?;
+    let len = file.read(&mut end)?;
+    // Some programs fill up the end of a file.
+    let end = end[..len].trim_ascii_end();
+    let end = &end[..end.iter().rposition(|b| *b != 0).map_or(0, |last| last + 1)];
+    if !end.ends_with(b"\xff\xd9") && !images::has_end(&fs::read(path)?) {
+        return Ok(Some(Flaw::Cut));
+    }
+    Ok(turned.then_some(Flaw::Turned))
 }
 
 fn number(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
@@ -241,6 +318,16 @@ fn parts(pages: &[u8]) -> Option<Vec<Part>> {
 
 fn specials(pages: &[u8]) -> Option<Vec<Part>> {
     Some(parts(pages)?.into_iter().filter(|p| matches!(p, Part::Special(..))).collect())
+}
+
+/// The pictures on these pages: the command, the place of the name in it, and the file.
+fn used(pages: &[u8], project: &Path) -> Vec<(Part, Range<usize>, PathBuf)> {
+    let picture = |special: Part| {
+        let name = picture_name(pages, &special)?;
+        let path = project.join(std::str::from_utf8(&pages[name.clone()]).ok()?);
+        Some((special, name, path))
+    };
+    specials(pages).unwrap_or_default().into_iter().filter_map(picture).collect()
 }
 
 /// The file name in a command such as `pdf:image width 100pt (images/plot.png)`.
@@ -328,6 +415,12 @@ struct Png<'a> {
 
 fn read_png(file: &[u8]) -> Option<Png<'_>> {
     let mut png = Png::default();
+    read_parts(file, &mut png)?;
+    (png.width > 0 && png.height > 0).then_some(png)
+}
+
+/// None if something is missing in the file.
+fn read_parts<'a>(file: &'a [u8], png: &mut Png<'a>) -> Option<()> {
     let mut at = file.starts_with(b"\x89PNG\r\n\x1a\n").then_some(8)?;
     loop {
         let len = number(file, at, 4)?;
@@ -355,7 +448,7 @@ fn read_png(file: &[u8]) -> Option<Png<'_>> {
                 png.primaries = Some(all);
             }
             b"IDAT" => png.data.extend(data),
-            b"IEND" => return (png.width > 0 && png.height > 0).then_some(png),
+            b"IEND" => return Some(()),
             _ => {}
         }
         at += 12 + len;
@@ -386,6 +479,29 @@ fn compress(pixels: &[u8], png: &Png, color: ExtendedColorType) -> Option<Vec<u8
     let encoder = PngEncoder::new_with_quality(&mut file, CompressionType::Level(6), FilterType::Adaptive);
     encoder.write_image(pixels, png.width, png.height, color).ok()?;
     Some(read_png(&file)?.data)
+}
+
+/// A PDF in the size of this PNG picture, with a crossed box.
+fn gray_box(file: &[u8]) -> Vec<u8> {
+    let mut png = Png::default();
+    // What is there of it. The size comes first.
+    let _ = read_parts(file, &mut png);
+    let pixel = png.pixel.unwrap_or((1.0, 1.0));
+    let (width, height) = (f64::from(png.width.max(1)) * pixel.0, f64::from(png.height.max(1)) * pixel.1);
+    let line = width.min(height) / 100.0;
+    let (left, right, bottom, top) = (line / 2.0, width - line / 2.0, line / 2.0, height - line / 2.0);
+    let drawing = format!(
+        "0.93 g 0 0 {width:.3} {height:.3} re f 0.6 G {line:.4} w {left:.3} {bottom:.3} m {right:.3} {top:.3} l \
+         {left:.3} {top:.3} m {right:.3} {bottom:.3} l {left:.3} {bottom:.3} {:.3} {:.3} re S",
+        right - left,
+        top - bottom
+    );
+    let mut pdf = Pdf::default();
+    pdf.add("<</Type/Catalog/Pages 2 0 R>>");
+    pdf.add("<</Type/Pages/Kids[3 0 R]/Count 1>>");
+    pdf.add(&format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width:.5} {height:.5}]/Resources<<>>/Contents 4 0 R>>"));
+    pdf.stream("", drawing.as_bytes());
+    pdf.finish()
 }
 
 /// Splits pixels into their colors and their opacity.

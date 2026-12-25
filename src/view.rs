@@ -890,7 +890,7 @@ fn outline_list(ui: &mut egui::Ui, p: &Palette, project: &ProjectState, line: us
 impl App {
     /// Makes a repair that the user chose, and compiles again.
     pub fn repair(&mut self, fix: &crate::help::Fix) {
-        use crate::help::{convert_picture, decode, old_encodings, Change};
+        use crate::help::{decode, old_encodings, Change};
         self.write_shared();
         if !self.save_active() {
             return;
@@ -910,8 +910,14 @@ impl App {
                 }
                 return Ok(());
             }
+            if let Change::Turn(photo) = &fix.change {
+                let path = root.join(photo);
+                let bytes = fs::read(&path).map_err(|e| failed("read", photo, e))?;
+                store::rescue(&root, photo, "original", &bytes).ok_or("Could not keep a copy of the old photo.")?;
+                return crate::images::convert(&path, &path);
+            }
             if let Change::Picture { from, to, .. } = &fix.change {
-                convert_picture(&root.join(from), &root.join(to))?;
+                crate::images::convert(&root.join(from), &root.join(to))?;
             }
             let main = project.document().unwrap_or_default();
             let file = fix.change.file(&main).unwrap_or_default().to_owned();
@@ -1867,6 +1873,54 @@ mod tests {
         ui.event(Event::Text("A plot".into()));
         ui.run_steps(5);
         assert!(source(&ui).contains("\\caption{A plot}"), "the caption should be selected");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dropped_pictures_are_converted_and_turned() {
+        #[derive(Debug)]
+        struct Dropped(PathBuf);
+        impl egui::DroppedFile for Dropped {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                fs::read(&self.0).map_err(|e| e.to_string())
+            }
+        }
+        let (dir, mut ui) = open_document("drop", "world");
+        let other = dir.with_extension("elsewhere");
+        fs::create_dir_all(&other).unwrap();
+        image::RgbImage::new(4, 4).save(other.join("from a site.webp")).unwrap();
+        fs::write(other.join("phone.jpg"), crate::images::tests::photo(6)).unwrap();
+        fs::write(other.join("IMG_1.heic"), b"\0\0\0\x24ftypheic\0\0\0\0").unwrap();
+        let drop = |ui: &mut Harness<App>, names: &[&str]| {
+            ui.input_mut().dropped_files = names.iter().map(|name| std::sync::Arc::new(Dropped(other.join(name))) as _).collect();
+            ui.run_steps(1);
+            let started = Instant::now();
+            while ui.state().busy.is_some() {
+                assert!(started.elapsed() < PATIENCE, "still busy");
+                std::thread::sleep(Duration::from_millis(5));
+                ui.run_steps(1);
+            }
+            ui.run_steps(3);
+        };
+        drop(&mut ui, &["from a site.webp", "phone.jpg"]);
+        let text = source(&ui);
+        let places = ["{images/from-a-site.png}", "{images/phone.jpg}"].map(|name| text.find(name).unwrap_or_else(|| panic!("{name} is not in {text}")));
+        assert!(places[0] < places[1]);
+        let photo = image::open(dir.join("images/phone.jpg")).unwrap();
+        assert_eq!((photo.width(), photo.height()), (48, 80));
+        drop(&mut ui, &["IMG_1.heic"]);
+        assert_eq!(source(&ui), text);
+        assert!(ui.state().toast.as_ref().is_some_and(|(message, error, _)| *error && message.contains("format of iPhones")));
+        // The repair for a photo that was in the project before.
+        fs::write(dir.join("old.jpg"), crate::images::tests::photo(8)).unwrap();
+        ui.state_mut().repair(&crate::help::Fix { label: "Turn it".into(), change: crate::help::Change::Turn("old.jpg".into()) });
+        let photo = image::open(dir.join("old.jpg")).unwrap();
+        assert_eq!((photo.width(), photo.height()), (48, 80));
+        let _ = fs::remove_dir_all(other);
         let _ = fs::remove_dir_all(dir);
     }
 

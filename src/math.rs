@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
 use crate::compile::{tex_command, wait_with_timeout, xelatex_name};
 use crate::pdf;
+use crate::store::patiently;
 
+/// Before trying again if TeX could not run.
+const FIRST_PAUSE: Duration = Duration::from_secs(2);
 /// Pixels per PDF point in rendered formulas; enough for large text on dense screens.
 const PIXELS_PER_POINT: f32 = 4.0;
 
@@ -196,28 +199,76 @@ pub struct Picture {
     depth: f32,
 }
 
-/// Renders formulas in one TeX run. Formulas with mistakes give an error message.
-fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<Picture, String>> {
+/// A picture, or what is wrong with the formula. None if TeX did not get to it, which is not the
+/// fault of the formula.
+type Outcome = Option<Result<Picture, String>>;
+
+/// Renders formulas. A mistake can end TeX, so the formulas after it need another run.
+fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Outcome> {
+    const MOST_RUNS: usize = 12;
+    let mut out: Vec<Outcome> = list.iter().map(|(formula, _)| Some(Err(loose_brace(formula)?.to_owned()))).collect();
+    let mut idle = false;
+    for _ in 0..MOST_RUNS {
+        let open: Vec<usize> = (0..list.len()).filter(|i| out[*i].is_none()).collect();
+        if open.is_empty() {
+            break;
+        }
+        let part: Vec<&(String, bool)> = open.iter().map(|i| &list[*i]).collect();
+        let results = render_once(texbin, preamble, &part);
+        if results.iter().all(Option::is_none) {
+            if idle {
+                break;
+            }
+            // There may be no memory for TeX, but mostly only for a moment.
+            idle = true;
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        for (i, result) in open.into_iter().zip(results) {
+            out[i] = result;
+        }
+    }
+    out
+}
+
+/// With such a mistake, TeX would take the formulas that follow for a part of this one.
+fn loose_brace(formula: &str) -> Option<&'static str> {
+    let mut open = 0;
+    let mut letters = formula.chars();
+    while let Some(c) = letters.next() {
+        match c {
+            '\\' => drop(letters.next()),
+            '{' => open += 1,
+            '}' if open == 0 => return Some("There is one } too many."),
+            '}' => open -= 1,
+            _ => {}
+        }
+    }
+    (open > 0).then_some("A } is missing.")
+}
+
+fn render_once(texbin: &Path, preamble: &str, list: &[&(String, bool)]) -> Vec<Outcome> {
     let mut source = format!(
         "\\documentclass{{article}}\n\\usepackage{{amsmath,amssymb}}\n{preamble}\n\\pagestyle{{empty}}\n\
          \\begin{{document}}\n\\hoffset=-1in \\voffset=-1in\n"
     );
     for (i, (formula, display)) in list.iter().enumerate() {
         let style = if *display { "\\displaystyle " } else { "" };
+        // TeX gives up after 100 mistakes, and counts again from the end of a paragraph.
         source.push_str(&format!(
             "\\typeout{{FORMULA {i}}}\n\\setbox0\\hbox{{${style}{formula}$}}\n\
              \\typeout{{SIZE \\the\\wd0 \\space\\the\\ht0 \\space\\the\\dp0}}\n\
              \\pdfpagewidth=\\dimexpr\\wd0+2pt\\relax \\pdfpageheight=\\dimexpr\\ht0+\\dp0+2pt\\relax\n\
-             \\shipout\\vbox{{\\kern1pt\\hbox{{\\kern1pt\\box0}}}}\n"
+             \\shipout\\vbox{{\\kern1pt\\hbox{{\\kern1pt\\box0}}}}\\setbox0\\vbox{{\\noindent\\par}}\n"
         ));
     }
     source.push_str("\\typeout{FORMULA end}\n\\end{document}\n");
 
-    let fail = |message: &str| list.iter().map(|_| Err(message.to_owned())).collect::<Vec<_>>();
+    let all = |outcome: fn(&str) -> Outcome, message: &str| list.iter().map(|_| outcome(message)).collect::<Vec<_>>();
+    let nothing = || all(|_| None, "");
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("rustytex-math-{}-{stamp}", std::process::id()));
     if fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join("f.tex"), source)).is_err() {
-        return fail("Could not write a temporary file.");
+        return nothing();
     }
     let run = tex_command(&texbin.join(xelatex_name()), texbin)
         .args(["-interaction=nonstopmode", "-no-shell-escape", "f.tex"])
@@ -226,21 +277,24 @@ fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-    if let Ok(mut child) = run {
-        wait_with_timeout(&mut child);
-    }
-    let log = fs::read(dir.join("f.log")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let bytes = Arc::new(fs::read(dir.join("f.pdf")).unwrap_or_default());
+    let timed_out = run.is_ok_and(|mut child| wait_with_timeout(&mut child).1);
+    let log = patiently(|| fs::read(dir.join("f.log"))).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let bytes = Arc::new(patiently(|| fs::read(dir.join("f.pdf"))).unwrap_or_default());
     let _ = fs::remove_dir_all(&dir);
+
+    // Without this, TeX was ended by the system, for example because there is no memory left.
+    let ended = log.contains("\nOutput written on ") || log.contains("\nNo pages of output");
+    let complete = bytes.trim_ascii_end().ends_with(b"%%EOF");
+    let parts: Vec<&str> = (0..list.len()).map_while(|i| log.split(&format!("FORMULA {i}\n")).nth(1)).map(|p| p.split("\nFORMULA ").next().unwrap_or(p)).collect();
+    let mistake = |part: &str| part.lines().find_map(|l| l.strip_prefix("! ")).map(str::to_owned);
+    if parts.is_empty() {
+        // The commands that the document defines have a mistake.
+        return mistake(&log).filter(|_| ended).map_or_else(nothing, |mistake| all(|m| Some(Err(m.to_owned())), &mistake));
+    }
 
     let mut page = 0;
     let mut out = Vec::new();
-    for i in 0..list.len() {
-        let part = log.split(&format!("FORMULA {i}\n")).nth(1).map(|p| p.split("\nFORMULA ").next().unwrap_or(p));
-        let Some(part) = part else {
-            out.push(Err("TeX stopped before this formula.".into()));
-            continue;
-        };
+    for (i, part) in parts.iter().enumerate() {
         let size: Vec<f32> = part
             .split("SIZE ")
             .nth(1)
@@ -250,16 +304,22 @@ fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<
         let shipped = part.contains(&format!("[{}", page + 1)) || !size.is_empty();
         let this = page;
         page += usize::from(shipped);
-        if let Some(error) = part.lines().find(|l| l.starts_with("! ")) {
-            out.push(Err(error[2..].to_owned()));
+        if let Some(mistake) = mistake(part) {
+            out.push(Some(Err(mistake)));
             continue;
         }
+        let last = i + 1 == parts.len() && !log.contains("FORMULA end\n");
         let [width, height, depth] = size[..] else {
-            out.push(Err("This formula cannot be shown.".into()));
+            let known = !last || ended || timed_out;
+            out.push(known.then(|| Err(if timed_out && last { "This formula takes too long." } else { "This formula cannot be shown." }.to_owned())));
             continue;
         };
         if width <= 0.0 {
-            out.push(Err("This formula is empty.".into()));
+            out.push(Some(Err("This formula is empty.".into())));
+            continue;
+        }
+        if !complete {
+            out.push(None);
             continue;
         }
         let picture = pdf::render_page(bytes.clone(), this, ((width + 2.0) * PIXELS_PER_POINT) as u32).map(|page| Picture {
@@ -269,8 +329,9 @@ fn render(texbin: &Path, preamble: &str, list: &[(String, bool)]) -> Vec<Result<
             height: height + depth + 2.0,
             depth: depth + 1.0,
         });
-        out.push(picture);
+        out.push(Some(picture));
     }
+    out.resize_with(list.len(), || None);
     out
 }
 
@@ -282,7 +343,7 @@ pub enum Shown {
 }
 
 type Key = (String, bool);
-type Rendered = Vec<(Key, Result<Picture, String>)>;
+type Rendered = Vec<(Key, Outcome)>;
 
 /// Rendered formulas, made in the background when they are first needed.
 #[derive(Default)]
@@ -291,6 +352,9 @@ pub struct Formulas {
     done: HashMap<Key, (Shown, Instant)>,
     queue: Vec<Key>,
     running: Option<Receiver<Rendered>>,
+    /// Those that TeX did not get to, and when to try again. It takes longer every time.
+    later: Option<(Instant, Vec<Key>)>,
+    pause: Duration,
     preamble: String,
 }
 
@@ -334,7 +398,12 @@ impl Formulas {
                     if self.done.len() > 500 {
                         self.done.retain(|_, (_, used)| used.elapsed().as_secs() < 20);
                     }
-                    for (key, result) in list {
+                    let mut lost = Vec::new();
+                    for (key, outcome) in list {
+                        let Some(result) = outcome else {
+                            lost.push(key);
+                            continue;
+                        };
                         let shown = match result {
                             Ok(picture) => {
                                 let pixels = picture.ink.iter().map(|a| egui::Color32::from_white_alpha(*a)).collect();
@@ -349,10 +418,19 @@ impl Formulas {
                         };
                         self.done.insert(key, (shown, Instant::now()));
                     }
+                    self.pause = if lost.is_empty() { Duration::ZERO } else { (self.pause * 2).clamp(FIRST_PAUSE, 30 * FIRST_PAUSE) };
+                    if !lost.is_empty() {
+                        self.later = Some((Instant::now() + self.pause, lost));
+                        ctx.request_repaint_after(self.pause);
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.running = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if let Some((_, lost)) = self.later.take_if(|(when, _)| *when <= Instant::now()) {
+            let done = &self.done;
+            self.queue.extend(lost.into_iter().filter(|key| matches!(done.get(key), Some((Shown::Waiting, _)))));
         }
         let Some(texbin) = texbin.filter(|_| self.running.is_none() && !self.queue.is_empty()) else {
             return changed;
@@ -395,18 +473,60 @@ mod tests {
         let Some(texbin) = crate::compile::find_texbin() else {
             return;
         };
-        let list = [("\\frac{a}{b}", true), ("\\undefinedthing", false), ("\\R^2", false)].map(|(f, d)| (f.to_owned(), d));
+        let formulas = |list: &[(&str, bool)]| list.iter().map(|(f, d)| ((*f).to_owned(), *d)).collect::<Vec<_>>();
+        // The third and the fourth would end TeX or take what follows, and the fifth has more than
+        // 100 mistakes.
+        let many = "\\nothing".repeat(120);
+        let list = formulas(&[("\\frac{a}{b}", true), ("\\undefinedthing", false), ("\\frac{a}{b", false), ("a}\\csname @@end\\endcsname", false), (&many, false), ("\\R^2", false)]);
         let start = std::time::Instant::now();
         let out = render(&texbin, "\\newcommand{\\R}{\\mathbb{R}}\n", &list);
         println!("rendered in {:?}", start.elapsed());
-        let fraction = out[0].as_ref().unwrap();
+        let result = |i: usize| out[i].as_ref().unwrap_or_else(|| panic!("TeX did not get to formula {i}")).as_ref();
+        let message = |i: usize| result(i).err().map(String::as_str);
+        let fraction = result(0).unwrap();
         assert!(fraction.height > 18.0 && fraction.depth > 5.0, "{} {}", fraction.height, fraction.depth);
         assert!(fraction.ink.iter().any(|a| *a > 200));
-        assert_eq!(out[1].as_ref().err().map(String::as_str), Some("Undefined control sequence."));
-        assert!(out[2].as_ref().unwrap().width > 8.0);
+        assert_eq!(message(1), Some("Undefined control sequence."));
+        assert_eq!(message(2), Some("A } is missing."));
+        assert_eq!(message(3), Some("There is one } too many."));
+        assert_eq!(message(4), Some("Undefined control sequence."));
+        assert!(result(5).unwrap().width > 8.0);
+        // One that ends TeX does not take the others with it.
+        let list = formulas(&[("x", false), ("\\csname @@end\\endcsname", false), ("y", false), ("\\input{no-such-file}", false), ("z", false)]);
+        let works: Vec<bool> = render(&texbin, "", &list).into_iter().map(|o| o.expect("not reached").is_ok()).collect();
+        assert_eq!(works, [true, false, true, false, true]);
+        // A mistake in what the document defines is not the fault of a formula, but trying again does not help.
+        let broken = render(&texbin, "\\newcommand{\\a}{", &formulas(&[("x", false)]));
+        assert!(broken[0].as_ref().is_some_and(|r| r.is_err()));
+        assert!(render(Path::new("no-tex-here"), "", &list).iter().all(Option::is_none));
         // A missing `$` can make a formula of a whole paragraph. Larger pictures would end the program.
         let long = render(&texbin, "", &[("abc+".repeat(400) + "d", false)]);
-        let long = long[0].as_ref().unwrap();
+        let long = long[0].as_ref().unwrap().as_ref().unwrap();
         assert!(long.width > 5000.0 && long.size[0] <= 4096, "{} {:?}", long.width, long.size);
+    }
+
+    #[test]
+    fn formulas_are_tried_again_when_tex_could_not_run() {
+        let Some(texbin) = crate::compile::find_texbin() else {
+            return;
+        };
+        let (ctx, mut formulas) = (egui::Context::default(), Formulas::default());
+        assert!(matches!(formulas.get("x^2", false), Shown::Waiting));
+        let started = Instant::now();
+        let mut texbin = Some(PathBuf::from("no-tex-here")).into_iter().chain(std::iter::repeat(texbin));
+        let mut now = texbin.next().unwrap();
+        loop {
+            formulas.update(&ctx, Some(&now));
+            if formulas.later.is_some() {
+                now = texbin.next().unwrap();
+            }
+            match formulas.get("x^2", false) {
+                Shown::Ready { .. } => break,
+                Shown::Failed(message) => panic!("{message}"),
+                Shown::Waiting => assert!(started.elapsed() < Duration::from_secs(60), "never tried again"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(started.elapsed() > FIRST_PAUSE && formulas.pause.is_zero());
     }
 }

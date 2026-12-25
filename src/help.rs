@@ -10,8 +10,10 @@ use std::rc::Rc;
 use crate::compile::OWN;
 use crate::format::need_package;
 use crate::latex::joined;
+use crate::images;
+use crate::pictures::{CUT, TURNED};
 use crate::project::{is_picture, is_text, list_tree};
-use crate::store::{reason, write};
+use crate::store::reason;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -49,6 +51,8 @@ pub enum Change {
     Encoding,
     /// Make a PNG from a picture that TeX cannot read, and use it.
     Picture { from: String, file: String, line: usize, old: String, new: String, to: String },
+    /// Turn a photo the right way up.
+    Turn(String),
 }
 
 impl Problem {
@@ -61,7 +65,7 @@ impl Problem {
         self.fix = self.fix.and_then(|mut fix| {
             match &mut fix.change {
                 Change::Package(_) | Change::Encoding => {}
-                Change::Line { file, .. } | Change::Before { file, .. } | Change::Append { file, .. } | Change::Document { file, .. } => {
+                Change::Line { file, .. } | Change::Before { file, .. } | Change::Append { file, .. } | Change::Document { file, .. } | Change::Turn(file) => {
                     *file = joined(folder, file)?;
                 }
                 Change::Picture { from, file, to, .. } => {
@@ -334,25 +338,6 @@ fn formula_around(line: &str, at: usize) -> Option<Range<usize>> {
         }
     }
     (start < end).then_some(start..end)
-}
-
-/// What a file really is, whatever its name says.
-fn picture_kind(bytes: &[u8]) -> &'static str {
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(300)]).to_ascii_lowercase();
-    match bytes {
-        [0x89, b'P', b'N', b'G', ..] => "PNG",
-        [0xff, 0xd8, ..] => "JPEG",
-        [b'%', b'P', b'D', b'F', ..] => "PDF",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "WebP",
-        [b'G', b'I', b'F', ..] => "GIF",
-        [b'B', b'M', ..] => "BMP",
-        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => "TIFF",
-        [_, _, _, _, b'f', b't', b'y', b'p', ..] => "HEIC or AVIF",
-        [] => "empty",
-        _ if text.contains("<svg") => "SVG",
-        _ if text.contains("<html") || text.contains("<!doctype") => "web page",
-        _ => "unknown",
-    }
 }
 
 /// Text in UTF-8, or in the encoding that Windows used before.
@@ -822,7 +807,10 @@ impl Project<'_> {
     fn uses(&self, command: &str, file: &str) -> Option<(String, usize)> {
         let name = file.rsplit('/').next().unwrap_or(file);
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        self.find(|line| line.contains(command) && line.contains(stem))
+        // The name may be written without its ending, and be the start of another one.
+        let more = |c: char| c.is_alphanumeric() || "-_".contains(c);
+        let whole = |line: &str| line.match_indices(stem).any(|(at, _)| !line[..at].ends_with(more) && !line[at + stem.len()..].starts_with(more));
+        self.find(|line| line.contains(command) && whole(line))
     }
 
     /// Why LaTeX does not find a file that is there: another program uses it, or it is in the cloud.
@@ -845,24 +833,18 @@ impl Project<'_> {
             let (advice, fix) = self.other_file(name, place);
             return (format!("The picture {name} is not in the project"), advice, fix, place.clone());
         };
-        let kind = picture_kind(&bytes);
+        let kind = images::kind(&bytes);
         let title = format!("LaTeX cannot read the picture {name}");
         let from = path.cloned().unwrap_or_default();
         let to = format!("{}-converted.png", from.rsplit_once('.').map_or(from.as_str(), |(stem, _)| stem));
-        let (advice, fix) = match kind {
-            "web page" => ("It is not a picture but a web page. Download the picture itself again.".to_owned(), None),
-            "empty" => ("The file is empty. Copy the picture again.".to_owned(), None),
-            "SVG" => ("SVG pictures do not work in LaTeX. Save it as PDF, for example with Inkscape or your browser.".to_owned(), None),
-            "WebP" | "GIF" | "BMP" | "TIFF" if image::load_from_memory(&bytes).is_ok() => {
-                let new = line.replacen(name, &to, 1);
-                let change = place.clone().filter(|_| line.matches(name).count() == 1);
-                let change = change.map(|(file, line_number)| Change::Picture { from, file, line: line_number, old: line.to_owned(), new, to });
-                (format!("It is a {kind} picture. LaTeX needs PNG, JPEG or PDF."), change.map(|change| Fix { label: "Convert it to PNG".into(), change }))
-            }
-            "unknown" | "PNG" | "JPEG" | "PDF" => ("The file is damaged. Copy or export the picture again.".to_owned(), None),
-            _ => (format!("It is a {kind} picture. Save it as PNG, JPEG or PDF."), None),
-        };
-        (title, advice, fix, place.clone())
+        if ["WebP", "GIF", "BMP"].contains(&kind) && image::load_from_memory(&bytes).is_ok() {
+            let new = line.replacen(name, &to, 1);
+            let change = place.clone().filter(|_| line.matches(name).count() == 1);
+            let change = change.map(|(file, line_number)| Change::Picture { from, file, line: line_number, old: line.to_owned(), new, to });
+            let fix = change.map(|change| Fix { label: "Convert it to PNG".into(), change });
+            return (title, format!("It is a {kind} picture. LaTeX needs PNG, JPEG or PDF."), fix, place.clone());
+        }
+        (title, images::advice(kind), None, place.clone())
     }
 
     fn warnings(&self, log: &str) -> Vec<Problem> {
@@ -913,6 +895,21 @@ impl Project<'_> {
                 }
                 let (advice, fix) = self.other_file(name, &place);
                 add(format!("The bibliography {name} is not in the project"), advice, fix, place);
+            } else if let Some(name) = line.strip_prefix(CUT).map(|n| n.trim_matches('\'')) {
+                let place = self.uses("\\includegraphics", name);
+                add(format!("A part of the photo {name} is missing"), "Copy or download it again.".into(), None, place);
+            } else if let Some(name) = line.strip_prefix(TURNED).map(|n| n.trim_matches('\'')) {
+                let place = self.uses("\\includegraphics", name);
+                let Some(text) = place.as_ref().and_then(|(file, number)| Some(self.text(file)?.lines().nth(number - 1)?.to_owned())) else {
+                    continue;
+                };
+                // Turned by hand already.
+                if ["angle", "rotate", "sideways"].iter().any(|word| text.contains(word)) {
+                    continue;
+                }
+                let photo = self.files.iter().find(|f| f.as_str() == name.trim_start_matches("./"));
+                let fix = photo.map(|photo| Fix { label: "Turn it".into(), change: Change::Turn(photo.clone()) });
+                add(format!("The photo {name} lies on its side"), "LaTeX shows photos the way the camera was held.".into(), fix, place);
             } else if line.contains("Invalid UTF-8 byte") {
                 if seen.insert((true, "utf".into())) {
                     let fix = Fix { label: "Convert the files".into(), change: Change::Encoding };
@@ -1035,7 +1032,7 @@ impl Change {
         match self {
             Self::Package(_) => Some(main),
             Self::Line { file, .. } | Self::Before { file, .. } | Self::Append { file, .. } | Self::Document { file, .. } | Self::Picture { file, .. } => Some(file),
-            Self::Encoding => None,
+            Self::Encoding | Self::Turn(_) => None,
         }
     }
 
@@ -1058,7 +1055,7 @@ impl Change {
                 let text = text.replace("\\end{document}", "");
                 Some(format!("{start}\n\\begin{{document}}\n\n{}\n\n\\end{{document}}\n", text.trim()))
             }
-            Self::Encoding => None,
+            Self::Encoding | Self::Turn(_) => None,
         }
     }
 }
@@ -1070,7 +1067,7 @@ pub fn cannot_open(name: &str) -> String {
         "doc" | "docx" | "odt" | "rtf" => format!("{name} is a Word document. To use its text, copy it into a .tex file."),
         "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" => format!("{name} is packed. Unpack it first, then open the folder."),
         "pdf" => format!("{name} is a PDF. Open the .tex file that it was made from."),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => format!("{name} is a picture. Open a document first, then drop the picture into it."),
+        _ if images::ENDINGS.contains(&extension.as_str()) => format!("{name} is a picture. Open a document first, then drop the picture into it."),
         _ => format!("rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."),
     }
 }
@@ -1079,16 +1076,6 @@ pub fn cannot_open(name: &str) -> String {
 pub fn old_encodings(root: &Path) -> Vec<PathBuf> {
     let files = list_tree(root).into_iter().filter(|i| !i.is_dir && is_text(&i.rel)).map(|i| root.join(i.rel));
     files.filter(|f| fs::read(f).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_err())).collect()
-}
-
-/// Makes a PNG from a picture in another format.
-pub fn convert_picture(from: &Path, to: &Path) -> Result<(), String> {
-    let failed = |e| format!("Could not convert the picture: {}.", reason(&e));
-    let bytes = fs::read(from).map_err(failed)?;
-    let picture = image::load_from_memory(&bytes).map_err(|_| "The picture is damaged.")?;
-    let mut png = std::io::Cursor::new(Vec::new());
-    picture.write_to(&mut png, image::ImageFormat::Png).map_err(|_| "The picture is damaged.")?;
-    write(to, png.get_ref()).map_err(failed)
 }
 
 #[cfg(test)]
@@ -1200,7 +1187,7 @@ mod tests {
         }
         if let Some(fix) = &problem.fix {
             if let Change::Picture { from, to, .. } = &fix.change {
-                convert_picture(&dir.join(from), &dir.join(to))?;
+                images::convert(&dir.join(from), &dir.join(to))?;
             }
             let file = dir.join(fix.change.file("main.tex").unwrap());
             let text = fs::read_to_string(&file).unwrap();
@@ -1313,6 +1300,45 @@ mod tests {
             let expected = (format!("LaTeX cannot read the picture {name}"), "The file is damaged. Copy or export the picture again.".to_owned(), Some(7));
             assert_eq!(found, [expected]);
         }
+        // The other pages are there, also the second time, and a gray box in place of the picture.
+        let mut folder = BuildFolder::new();
+        let compile = |folder: &mut BuildFolder| compile_in(folder, &dir, &dir.join("main.tex"), &find_texbin().unwrap(), &Default::default());
+        for _ in 0..2 {
+            let result = compile(&mut folder);
+            assert!(result.ok && result.log.matches("Unable to load picture").count() == 1, "{}", result.log);
+            let page = crate::pdf::render_page(std::sync::Arc::new(result.pdf.unwrap()), 0, 900).unwrap();
+            let gray = page.rgba.as_chunks::<4>().0.iter().filter(|c| c[..3] == [237; 3]).count();
+            assert!(gray > 5000, "{gray} gray pixels");
+        }
+        fs::write(dir.join("photo.jpg"), &png).unwrap();
+        let result = compile(&mut folder);
+        assert!(result.ok && problems(&result.log, &dir, "main.tex").is_empty(), "{}", result.log);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn photos_that_are_cut_or_lie_on_their_side_are_noticed() {
+        let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-photos");
+        fs::create_dir_all(&dir).unwrap();
+        let photo = images::tests::photo(6);
+        fs::write(dir.join("side.jpg"), &photo).unwrap();
+        fs::write(dir.join("side-2.jpg"), &photo).unwrap();
+        fs::write(dir.join("cut.jpg"), &photo[..photo.len() - 40]).unwrap();
+        fs::write(dir.join("good.jpg"), images::tests::photo(1)).unwrap();
+        // Some cameras write more after the photo.
+        fs::write(dir.join("more.jpeg"), [images::tests::photo(1), b"MotionPhoto_Data".to_vec()].concat()).unwrap();
+        let body = "\\includegraphics{good.jpg}\\includegraphics{more.jpeg}\n\\includegraphics[angle=-90]{side-2}\n\n\\includegraphics[width=3cm]{side}\n\\includegraphics{cut.jpg}";
+        let Some(found) = found(&dir, body) else {
+            return;
+        };
+        let expected = [
+            ("The photo side.jpg lies on its side", "LaTeX shows photos the way the camera was held.", 8),
+            ("A part of the photo cut.jpg is missing", "Copy or download it again.", 9),
+        ];
+        assert_eq!(found, expected.map(|(title, advice, line)| (title.to_owned(), advice.to_owned(), Some(line))));
+        let log = format!("{TURNED}'side.jpg'\n");
+        let fix = problems(&log, &dir, "main.tex").remove(0).fix.unwrap();
+        assert_eq!((fix.label.as_str(), &fix.change), ("Turn it", &Change::Turn("side.jpg".into())));
         let _ = fs::remove_dir_all(dir);
     }
 

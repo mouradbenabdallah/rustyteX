@@ -12,6 +12,7 @@ use super::*;
 use crate::editor::{byte_at, Goto};
 use crate::format::{self, Edit};
 use crate::math::{self, Formulas, Shown};
+use crate::project::is_picture;
 use crate::symbols::{self, Symbol};
 use crate::table::{self, Table};
 use crate::theme::{icon, icon_button, icon_font, primary_button, symbol_font, Palette, ACCENT};
@@ -212,7 +213,7 @@ impl App {
         0
     }
 
-    pub fn run_tool(&mut self, tool: Tool) {
+    pub fn run_tool(&mut self, tool: Tool, ctx: &egui::Context) {
         if tool == Tool::Symbols {
             self.tools.symbols_open = !self.tools.symbols_open;
             return;
@@ -252,12 +253,12 @@ impl App {
             Tool::Image => {
                 let start = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
                 let files = rfd::FileDialog::new()
-                    .set_title("Insert image")
-                    .add_filter("Images", &["png", "jpg", "jpeg", "pdf"])
+                    .set_title("Insert pictures")
+                    .add_filter("Pictures", &images::ENDINGS)
                     .set_directory(start)
-                    .pick_file();
-                if let Some(path) = files {
-                    self.insert_image_file(&path);
+                    .pick_files();
+                if let Some(files) = files {
+                    self.insert_pictures(files, ctx);
                 }
             }
             Tool::Table => {
@@ -324,33 +325,36 @@ impl App {
         }
     }
 
-    /// Inserts a picture file, copying it into the project if it is somewhere else.
-    pub fn insert_image_file(&mut self, path: &Path) {
+    /// Inserts picture files. Those from other places are copied into the project, in a form that
+    /// LaTeX can use.
+    pub fn insert_pictures(&mut self, files: Vec<PathBuf>, ctx: &egui::Context) {
         let Some(folder) = self.document_folder().filter(|_| self.can_format()) else {
-            self.toast("Open a .tex file to insert an image", false);
+            self.toast("Open a .tex file to insert a picture", false);
             return;
         };
-        if let Ok(inside) = path.strip_prefix(&folder) {
-            let inside = inside.to_string_lossy().replace('\\', "/");
-            if !inside.contains(['%', '#', '{', '}', '~', '$']) {
-                self.insert_figure(&inside);
-                return;
+        let text = if files.len() == 1 { "Adding the picture…" } else { "Adding the pictures…" };
+        let add = move |path: PathBuf| {
+            let inside = path.strip_prefix(&folder).map(|p| p.to_string_lossy().replace('\\', "/")).ok();
+            match inside.filter(|name| is_picture(name) && !name.contains(['%', '#', '{', '}', '~', '$'])) {
+                Some(name) => Ok(name),
+                None => images::add(&path, &folder.join("images")).map(|name| format!("images/{name}")),
             }
-        }
-        let images = folder.join("images");
-        let clean = |s: &std::ffi::OsStr| -> String {
-            let keep = |c: char| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '-' };
-            s.to_string_lossy().chars().map(keep).collect()
         };
-        let stem = path.file_stem().map(clean).unwrap_or_default();
-        let extension = path.extension().map(clean).unwrap_or_default();
-        let names = std::iter::once(format!("{stem}.{extension}")).chain((2..).map(|n| format!("{stem}-{n}.{extension}")));
-        let mut names = names.filter(|n| !images.join(n).exists());
-        let name = names.next().unwrap_or_default();
-        match fs::create_dir_all(&images).and_then(|_| store::patiently(|| fs::copy(path, images.join(&name)))) {
-            Ok(_) => self.insert_figure(&format!("images/{name}")),
-            Err(e) => self.toast(format!("Could not copy the picture: {}.", store::reason(&e)), true),
-        }
+        self.work(ctx, text.to_owned(), move || files.into_iter().map(add).collect::<Vec<_>>(), |app, _, added| {
+            for picture in added {
+                match picture {
+                    Ok(name) => {
+                        app.insert_figure(&name);
+                        // The next figure goes after this one.
+                        app.selection = None;
+                    }
+                    Err(e) => {
+                        app.toast(e, true);
+                        return;
+                    }
+                }
+            }
+        });
     }
 
     fn insert_figure(&mut self, path: &str) {
@@ -379,17 +383,13 @@ impl App {
         if let Some(image) = pasted {
             self.paste_image(&image);
         }
-        let picture = |p: &PathBuf| {
-            let extension = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            ["png", "jpg", "jpeg", "pdf"].contains(&extension.as_str())
-        };
+        let picture = |p: &PathBuf| p.extension().is_some_and(|e| images::ENDINGS.contains(&&*e.to_string_lossy().to_lowercase()));
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(picture).collect());
-        for file in &files {
-            self.insert_image_file(file);
-            // The next figure goes after this one.
-            self.selection = None;
+        let any = !files.is_empty();
+        if any {
+            self.insert_pictures(files, ctx);
         }
-        !files.is_empty()
+        any
     }
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -477,7 +477,7 @@ impl App {
             ui.painter().hline(ui.max_rect().expand(8.0).x_range(), ui.max_rect().bottom() - 0.5, Stroke::new(1.0, p.border));
         });
         if let Some(tool) = run {
-            self.run_tool(tool);
+            self.run_tool(tool, ui.ctx());
         }
     }
 

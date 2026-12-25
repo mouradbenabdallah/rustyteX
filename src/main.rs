@@ -13,6 +13,7 @@ mod format;
 mod git;
 mod help;
 mod highlight;
+mod images;
 mod kept;
 mod latex;
 mod math;
@@ -1369,7 +1370,7 @@ impl App {
                 Some(rel) => self.close_tab(&rel),
                 None => self.close_project(),
             },
-            TopAction::Tool(tool) => self.run_tool(tool),
+            TopAction::Tool(tool) => self.run_tool(tool, ctx),
             TopAction::Share => self.dialog = Dialog::Share(share::ShareForm::new(&self.cfg)),
             TopAction::Git => self.open_git(ctx),
             TopAction::Clone => self.dialog = Dialog::Clone(sync::CloneForm::new()),

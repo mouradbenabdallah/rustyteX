@@ -788,7 +788,7 @@ impl App {
         }
         if add {
             self.picture = None;
-            self.insert_image_file(&root.join(&rel));
+            self.insert_pictures(vec![root.join(&rel)], ui.ctx());
         }
     }
 

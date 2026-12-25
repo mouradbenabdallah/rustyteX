@@ -216,8 +216,9 @@ pub fn program_in(folder: &Path) -> Option<String> {
 }
 
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
-/// are pictures. Leaves out the first `from` pages. Returns what went wrong.
-fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictures: Option<&mut Pictures>, from: usize) -> Result<(), String> {
+/// are pictures. Leaves out the first `from` pages. Returns what is wrong with the pictures, or with
+/// everything, as lines for the log.
+fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures: Option<&mut Pictures>, from: usize) -> Result<String, String> {
     let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
     // Whether it worked, what it wrote, and whether it crashed.
@@ -244,17 +245,27 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictu
     if from > 0 {
         options.extend(["-s", &range]);
     }
-    if let Some(pictures) = pictures.as_deref_mut() {
-        let ready = fs::read(&pages).ok().and_then(|p| pictures.replace(&p, project));
+    let mut flaws = String::new();
+    if let Some(pictures) = pictures {
+        let bytes = fs::read(&pages).unwrap_or_default();
         let target = out_dir.join("__ready.xdv");
-        // If this fails, something is wrong with the document or with our pictures: do it the usual way.
-        if ready.is_some_and(|ready| fs::write(&target, ready).is_ok()) && run(&options, &target)?.0 {
-            return Ok(());
+        // One damaged picture stops everything, so the second time a gray box is in its place.
+        for _ in 0..2 {
+            let ready = pictures.replace(&bytes, project).filter(|ready| fs::write(&target, ready).is_ok());
+            let worked = run(&options, if ready.is_some() { &target } else { &pages })?.0;
+            flaws = pictures.flaws(&bytes, project);
+            if worked {
+                return Ok(flaws);
+            }
+            if !pictures.leave_out(&bytes, project) {
+                break;
+            }
         }
     }
+    // Something is wrong with the document, or with our pictures: do it the usual way.
     let (success, mut text, crash) = run(&options, &pages)?;
     if success {
-        return Ok(());
+        return Ok(flaws);
     }
     if text.contains("Cannot proceed without .vf or \"physical\" font") {
         // It names the font only when asked for details.
@@ -263,8 +274,9 @@ fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, mut pictu
         }
     }
     // It does not say which picture is damaged, and on Linux it crashes then.
-    for name in pictures.map_or(Vec::new(), |p| p.damaged(&fs::read(&pages).unwrap_or_default(), project)) {
-        text.push_str(&format!("\n! Unable to load picture or PDF file '{name}'.\n"));
+    text.push_str(&flaws);
+    if no_memory(&text) {
+        text.push_str(NO_MEMORY);
     }
     if !text.contains("\n! ") {
         let last = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("nothing");
@@ -475,6 +487,13 @@ fn crashed(code: Option<i32>) -> bool {
     code.is_none_or(|code| code < -1)
 }
 
+/// Whether a program of TeX ended because the computer had no memory for it.
+pub fn no_memory(log: &str) -> bool {
+    log.contains("fatal: memory exhausted (") || log.contains("Out of memory - asked for ")
+}
+
+const NO_MEMORY: &str = "\n! rustyteX: LaTeX could not run, because there is not enough memory. Close other programs, then try again.\n";
+
 fn not_started(program: &str, e: &io::Error) -> String {
     // Not a program, for another system, or without its libraries.
     const DAMAGED: &[i32] = if cfg!(windows) { &[126, 127, 193, 216, 14001] } else { &[8] };
@@ -511,6 +530,8 @@ pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i3
     let mut log = read_lossy(log_path);
     if timed_out {
         log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
+    } else if !stop.requested() && no_memory(&log) {
+        log.push_str(NO_MEMORY);
     } else if !stop.requested() && crashed(code) {
         log.push_str(CRASH);
     }
@@ -818,7 +839,7 @@ impl BuildFolder {
             let record = fs::read_to_string(folder.join(chapters::RECORD)).map_err(|_| DraftEnd::Stopped)?;
             let skipped = plan.skipped(&record).ok_or(DraftEnd::Unusable)?;
             let made = write_pdf(&texbin, &project, &folder, &job, (!plain).then_some(pictures), skipped).ok();
-            let pages = made.and_then(|()| result_files(&folder, &job, &project)).and_then(|(pdf, sync)| Some((Document::open(pdf).ok()?, sync)));
+            let pages = made.and_then(|_| result_files(&folder, &job, &project)).and_then(|(pdf, sync)| Some((Document::open(pdf).ok()?, sync)));
             let (pages, sync) = pages.ok_or(DraftEnd::Stopped)?;
             Ok(base.with(&plan, pages, sync, skipped))
         };
@@ -955,8 +976,10 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
         folder.clear();
         result = compile_once(folder, false, project, root, texbin, None, stop);
     }
-    if !result.ok && !stop.requested() && result.log.lines().any(|line| crate::help::refused(line).is_some()) {
-        // Another program had a file open, such as a virus scanner. Mostly that is only for a moment.
+    let moment = |log: &str| no_memory(log) || log.lines().any(|line| crate::help::refused(line).is_some());
+    if !result.ok && !stop.requested() && moment(&result.log) {
+        // Another program had a file open, such as a virus scanner, or needed all memory. Mostly that is
+        // only for a moment, and the chapter is not compiled at the same time any more.
         std::thread::sleep(Duration::from_millis(400));
         if !known {
             folder.clear();
@@ -1068,11 +1091,12 @@ fn compile_once(
     if success {
         let _ = fs::remove_file(out_dir.join(format!("{job}.pdf")));
         let pictures = (!folder.plain_pictures).then_some(&mut folder.pictures);
-        if let Err(reason) = write_pdf(texbin, project, out_dir, &job, pictures, 0) {
-            last_log.push_str(&reason);
+        let made = write_pdf(texbin, project, out_dir, &job, pictures, 0);
+        if made.is_err() {
             last_status = -1;
             success = false;
         }
+        last_log.push_str(&made.unwrap_or_else(|reason| reason));
     }
     // Pages that exist although something is wrong. They do not have the final references.
     let partial = !success && folder.partial && !stop.requested() && last_log.contains("Output written on");
@@ -1469,6 +1493,12 @@ mod tests {
                 assert!(!broken.ok && broken.log.contains("main.tex:8: Undefined control sequence"), "{}", broken.log);
                 fs::write(&main, report).unwrap();
                 assert!(compile_in(&mut folder, &dir, &main, &texbin, &stop).ok && used(&folder));
+                // A new picture changes nothing for the preamble. But a package looks for the other file.
+                fs::write(dir.join("photo.png"), "").unwrap();
+                assert!(used(&folder));
+                fs::write(dir.join("hyperref.cfg"), "").unwrap();
+                assert!(!used(&folder));
+                fs::remove_file(dir.join("hyperref.cfg")).unwrap();
                 fs::write(dir.join("own.tex"), "\\newcommand\\own{Second one}\n").unwrap();
                 assert!(!used(&folder));
                 assert!(compile_in(&mut folder, &dir, &main, &texbin, &stop).ok);
