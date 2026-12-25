@@ -12,6 +12,8 @@
 - Everything fits into a small window, also with a long project name
 - The PDF stays complete when Windows or another program has deleted temporary files of the app
 - Writing in very long files is about three times faster
+- When a LaTeX package cannot be downloaded from one server, another one is tried
+- The Fedora package brings all the display libraries that the app needs
 
 ## 3.0.1
 

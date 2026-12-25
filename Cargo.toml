@@ -54,6 +54,11 @@ assets = [
 [package.metadata.generate-rpm.requires]
 libxkbcommon = "*"
 libxkbcommon-x11 = "*"
+libX11 = "*"
+libX11-xcb = "*"
+libXcursor = "*"
+libXi = "*"
+libwayland-cursor = "*"
 libwayland-client = "*"
 libwayland-egl = "*"
 libglvnd-egl = "*"
