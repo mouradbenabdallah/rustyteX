@@ -67,10 +67,10 @@ fn labeled(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String) -> egu
 fn get_git(ui: &mut egui::Ui, idle: bool) -> bool {
     ui.label(t!("Syncing with GitHub needs the free program Git, which is not installed yet."));
     ui.add_space(10.0);
-    if packages::has_dnf() {
+    if packages::has_system() {
         let install = primary_button(ui, idle, t!("Install Git")).clicked();
         ui.add_space(6.0);
-        ui.label(RichText::new(t!("Fedora may ask for your password.")).weak());
+        ui.label(RichText::new(t!("Your system may ask for your password.")).weak());
         return install;
     }
     if cfg!(windows) {

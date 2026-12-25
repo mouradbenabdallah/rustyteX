@@ -1,0 +1,27 @@
+# The package for Arch: the finished program with its own TeX, so that none of Arch's TeX packages is
+# needed. GitHub fills in the version, the address and the checksum, see .github/workflows/build.yml.
+pkgname=rustytex-bin
+pkgver=VERSION
+pkgrel=1
+pkgdesc='Offline LaTeX reader, editor and compiler, with TeX included'
+arch=(x86_64)
+url=REPOSITORY
+license=(MIT 'custom:TeX Live')
+depends=(ca-certificates curl fontconfig gcc-libs git glibc hicolor-icon-theme libglvnd libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 perl wayland xdg-desktop-portal xz)
+optdepends=('ghostscript: pictures in EPS files')
+provides=(rustytex)
+conflicts=(rustytex)
+# TeX has to stay as it is.
+options=(!strip !debug !purge !zipman emptydirs libtool staticlibs)
+source=("$url/releases/download/v$pkgver/rustyteX-$pkgver-linux-x64-portable.tar.xz")
+sha256sums=(CHECKSUM)
+
+package() {
+  cd rustyteX
+  install -Dm755 rustytex "$pkgdir/usr/lib/rustytex/rustytex"
+  cp -a --no-preserve=ownership resources "$pkgdir/usr/lib/rustytex/"
+  cp -a --no-preserve=ownership share "$pkgdir/usr/"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE.txt THIRD-PARTY-LICENSES.html
+  install -d "$pkgdir/usr/bin"
+  ln -s ../lib/rustytex/rustytex "$pkgdir/usr/bin/rustytex"
+}

@@ -9,7 +9,7 @@ pub const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/
 /// Returns the version of the latest release if it is newer than this app. Blocks for up to
 /// 15 seconds, so call it from a background thread. Any failure, such as being offline, is None.
 pub fn newer_version() -> Option<String> {
-    // curl ships with Windows 10 and later and with Fedora.
+    // curl comes with Windows 10 and later, and with our packages for Linux.
     let curl = match std::env::var_os("SystemRoot") {
         Some(root) if cfg!(windows) => PathBuf::from(root).join("System32").join("curl.exe"),
         _ => PathBuf::from("curl"),

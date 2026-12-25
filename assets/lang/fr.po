@@ -58,6 +58,10 @@ msgid "Install it with: sudo dnf install texlive-xetex texlive-collection-latexr
 msgstr "Installez-le avec : sudo dnf install texlive-xetex texlive-collection-latexrecommended"
 
 #: src/app/compiling.rs
+msgid "Install the package of rustyteX for your system, which includes TeX, or install TeX Live."
+msgstr "Installez le package de rustyteX pour votre système, qui contient TeX, ou installez TeX Live."
+
+#: src/app/compiling.rs
 msgid "No .tex file found in this project. Create main.tex first."
 msgstr "Aucun fichier .tex dans ce projet. Créez d’abord main.tex."
 
@@ -198,8 +202,8 @@ msgid "Version {version}"
 msgstr "Version {version}"
 
 #: src/app/dialogs.rs
-msgid "An offline LaTeX reader and editor for Windows and Fedora."
-msgstr "Un lecteur et éditeur LaTeX hors ligne pour Windows et Fedora."
+msgid "An offline LaTeX reader and editor for Windows and Linux."
+msgstr "Un lecteur et éditeur LaTeX hors ligne pour Windows et Linux."
 
 #: src/app/dialogs.rs
 msgid "Project page"
@@ -1556,12 +1560,16 @@ msgid "The package manager of TeX does not work."
 msgstr "Le gestionnaire de packages de TeX ne fonctionne pas."
 
 #: src/packages.rs
+msgid "Install the package with the program you installed TeX with."
+msgstr "Installez le package avec le programme qui vous a servi à installer TeX."
+
+#: src/packages.rs
 msgid "Nothing was installed, because the password was not entered."
 msgstr "Rien n’a été installé, car le mot de passe n’a pas été saisi."
 
 #: src/packages.rs
-msgid "Fedora has no package for it."
-msgstr "Fedora n’a pas de package pour cela."
+msgid "Your system has no package for it."
+msgstr "Votre système n’a pas de package pour cela."
 
 #: src/packages.rs
 msgid "{file} does not belong to a package."
@@ -1570,10 +1578,6 @@ msgstr "{file} n’appartient à aucun package."
 #: src/packages.rs
 msgid "No LaTeX package contains {file}. Check that its name is spelled correctly."
 msgstr "Aucun package LaTeX ne contient {file}. Vérifiez que son nom est bien écrit."
-
-#: src/packages.rs
-msgid "Install the package with the program you installed TeX with."
-msgstr "Installez le package avec le programme qui vous a servi à installer TeX."
 
 #: src/packages.rs
 msgid "{file} was installed, but TeX does not find it."
@@ -1994,8 +1998,8 @@ msgid "Install Git"
 msgstr "Installer Git"
 
 #: src/sync.rs
-msgid "Fedora may ask for your password."
-msgstr "Fedora peut demander votre mot de passe."
+msgid "Your system may ask for your password."
+msgstr "Votre système peut demander votre mot de passe."
 
 #: src/sync.rs
 msgid "Download Git"

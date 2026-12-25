@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The TeX that ships with the app, and what is added to it.
+  TINYTEX_VERSION: v2026.12.04
+  TEX_PACKAGES: collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
+
 # Actions are fixed to a commit, because a tag can be moved to other code.
 jobs:
   # Fast answers: the format, and what the compiler and clippy have to say on both systems.
@@ -35,7 +40,6 @@ jobs:
     env:
       # Link the C runtime statically so no Visual C++ redistributable is needed.
       RUSTFLAGS: -C target-feature=+crt-static
-      TINYTEX_VERSION: v2026.12.04
       TINYTEX_SHA256: 4637f6112755e605ff26c2144e64b3e2642148d9d294838e493ab812c047811b
     defaults:
       run:
@@ -57,7 +61,7 @@ jobs:
         run: |
           $env:PATH = "$PWD/dist-tex/TinyTeX/bin/windows;$env:PATH"
           tlmgr update --self
-          tlmgr install collection-latexrecommended collection-fontsrecommended tocloft todonotes glossaries tabularray
+          tlmgr install ($env:TEX_PACKAGES -split ' ')
           if ($LASTEXITCODE -ne 0) { throw 'tlmgr failed' }
           Remove-Item -Recurse -Force dist-tex/TinyTeX/tlpkg/backups -ErrorAction SilentlyContinue
       # Otherwise TeX does not find its files if the name of the user has an accent, because it is
@@ -95,7 +99,7 @@ jobs:
         run: |
           mkdir tests
           file=$(cargo test --release --locked --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1 | sed 's/\\\\/\//g')
-          cp "$file" tests/
+          cp "$file" .github/loud.sh .github/new-user.sh tests/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tests-windows
@@ -192,6 +196,145 @@ jobs:
           path: tests/*
           if-no-files-found: error
 
+  # For Ubuntu, Debian and Arch, with TeX included as on Windows. An old Ubuntu, because the app runs
+  # on systems that are newer than this one, but not on older ones.
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      TINYTEX_SHA256: 4623bb08cc7f7e591005d057f926d88b037bc8693222eb577140122a5a6058ea
+      RUSTUP_SHA256: 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl desktop-file-utils gcc git libc6-dev libfontconfig1 perl xz-utils
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          curl -sSfL --retry 3 -o rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          echo "$RUSTUP_SHA256 *rustup-init" | sha256sum -c
+          chmod +x rustup-init
+          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1
+          rm rustup-init
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - name: Prepare the TeX that ships with the app
+        run: |
+          curl -sSfL --retry 3 -o tinytex.tar.xz "https://github.com/rstudio/tinytex-releases/releases/download/$TINYTEX_VERSION/TinyTeX-linux-x86_64-$TINYTEX_VERSION.tar.xz"
+          echo "$TINYTEX_SHA256 *tinytex.tar.xz" | sha256sum -c
+          mkdir -p dist-tex/TinyTeX
+          tar -xJf tinytex.tar.xz -C dist-tex/TinyTeX --strip-components=1
+          rm tinytex.tar.xz
+          PATH="$PWD/dist-tex/TinyTeX/bin/x86_64-linux:$PATH"
+          tlmgr update --self
+          # Users can add packages to a TeX that belongs to the system, but not a program like Biber.
+          tlmgr install $TEX_PACKAGES biber
+          if [ -d dist-tex/TinyTeX/tlpkg/backups ]; then rm -r dist-tex/TinyTeX/tlpkg/backups; fi
+      - run: desktop-file-validate packaging/rustytex.desktop
+      - run: TEXBIN="$PWD/dist-tex/TinyTeX/bin/x86_64-linux" bash .github/test.sh
+      - run: cargo build --release --locked
+      - run: cargo install cargo-about@0.9.3 --locked --features cli
+      - run: cargo about generate --locked packaging/about.hbs -o THIRD-PARTY-LICENSES.html
+      - run: bash packaging/linux.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-linux
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+      - *collect-tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tests-linux
+          path: tests/*
+          if-no-files-found: error
+
+  arch:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-linux
+          path: dist
+      - name: Make the package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          repository=$(sed -n 's/^repository = "\(.*\)"$/\1/p' Cargo.toml)
+          useradd -m builder
+          install -d -o builder package
+          mv dist/*-linux-x64-portable.tar.xz package/
+          checksum=$(sha256sum package/*.tar.xz | cut -d ' ' -f 1)
+          sed "s|^pkgver=.*|pkgver=$version|; s|^url=.*|url=$repository|; s|CHECKSUM|$checksum|" packaging/PKGBUILD > package/PKGBUILD
+          echo 'COMPRESSZST=(zstd -c -T0 -19 -)' > ~builder/.makepkg.conf
+          bash .github/loud.sh su builder -c 'cd package && makepkg --nodeps'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-arch
+          path: package/*.pkg.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+
+  # Fresh systems on which somebody installs the package.
+  linux-new-user:
+    needs: [linux, arch]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['ubuntu:22.04', 'ubuntu:latest', 'debian:stable', 'archlinux:latest']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.system }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: packages-*
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tests-linux
+          path: tests
+      - name: Install
+        run: |
+          if [ -e /usr/bin/pacman ]; then
+            pacman -Syu --noconfirm
+            bash tests/loud.sh pacman -U --noconfirm dist/rustytex-*.pkg.tar.zst
+          else
+            apt-get update
+            bash tests/loud.sh apt-get install -y ./dist/rustytex_*.deb
+          fi
+          useradd -m amina
+          cp -r tests /home/amina/
+          chmod +x /home/amina/tests/*
+          chown -R amina /home/amina/tests
+      - name: Compile documents
+        run: bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh documents'
+      - name: Install missing LaTeX packages from the app
+        run: bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh packages'
+      - name: Open the window
+        run: |
+          if [ -e /usr/bin/pacman ]; then
+            pacman -S --noconfirm --needed imagemagick mesa xorg-server-xvfb xorg-xauth
+          else
+            apt-get install -y imagemagick libgl1-mesa-dri xauth xvfb
+          fi
+          bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh window'
+      - name: Uninstall
+        run: |
+          if [ -e /usr/bin/pacman ]; then pacman -R --noconfirm rustytex-bin; else apt-get purge -y rustytex; fi
+          if [ -e /usr/lib/rustytex ] || [ -e /usr/bin/rustytex ]; then echo 'Something was not removed'; exit 1; fi
+
   # A fresh Fedora on which someone installs the package.
   fedora-new-user:
     needs: fedora
@@ -208,19 +351,25 @@ jobs:
           path: tests
       - name: Install
         run: |
-          dnf install -y ./dist/*.rpm
-          rustytex --version
+          bash tests/loud.sh dnf install -y ./dist/*.rpm
           test -x /usr/bin/xelatex || { echo 'TeX was not installed'; exit 1; }
-          chmod +x tests/*
+          useradd -m amina
+          cp -r tests /home/amina/
+          chmod +x tests/* /home/amina/tests/*
+          chown -R amina /home/amina/tests
       - name: Compile documents
-        run: |
-          ./tests/rustytex-* compile::
+        run: bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh documents'
+      # There is no window that asks for the password.
       - name: Install missing LaTeX packages from the app
-        run: ./tests/rustytex-* --ignored installs --nocapture
+        run: cd tests && bash loud.sh ./new-user.sh packages
+      - name: Open the window
+        run: |
+          dnf install -y ImageMagick mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-xauth
+          bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh window'
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, windows-new-user, fedora-new-user]
+    needs: [check, windows-new-user, linux-new-user, fedora-new-user]
     runs-on: ubuntu-latest
     permissions:
       contents: write

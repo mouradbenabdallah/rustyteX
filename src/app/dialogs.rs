@@ -203,7 +203,7 @@ impl App {
         let response = theme::dialog(ctx, "About").show(ctx, |ui| {
             theme::dialog_title(ui, "rustyteX", 380.0);
             ui.label(t!("Version {version}", version = env!("CARGO_PKG_VERSION")));
-            ui.label(t!("An offline LaTeX reader and editor for Windows and Fedora."));
+            ui.label(t!("An offline LaTeX reader and editor for Windows and Linux."));
             ui.hyperlink_to(t!("Project page"), env!("CARGO_PKG_REPOSITORY"));
             ui.add_space(8.0);
             if ui.checkbox(&mut self.cfg.check_updates, t!("Check for updates at startup")).changed() {

@@ -6,8 +6,10 @@ use super::*;
 pub fn no_tex_help() -> &'static str {
     if cfg!(windows) {
         t!("Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live.")
-    } else {
+    } else if packages::has_dnf() {
         t!("Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended")
+    } else {
+        t!("Install the package of rustyteX for your system, which includes TeX, or install TeX Live.")
     }
 }
 

@@ -216,16 +216,28 @@ fn outdated(output: &str) -> Option<&str> {
     (year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())).then_some(year)
 }
 
-/// Installs system packages. Returns false if there is no such package. Fedora asks for the
-/// password in a window of its own.
-fn dnf(names: &[&str]) -> Result<bool, String> {
+/// How Fedora, Ubuntu and Arch install programs.
+fn system() -> Option<&'static [&'static str]> {
+    const KNOWN: [&[&str]; 3] =
+        [&["/usr/bin/dnf", "install", "-y"], &["/usr/bin/apt-get", "install", "-y"], &["/usr/bin/pacman", "-S", "--noconfirm", "--needed"]];
+    KNOWN.into_iter().find(|command| cfg!(target_os = "linux") && Path::new(command[0]).exists())
+}
+
+/// Whether the app can install programs such as Git.
+pub fn has_system() -> bool {
+    system().is_some()
+}
+
+/// Installs packages of the system. Returns false if there is no such package. The system asks for
+/// the password in a window of its own.
+fn install_from_system(names: &[&str]) -> Result<bool, String> {
     let root = quiet_command(Path::new("id")).arg("-u").output().is_ok_and(|o| o.stdout.trim_ascii() == b"0");
-    let command = ["/usr/bin/dnf", "install", "-y"];
+    let command = system().ok_or(t!("Install the package with the program you installed TeX with."))?;
     let args: Vec<&str> = command.iter().chain(names).copied().collect();
     let (success, output) = if root { run(Path::new(args[0]), &args[1..], None)? } else { run(Path::new("pkexec"), &args, None)? };
     if success {
         Ok(true)
-    } else if output.contains("No match for argument") {
+    } else if ["No match for argument", "Unable to locate package", "target not found"].iter().any(|text| output.contains(text)) {
         Ok(false)
     } else if output.contains("Not authorized") || output.contains("dismissed") {
         Err(t!("Nothing was installed, because the password was not entered.").to_owned())
@@ -234,9 +246,9 @@ fn dnf(names: &[&str]) -> Result<bool, String> {
     }
 }
 
-/// Installs Git on Fedora.
 pub fn install_git() -> Result<(), String> {
-    dnf(&["git-core"])?.then_some(()).ok_or_else(|| t!("Fedora has no package for it.").to_owned())
+    let name = if has_dnf() { "git-core" } else { "git" };
+    install_from_system(&[name])?.then_some(()).ok_or_else(|| t!("Your system has no package for it.").to_owned())
 }
 
 /// Whether TeX finds the file.
@@ -254,7 +266,7 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
     match installer(texbin) {
         Some(Installer::Dnf) => {
             let name = if file == BIBER { "/usr/bin/biber".to_owned() } else { format!("tex({file})") };
-            if !dnf(&[&name])? {
+            if !install_from_system(&[&name])? {
                 return Err(unknown());
             }
         }

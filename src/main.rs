@@ -1,4 +1,4 @@
-// rustyteX — native offline LaTeX editor for Fedora Linux and Windows.
+// rustyteX — native offline LaTeX editor for Windows and Linux.
 
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
