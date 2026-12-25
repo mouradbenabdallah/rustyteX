@@ -340,6 +340,23 @@ fn a_document_opens_with_its_pages() {
     let _ = fs::remove_dir_all(base);
 }
 
+/// Documents from other systems often ask for fonts like this.
+#[test]
+fn finds_fonts_of_tex_by_their_names() {
+    let Some(texbin) = find_texbin() else {
+        return;
+    };
+    let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-fonts");
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text =
+        "\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{TeX Gyre Termes}\n\\begin{document}\nHello\n\\end{document}\n";
+    fs::write(&main, text).unwrap();
+    let result = compile_project(&dir, &main, &texbin);
+    assert!(result.ok, "{}", result.log);
+    let _ = fs::remove_dir_all(dir);
+}
+
 /// Windows and other programs delete old files that nobody seems to need, also while the app is open.
 #[test]
 fn works_after_a_cleanup_of_its_files() {

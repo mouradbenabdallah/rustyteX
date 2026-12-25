@@ -133,6 +133,35 @@ pub fn personal_fonts() -> Option<PathBuf> {
     Some(personal_tree()?.with_file_name("texmf-var"))
 }
 
+/// XeTeX finds a font by its name in a list of folders. The list of Linux does not have the fonts that
+/// come with TeX, and the one of TinyTeX for Windows has the folders of the computer on which TinyTeX
+/// was made. This writes a list that is right.
+fn font_list(texbin: &Path) -> Option<PathBuf> {
+    let own = texbin.parent()?.parent()?;
+    let usual = if cfg!(windows) { own.join("texmf-var/fonts/conf/fonts.conf") } else { PathBuf::from("/etc/fonts/fonts.conf") };
+    if cfg!(windows) && !usual.is_file() {
+        return None;
+    }
+    let trees = [own.join("texmf-dist"), "/usr/share/texlive/texmf-dist".into(), "/usr/share/texmf-dist".into()];
+    let fonts = trees.iter().map(|tree| tree.join("fonts")).find(|fonts| fonts.is_dir())?;
+    let personal = personal_tree()?;
+    let name = |path: &Path| Some(path.to_str()?.replace('\\', "/").replace('&', "&amp;").replace('<', "&lt;"));
+    let mut text = format!(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n<include ignore_missing=\"yes\">{}</include>\n",
+        name(&usual)?
+    );
+    for folder in [fonts, personal.join("fonts")].iter().flat_map(|fonts| ["opentype", "truetype"].map(|kind| fonts.join(kind))) {
+        text += &format!("<dir>{}</dir>\n", name(&folder)?);
+    }
+    text += "</fontconfig>\n";
+    let list = personal.with_file_name("fonts.conf");
+    if fs::read(&list).ok().as_deref() != Some(text.as_bytes()) {
+        fs::create_dir_all(list.parent()?).ok()?;
+        crate::store::write(&list, text.as_bytes()).ok()?;
+    }
+    Some(list)
+}
+
 /// A program of the TeX installation, set up to find the others and all packages.
 pub fn tex_command(program: &Path, texbin: &Path) -> Command {
     let mut command = quiet_command(program);
@@ -143,6 +172,9 @@ pub fn tex_command(program: &Path, texbin: &Path) -> Command {
     }
     if let Some(fonts) = personal_fonts().filter(|f| f.join("fonts/map/pdftex/updmap/pdftex.map").is_file()) {
         command.env("TEXMFVAR", fonts.display().to_string().replace('\\', "/"));
+    }
+    if let Some(list) = font_list(texbin).filter(|_| std::env::var_os("FONTCONFIG_FILE").is_none()) {
+        command.env("FONTCONFIG_FILE", list);
     }
     command
 }

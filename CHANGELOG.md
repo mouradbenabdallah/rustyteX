@@ -4,6 +4,7 @@
 
 - The app and the Windows installer also speak French. The app uses the language of the computer; to change it, choose *View > Language*
 - Your own templates: put a folder with a document into the templates folder, which opens with *New project > Add your own*
+- Fonts that come with TeX are found by their names, as in `\setmainfont{TeX Gyre Termes}`
 - Program code in listings and in `\verb` is shown as it is, and no longer causes wrong headings, colors or spelling mistakes
 - The spell checker leaves out mail addresses and file names
 - The search for symbols also knows French names and the names of the groups
