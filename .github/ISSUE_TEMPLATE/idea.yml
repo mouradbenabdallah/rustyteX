@@ -1,0 +1,16 @@
+name: An idea
+description: Something is missing or could be better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: What are you working on, and where does the app get in your way?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: Do you know another program that does it well?

@@ -1,5 +1,15 @@
 # Changelog
 
+## Next version
+
+- The app and the Windows installer also speak French. The app uses the language of the computer; to change it, choose *View > Language*
+- Your own templates: put a folder with a document into the templates folder, which opens with *New project > Add your own*
+- Program code in listings and in `\verb` is shown as it is, and no longer causes wrong headings, colors or spelling mistakes
+- The spell checker leaves out mail addresses and file names
+- The search for symbols also knows French names and the names of the groups
+- Everything fits into a small window, also with a long project name
+- The PDF stays complete when Windows or another program has deleted temporary files of the app
+
 ## 3.0.1
 
 - A damaged picture no longer stops the PDF: every page is shown, with a gray box in place of the picture, and the list of problems names it

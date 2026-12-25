@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/mouradbenabdallah/rustyteX/security/advisories/new
+    about: Please report it here, where only the maintainers can read it.

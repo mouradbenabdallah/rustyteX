@@ -1,0 +1,41 @@
+name: Something does not work
+description: The app shows an error, does the wrong thing, or is slow.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping. In the app, *Help > Report a problem* fills in the version for you.
+        Issues are public, so please leave out everything that others should not see.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: document
+    attributes:
+      label: A small document that shows it
+      description: If it is about compiling, a few lines are enough. The text under "Log" in the app helps too.
+      render: latex
+  - type: input
+    id: version
+    attributes:
+      label: Version of rustyteX
+      description: See *Help > About rustyteX*.
+      placeholder: 3.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+        - Fedora
+        - Another Linux
+    validations:
+      required: true

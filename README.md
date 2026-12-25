@@ -265,6 +265,16 @@ Everything is encrypted between the participants with a key that is part of the 
 only passes it on and stores nothing. The session ends when the person who started it closes the
 project. Deleting or renaming a file is not passed on to the others.
 
+## Privacy
+
+There is no account, no advertising and no tracking, and your documents stay on your computer. The app
+uses the internet only for this:
+
+- When it starts, it asks GitHub for the number of the newest version. To switch that off, clear
+  *Check for updates at startup* under *Help > About rustyteX*.
+- When you click on it: installing a LaTeX package, saving to GitHub, sharing a project, and pages
+  that open in your browser. A report of a problem is only sent if you send it there yourself.
+
 ## Build from source
 
 With [Rust](https://rustup.rs) installed (on Fedora also `gcc`):
@@ -275,24 +285,24 @@ cd rustyteX
 cargo run --release
 ```
 
-`cargo test` runs the tests. Those that need `xelatex` are skipped if it is not installed.
+More about it is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contact
 
 A question, an idea, or something does not work?
 
 [![Discord: bllobbby](https://img.shields.io/badge/Discord-bllobbby-5865f2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/channels/@me)
-[![Open an issue](https://img.shields.io/badge/GitHub-Open_an_issue-c8501e?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/issues/new)
+[![Open an issue](https://img.shields.io/badge/GitHub-Open_an_issue-c8501e?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/issues/new/choose)
 
 On Discord, add **`bllobbby`** as a friend and write to me. In the app, *Help > Report a problem*
 prepares a report that you can read and change before you send it.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `cargo test` before opening a pull request.
-
-To publish a release, update the version in `Cargo.toml` and `CHANGELOG.md`, then push a
-matching tag such as `v2.0.0`. GitHub Actions builds and uploads the packages.
+Everybody is welcome. You can [translate the app](assets/lang/README.md) or
+[add a template](assets/templates/README.md) without writing code.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test the app and which file does what.
+Please report security problems [privately](SECURITY.md).
 
 ## License
 

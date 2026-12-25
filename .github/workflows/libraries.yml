@@ -1,0 +1,22 @@
+# Looks every week if a library has a known security problem. GitHub writes an email if this fails.
+name: Libraries
+
+on:
+  schedule:
+    - cron: '20 5 * * 1'
+  push:
+    paths: [Cargo.lock, .github/workflows/libraries.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit@0.23.0 --locked
+      - run: cargo audit
