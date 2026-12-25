@@ -1,6 +1,7 @@
 // The page before a project is open, the pictures of the templates, and the note about a new version.
 
 use super::*;
+use crate::templates::{self, Template};
 
 impl App {
     /// The first page: start something new or continue a recent project.
@@ -92,52 +93,117 @@ impl App {
 }
 
 /// Pictures of all templates to choose from.
-pub fn template_gallery(ui: &mut egui::Ui, images: &mut HashMap<Template, egui::TextureHandle>, chosen: &mut Template, height: f32) {
-    const COLUMNS: usize = 5;
-    egui::ScrollArea::vertical().id_salt("templates").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-        let gap = 10.0;
-        ui.spacing_mut().item_spacing = vec2(gap, gap);
-        let width = (ui.available_width() - 14.0 - gap * (COLUMNS - 1) as f32) / COLUMNS as f32;
-        let picture = vec2(width, width * 1.18);
-        for row in Template::ALL.chunks(COLUMNS) {
-            ui.horizontal(|ui| {
-                for template in row {
-                    let (rect, response) = ui.allocate_exact_size(picture + vec2(0.0, 24.0), Sense::click());
-                    let selected = chosen == template;
-                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, template.label()));
-                    if response.clicked() {
-                        *chosen = *template;
-                    }
-                    if !ui.is_rect_visible(rect) {
-                        continue;
-                    }
-                    let image = images.entry(*template).or_insert_with(|| {
-                        let decoded = image::load_from_memory(template.preview()).map(|i| i.to_rgba8()).unwrap_or_default();
-                        let size = [decoded.width() as usize, decoded.height() as usize];
-                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &decoded);
-                        ui.ctx().load_texture("template", image, egui::TextureOptions::LINEAR)
-                    });
-                    let v = ui.visuals();
-                    let on = ui.ctx().animate_bool_responsive(response.id.with("on"), selected);
-                    let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
-                    let card = Rect::from_min_size(rect.min, picture);
-                    ui.painter().rect_filled(card, CornerRadius::same(6), v.widgets.hovered.weak_bg_fill);
-                    // The page keeps its shape and is lifted a little under the pointer.
-                    let room = card.shrink(12.0 - 3.0 * hover);
-                    let size = image.resolution_vec2();
-                    let page = Rect::from_center_size(card.center(), size * (room.width() / size.x).min(room.height() / size.y));
-                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    ui.painter().image(image.id(), page, whole, egui::Color32::WHITE);
-                    let border = v.widgets.noninteractive.bg_stroke.color.lerp_to_gamma(ACCENT, on);
-                    let stroke = Stroke::new(1.0 + on, border);
-                    ui.painter().rect_stroke(card, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
-                    let at = pos2(rect.center().x, rect.bottom() - 8.0);
-                    let color = if selected { v.text_color() } else { v.weak_text_color() };
-                    ui.painter().text(at, Align2::CENTER_CENTER, template.label(), FontId::proportional(12.0), color);
-                }
-            });
+pub struct Gallery {
+    templates: Vec<Template>,
+    /// The folder of the chosen one.
+    chosen: String,
+    pictures: HashMap<String, Option<egui::TextureHandle>>,
+    /// When the user's own templates were looked up.
+    looked: Instant,
+}
+
+impl Gallery {
+    pub fn new(chosen: &str) -> Self {
+        Self { templates: templates::all(), chosen: chosen.to_owned(), pictures: HashMap::new(), looked: Instant::now() }
+    }
+
+    pub fn chosen(&self) -> &Template {
+        self.templates.iter().find(|t| t.id == self.chosen).unwrap_or(&self.templates[0])
+    }
+
+    /// Returns why the folder for the user's own templates could not be opened.
+    pub fn show(&mut self, ui: &mut egui::Ui, height: f32) -> Result<(), String> {
+        const COLUMNS: usize = 5;
+        // Somebody may just have put a new one into the folder.
+        if self.looked.elapsed() > Duration::from_secs(1) {
+            *self = Self {
+                templates: templates::all(),
+                looked: Instant::now(),
+                chosen: self.chosen.clone(),
+                pictures: std::mem::take(&mut self.pictures),
+            };
         }
-    });
+        let mut result = Ok(());
+        egui::ScrollArea::vertical().id_salt("templates").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            let gap = 10.0;
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            let width = (ui.available_width() - 14.0 - gap * (COLUMNS - 1) as f32) / COLUMNS as f32;
+            let picture = vec2(width, width * 1.18);
+            // The last place is for adding one.
+            for first in (0..=self.templates.len()).step_by(COLUMNS) {
+                ui.horizontal(|ui| {
+                    for place in first..(first + COLUMNS).min(self.templates.len() + 1) {
+                        let (rect, response) = ui.allocate_exact_size(picture + vec2(0.0, 24.0), Sense::click());
+                        let Some(template) = self.templates.get(place) else {
+                            if add_card(ui, rect, picture, &response) {
+                                result = templates::prepare_own_folder().and_then(|folder| crate::store::show_folder(&folder));
+                            }
+                            continue;
+                        };
+                        let selected = self.chosen == template.id;
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &template.name));
+                        if response.clicked() {
+                            self.chosen.clone_from(&template.id);
+                        }
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        let image = self.pictures.entry(template.id.clone()).or_insert_with(|| load_picture(ui, template));
+                        let on = ui.ctx().animate_bool_responsive(response.id.with("on"), selected);
+                        let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
+                        let v = ui.visuals();
+                        let card = Rect::from_min_size(rect.min, picture);
+                        ui.painter().rect_filled(card, CornerRadius::same(6), v.widgets.hovered.weak_bg_fill);
+                        // The page keeps its shape and is lifted a little under the pointer.
+                        let room = card.shrink(12.0 - 3.0 * hover);
+                        let size = image.as_ref().map_or(vec2(210.0, 297.0), |image| image.resolution_vec2());
+                        let page = Rect::from_center_size(card.center(), size * (room.width() / size.x).min(room.height() / size.y));
+                        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        match image {
+                            Some(image) => ui.painter().image(image.id(), page, whole, egui::Color32::WHITE),
+                            None => ui.painter().rect_filled(page, 0.0, egui::Color32::WHITE),
+                        };
+                        let border = v.widgets.noninteractive.bg_stroke.color.lerp_to_gamma(ACCENT, on);
+                        ui.painter().rect_stroke(card, CornerRadius::same(6), Stroke::new(1.0 + on, border), egui::StrokeKind::Inside);
+                        let color = if selected { v.text_color() } else { v.weak_text_color() };
+                        name_below(ui, rect, &template.name, color);
+                    }
+                });
+            }
+        });
+        result
+    }
+}
+
+/// The name under a card, on one line.
+fn name_below(ui: &egui::Ui, rect: Rect, name: &str, color: egui::Color32) {
+    let mut job = LayoutJob::simple_singleline(name.to_owned(), FontId::proportional(12.0), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let text = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(rect.center().x - text.size().x / 2.0, rect.bottom() - 8.0 - text.size().y / 2.0), text, color);
+}
+
+fn load_picture(ui: &egui::Ui, template: &Template) -> Option<egui::TextureHandle> {
+    let decoded = image::load_from_memory(&template.preview()?).ok()?.to_rgba8();
+    let size = [decoded.width() as usize, decoded.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &decoded);
+    Some(ui.ctx().load_texture("template", image, egui::TextureOptions::LINEAR))
+}
+
+/// The empty card at the end, which opens the folder for the user's own templates.
+fn add_card(ui: &egui::Ui, rect: Rect, picture: egui::Vec2, response: &egui::Response) -> bool {
+    const NAME: &str = "Add your own";
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, NAME));
+    if ui.is_rect_visible(rect) {
+        let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
+        let v = ui.visuals();
+        let color = v.weak_text_color().lerp_to_gamma(v.text_color(), hover);
+        let card = Rect::from_min_size(rect.min, picture);
+        ui.painter().rect_stroke(card, CornerRadius::same(6), v.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        ui.painter().text(card.center(), Align2::CENTER_CENTER, icon::PLUS, icon_font(20.0), color);
+        name_below(ui, rect, NAME, color);
+    }
+    response.clicked()
 }
 
 fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>) {

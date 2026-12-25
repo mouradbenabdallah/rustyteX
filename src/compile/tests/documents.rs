@@ -1,6 +1,7 @@
 // Whole documents: pages, sources, templates and mistakes.
 
 use super::*;
+use crate::templates::Template;
 
 #[test]
 fn compiling_again_reuses_what_latex_wrote() {
@@ -125,8 +126,7 @@ fn saved_preambles_give_the_same_result() {
     let writes = "\\documentclass{article}\n\\newwrite\\o\\immediate\\openout\\o=\\jobname.own\n\\begin{document}\nHi\\immediate\\write\\o{x}\n\\end{document}\n";
     let native = "\\documentclass{article}\n\\usepackage{fontspec}\\setmainfont{lmroman10-regular.otf}\n\\sbox0{x}\n\\begin{document}\nHi\n\\end{document}\n";
     type Document = (String, Vec<(String, String)>, Option<bool>);
-    let mut documents: Vec<Document> =
-        crate::project::Template::ALL.into_iter().map(|t| (t.label().to_owned(), t.files("Title"), None)).collect();
+    let mut documents: Vec<Document> = crate::templates::built_in().iter().map(|t| (t.name.clone(), texts(t, "Title"), None)).collect();
     for (name, text, used) in [("rapport é", report, true), ("color", color, true), ("writes", writes, false), ("native", native, false)] {
         documents.push((
             name.to_owned(),
@@ -202,34 +202,48 @@ fn resolves_bibtex_citations() {
     assert!(!res.log.to_lowercase().contains("undefined"), "{}", res.log);
 }
 
+/// The files of a template that are text.
+fn texts(template: &Template, title: &str) -> Vec<(String, String)> {
+    template
+        .files(title)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(name, bytes)| Some((name, String::from_utf8(bytes.into_owned()).ok()?)))
+        .collect()
+}
+
+/// Compiles a new project from this template.
+fn compile_template(template: &Template, title: &str) -> Option<CompileResult> {
+    let texbin = find_texbin()?;
+    let dir = crate::project::unique_dir(&std::env::temp_dir(), &format!("rustytex-template-{}", template.id));
+    template.create(&dir, title).unwrap();
+    let result = compile_project(&dir, &dir.join("main.tex"), &texbin);
+    let _ = fs::remove_dir_all(dir);
+    Some(result)
+}
+
 #[test]
 fn every_template_compiles() {
-    let threads: Vec<_> = crate::project::Template::ALL
-        .into_iter()
-        .map(|t| {
-            std::thread::spawn(move || {
-                // Set RUSTYTEX_PREVIEWS to a folder to draw the pictures for the template gallery.
-                let previews = std::env::var_os("RUSTYTEX_PREVIEWS").map(PathBuf::from);
-                let title = if previews.is_some() { t.label() } else { "R&D 100% test_1" };
-                let files = t.files(title);
-                let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-                let result = compile_files(t.label(), &refs, "main.tex");
-                if let (Some(folder), Some(pdf)) = (previews, result.as_ref().and_then(|r| r.pdf.clone())) {
-                    let page = crate::pdf::render_page(std::sync::Arc::new(pdf), 0, 280).unwrap();
-                    let [width, height] = page.size.map(|n| n as u32);
-                    let colors: Vec<u8> = page.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-                    let path = folder.join(format!("{t:?}.png"));
-                    image::save_buffer(path, &colors, width, height, image::ExtendedColorType::Rgb8).unwrap();
-                }
-                (t.label(), result)
-            })
-        })
-        .collect();
-    for t in threads {
-        let (label, res) = t.join().unwrap();
-        if let Some(res) = res {
-            assert!(res.ok, "{label}:\n{}", res.log);
-        }
+    let compile = |template: Template| std::thread::spawn(move || (compile_template(&template, "R&D 100% test_1"), template.name));
+    let threads: Vec<_> = crate::templates::built_in().into_iter().map(compile).collect();
+    for thread in threads {
+        let (result, name) = thread.join().unwrap();
+        assert!(result.as_ref().is_none_or(|r| r.ok), "{name}:\n{}", result.unwrap().log);
+    }
+}
+
+/// Makes preview.png for the templates that have none: cargo test --release draws_missing -- --ignored
+#[test]
+#[ignore]
+fn draws_missing_template_pictures() {
+    for template in crate::templates::built_in().into_iter().filter(|t| t.preview().is_none()) {
+        let result = compile_template(&template, &template.name).expect("This needs TeX");
+        let page = crate::pdf::render_page(std::sync::Arc::new(result.pdf.expect(&result.log)), 0, 280).unwrap();
+        let [width, height] = page.size.map(|n| n as u32);
+        let colors: Vec<u8> = page.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/templates").join(&template.id).join("preview.png");
+        image::save_buffer(&path, &colors, width, height, image::ExtendedColorType::Rgb8).unwrap();
+        println!("{}", path.display());
     }
 }
 

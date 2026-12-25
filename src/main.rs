@@ -33,6 +33,7 @@ mod symbols;
 mod sync;
 mod synctex;
 mod table;
+mod templates;
 mod theme;
 mod tools;
 mod update;
@@ -53,9 +54,7 @@ use commands::CommandPalette;
 use compile::{compile_in, find_texbin, tex_version, CompileResult};
 use latex::Heading;
 use pdf::{Document, PageInfo, RenderKey};
-use project::{
-    create_project, ensure_welcome, is_tex, is_text, list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
-};
+use project::{create_project, ensure_welcome, is_tex, is_text, list_tree, load_config, recent_add, save_config, Config, TreeItem};
 use spell::{Language, Speller};
 use synctex::SyncTex;
 use tools::Tool;
@@ -155,10 +154,10 @@ mod tests {
     fn create_project_writes_template() {
         let parent = unique_dir(&std::env::temp_dir(), "rustytex-project-test");
         fs::create_dir_all(&parent).unwrap();
-        let dir = create_project(&parent, "My Thesis", Template::Article).unwrap();
+        let dir = create_project(&parent, "My Thesis", &templates::find("article").unwrap()).unwrap();
         let main = fs::read_to_string(dir.join("main.tex")).unwrap();
         assert!(main.contains("My Thesis"));
-        let err = create_project(&parent, "My Thesis", Template::Article).unwrap_err();
+        let err = create_project(&parent, "My Thesis", &templates::find("article").unwrap()).unwrap_err();
         assert!(err.contains("already exists"));
         let _ = fs::remove_dir_all(&parent);
     }

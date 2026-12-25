@@ -51,7 +51,7 @@ impl App {
                 self.dialog = Dialog::NewProject {
                     name: String::new(),
                     location: ws.display().to_string(),
-                    template: Template::Article,
+                    gallery: view::Gallery::new("article"),
                     error: None,
                     first: true,
                 };

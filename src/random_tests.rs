@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::{format, highlight, latex, math, packages, project, search, spell, synctex, table, visual};
+use crate::{format, highlight, latex, math, packages, project, search, spell, synctex, table, templates, visual};
 
 const PIECES: &[&str] = &[
     "\\begin{itemize}\n",
@@ -112,7 +112,7 @@ impl Random {
     }
 
     pub fn text(&mut self, pieces: usize) -> String {
-        let real = include_str!("../assets/templates/lab.tex");
+        let real = include_str!("../assets/templates/lab-report/main.tex");
         let mut out = String::new();
         for _ in 0..pieces {
             match self.below(12) {
@@ -286,7 +286,7 @@ fn damaged_pdfs_and_pictures_are_refused() {
     }
     let mut files = vec![
         ("pdf".to_owned(), pdf("200", "100", "q 1 0 0 rg 10 10 50 50 re f Q BT (x) Tj ET")),
-        ("png".into(), project::Template::Cv.preview().to_vec()),
+        ("png".into(), templates::find("cv").unwrap().preview().unwrap().into_owned()),
     ];
     // Own files can be tested too: RUSTYTEX_FILES is a folder.
     for entry in std::env::var_os("RUSTYTEX_FILES").into_iter().flat_map(|d| std::fs::read_dir(d).unwrap()).flatten() {

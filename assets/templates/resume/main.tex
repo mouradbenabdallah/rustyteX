@@ -1,0 +1,38 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\titleformat{\section}{\large\bfseries}{}{0em}{}[\titlerule]
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Your Name}\\[4pt]
+email@example.com \textbullet{} +00 000 000 000 \textbullet{} City, Country
+\end{center}
+
+\section*{@TITLE@}
+A short profile describing your experience, interests and goals.
+
+\section*{Experience}
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Job title}, Company \hfill 2024--Present\\
+        Short description of your responsibilities and achievements.
+  \item \textbf{Job title}, Company \hfill 2021--2024\\
+        Short description of your responsibilities and achievements.
+\end{itemize}
+
+\section*{Education}
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Degree}, University \hfill 2018--2021
+\end{itemize}
+
+\section*{Skills}
+LaTeX, Rust, technical writing, data analysis.
+\end{document}

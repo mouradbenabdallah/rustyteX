@@ -154,6 +154,18 @@ pub fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String>
     result.unwrap_or_else(|_| Err("This file is damaged.".into()))
 }
 
+/// Opens a folder in the file manager of the computer.
+pub fn show_folder(folder: &Path) -> Result<(), String> {
+    let program = match std::env::var_os("SystemRoot") {
+        Some(root) if cfg!(windows) => PathBuf::from(root).join("explorer.exe"),
+        _ => PathBuf::from("xdg-open"),
+    };
+    let started = crate::compile::quiet_command(&program).arg(folder).spawn();
+    let mut child = started.map_err(|e| format!("Could not open the folder {}: {}.", folder.display(), reason(&e)))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

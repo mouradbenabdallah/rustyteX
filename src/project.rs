@@ -1,127 +1,11 @@
-// Project files, templates, configuration and ZIP import/export on the local disk.
+// Project files and folders on the disk, and the settings.
 
 use crate::latex::{self, FileInfo};
 use crate::spell::Language;
-use crate::store;
+use crate::templates::{self, Template};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Template {
-    Blank,
-    Article,
-    Report,
-    Thesis,
-    Paper,
-    Slides,
-    LabReport,
-    Homework,
-    Exam,
-    Cv,
-    Resume,
-    Letter,
-    CheatSheet,
-    Book,
-}
-
-impl Template {
-    pub const ALL: [Template; 14] = [
-        Template::Blank,
-        Template::Article,
-        Template::Report,
-        Template::Thesis,
-        Template::Paper,
-        Template::Slides,
-        Template::LabReport,
-        Template::Homework,
-        Template::Exam,
-        Template::Cv,
-        Template::Resume,
-        Template::Letter,
-        Template::CheatSheet,
-        Template::Book,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Template::Blank => "Blank",
-            Template::Article => "Article",
-            Template::Report => "Report",
-            Template::Thesis => "Thesis",
-            Template::Paper => "Two-column paper",
-            Template::Slides => "Slides",
-            Template::LabReport => "Lab report",
-            Template::Homework => "Homework",
-            Template::Exam => "Exam",
-            Template::Cv => "Modern CV",
-            Template::Resume => "Simple resume",
-            Template::Letter => "Letter",
-            Template::CheatSheet => "Cheat sheet",
-            Template::Book => "Book",
-        }
-    }
-
-    /// A small PNG picture of the first page.
-    pub fn preview(self) -> &'static [u8] {
-        macro_rules! preview {
-            ($name:literal) => {
-                include_bytes!(concat!("../assets/templates/previews/", $name, ".png"))
-            };
-        }
-        match self {
-            Template::Blank => preview!("Blank"),
-            Template::Article => preview!("Article"),
-            Template::Report => preview!("Report"),
-            Template::Thesis => preview!("Thesis"),
-            Template::Paper => preview!("Paper"),
-            Template::Slides => preview!("Slides"),
-            Template::LabReport => preview!("LabReport"),
-            Template::Homework => preview!("Homework"),
-            Template::Exam => preview!("Exam"),
-            Template::Cv => preview!("Cv"),
-            Template::Resume => preview!("Resume"),
-            Template::Letter => preview!("Letter"),
-            Template::CheatSheet => preview!("CheatSheet"),
-            Template::Book => preview!("Book"),
-        }
-    }
-
-    pub fn files(self, title: &str) -> Vec<(String, String)> {
-        let title = latex_escape(title);
-        let one = |text: &str| vec![("main.tex".to_owned(), text.replace("@TITLE@", &title))];
-        match self {
-            Template::Thesis => [
-                ("main.tex", include_str!("../assets/templates/thesis/main.tex")),
-                ("chapters/introduction.tex", include_str!("../assets/templates/thesis/chapters/introduction.tex")),
-                ("chapters/background.tex", include_str!("../assets/templates/thesis/chapters/background.tex")),
-                ("chapters/results.tex", include_str!("../assets/templates/thesis/chapters/results.tex")),
-                ("chapters/conclusion.tex", include_str!("../assets/templates/thesis/chapters/conclusion.tex")),
-                ("references.bib", include_str!("../assets/templates/thesis/references.bib")),
-            ]
-            .map(|(name, text)| (name.to_owned(), text.replace("@TITLE@", &title)))
-            .into(),
-            Template::Paper => one(include_str!("../assets/templates/paper.tex")),
-            Template::Slides => one(include_str!("../assets/templates/slides.tex")),
-            Template::LabReport => one(include_str!("../assets/templates/lab.tex")),
-            Template::Exam => one(include_str!("../assets/templates/exam.tex")),
-            Template::CheatSheet => one(include_str!("../assets/templates/cheatsheet.tex")),
-            Template::Cv => one(include_str!("../assets/templates/cv.tex")),
-            Template::Book => one(include_str!("../assets/templates/book.tex")),
-            Template::Report => vec![("main.tex".into(), report_template(&title))],
-            Template::Article => vec![("main.tex".into(), article_template(&title))],
-            Template::Homework => vec![("main.tex".into(), homework_template(&title))],
-            Template::Letter => vec![("main.tex".into(), letter_template(&title))],
-            Template::Resume => vec![("main.tex".into(), resume_template(&title))],
-            Template::Blank => vec![(
-                "main.tex".into(),
-                format!(
-                    "\\documentclass[11pt,a4paper]{{article}}\n\\usepackage[T1]{{fontenc}}\n\\title{{{title}}}\n\\author{{}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\nHello, world!\n\n\\end{{document}}\n"
-                ),
-            )],
-        }
-    }
-}
 
 pub fn latex_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -138,245 +22,6 @@ pub fn latex_escape(s: &str) -> String {
         }
     }
     out
-}
-
-fn report_template(title: &str) -> String {
-    format!(
-        r#"\documentclass[12pt,a4paper]{{report}}
-\usepackage[T1]{{fontenc}}
-\usepackage[utf8]{{inputenc}}
-\usepackage[margin=2.4cm]{{geometry}}
-\usepackage{{times}}
-\usepackage{{microtype}}
-\usepackage{{amsmath,amssymb}}
-\usepackage{{booktabs}}
-\usepackage{{graphicx}}
-\usepackage{{xcolor}}
-\usepackage{{hyperref}}
-\hypersetup{{colorlinks=true,linkcolor=blue,urlcolor=blue}}
-
-\title{{{title}}}
-\author{{Your Name}}
-\date{{\today}}
-
-\begin{{document}}
-\maketitle
-
-\begin{{abstract}}
-This document was created with rustyteX. Edit the source on the left, then press
-\textbf{{Compile}} (or Ctrl+Enter) to rebuild the PDF preview on the right.
-\end{{abstract}}
-
-\tableofcontents
-\listoftables
-
-\chapter{{Introduction}}
-\section{{Overview}}
-Write your text here. Use \verb|\section{{...}}| and \verb|\subsection{{...}}| to structure the document.
-The document is typeset by the XeTeX engine installed on your computer.
-
-\begin{{itemize}}
-  \item Edit any \texttt{{.tex}} file in the project tree on the left.
-  \item Press \textbf{{Compile}} to update the preview.
-  \item Export the PDF or save a project archive from the \textbf{{File}} menu.
-\end{{itemize}}
-
-\section{{Mathematics}}
-Inline math such as $e^{{i\pi}} + 1 = 0$ works, and so do displayed equations:
-\begin{{equation}}
-  \int_{{-\infty}}^{{\infty}} e^{{-x^2}}\,\mathrm{{d}}x = \sqrt{{\pi}}.
-\end{{equation}}
-
-\chapter{{Results}}
-\section{{A table}}
-\begin{{table}}[h]
-  \centering
-  \begin{{tabular}}{{lrr}}
-    \toprule
-    Item & Quantity & Value \\
-    \midrule
-    Alpha & 12 & 3.4 \\
-    Beta  & 7  & 8.1 \\
-    Gamma & 21 & 1.9 \\
-    \bottomrule
-  \end{{tabular}}
-  \caption{{A sample table built with booktabs.}}
-  \label{{tab:sample}}
-\end{{table}}
-
-Table~\ref{{tab:sample}} shows how cross-references are resolved automatically by rerunning XeTeX.
-
-\chapter{{Conclusion}}
-The project lives as plain files in a folder on your computer. Nothing is uploaded anywhere.
-
-\end{{document}}
-"#
-    )
-}
-
-fn article_template(title: &str) -> String {
-    format!(
-        r#"\documentclass[11pt,a4paper]{{article}}
-\usepackage[T1]{{fontenc}}
-\usepackage[utf8]{{inputenc}}
-\usepackage[margin=2.5cm]{{geometry}}
-\usepackage{{amsmath,amssymb,amsthm}}
-\usepackage{{graphicx}}
-\usepackage{{booktabs}}
-\usepackage{{hyperref}}
-\hypersetup{{colorlinks=true,linkcolor=blue,urlcolor=blue}}
-
-\newtheorem{{theorem}}{{Theorem}}
-
-\title{{{title}}}
-\author{{Your Name}}
-\date{{\today}}
-
-\begin{{document}}
-\maketitle
-
-\begin{{abstract}}
-A short abstract for your article. Replace this text with a summary of your work.
-\end{{abstract}}
-
-\section{{Introduction}}
-Start writing here.
-
-\section{{Main result}}
-\begin{{theorem}}
-For every $n \ge 1$, the sum $1 + 2 + \dots + n$ equals $\frac{{n(n+1)}}{{2}}$.
-\end{{theorem}}
-
-\section{{Conclusion}}
-Summarize the contributions of the paper.
-
-\bibliographystyle{{plain}}
-% \bibliography{{references}}
-
-\end{{document}}
-"#
-    )
-}
-
-fn homework_template(title: &str) -> String {
-    format!(
-        r#"\documentclass[11pt,a4paper]{{article}}
-\usepackage[T1]{{fontenc}}
-\usepackage[utf8]{{inputenc}}
-\usepackage[margin=2.2cm]{{geometry}}
-\usepackage{{amsmath,amssymb}}
-\usepackage{{enumitem}}
-\usepackage{{fancyhdr}}
-\pagestyle{{fancy}}
-\fancyhf{{}}
-\fancyhead[L]{{{title}}}
-\fancyhead[R]{{\today}}
-\fancyfoot[C]{{\thepage}}
-
-\title{{{title}}}
-\author{{Your Name}}
-\date{{}}
-
-\begin{{document}}
-\maketitle
-\thispagestyle{{fancy}}
-
-\section*{{Exercise 1}}
-Compute the derivative of $f(x) = x^2 \sin x$.
-
-\section*{{Solution}}
-By the product rule,
-\[
-  f'(x) = 2x \sin x + x^2 \cos x.
-\]
-
-\section*{{Exercise 2}}
-Prove that $\sqrt{{2}}$ is irrational.
-
-\section*{{Solution}}
-Suppose $\sqrt{{2}} = p/q$ with $\gcd(p,q)=1$. Then $p^2 = 2q^2$, so $p$ is even\dots
-
-\end{{document}}
-"#
-    )
-}
-
-fn letter_template(title: &str) -> String {
-    format!(
-        r#"\documentclass[11pt,a4paper]{{article}}
-\usepackage[T1]{{fontenc}}
-\usepackage[utf8]{{inputenc}}
-\usepackage[margin=2.5cm]{{geometry}}
-\pagestyle{{empty}}
-\setlength{{\parindent}}{{0pt}}
-\setlength{{\parskip}}{{1em}}
-
-\begin{{document}}
-\begin{{flushright}}
-Your Name\\
-Your Street\\
-City, Country\\
-\today
-\end{{flushright}}
-
-\vspace{{1cm}}
-Dear Sir or Madam,
-
-\vspace{{0.5cm}}
-I am writing to you regarding {title}.
-
-Please do not hesitate to contact me if you need any further information.
-
-\vspace{{1cm}}
-Yours faithfully,\\[2em]
-Your Name
-\end{{document}}
-"#
-    )
-}
-
-fn resume_template(title: &str) -> String {
-    format!(
-        r#"\documentclass[11pt,a4paper]{{article}}
-\usepackage[T1]{{fontenc}}
-\usepackage[utf8]{{inputenc}}
-\usepackage[margin=1.8cm]{{geometry}}
-\usepackage{{enumitem}}
-\usepackage{{titlesec}}
-\usepackage{{hyperref}}
-\hypersetup{{hidelinks}}
-\pagestyle{{empty}}
-\setlength{{\parindent}}{{0pt}}
-\titleformat{{\section}}{{\large\bfseries}}{{}}{{0em}}{{}}[\titlerule]
-\titlespacing*{{\section}}{{0pt}}{{10pt}}{{4pt}}
-
-\begin{{document}}
-\begin{{center}}
-{{\LARGE\bfseries Your Name}}\\[4pt]
-email@example.com \textbullet{{}} +00 000 000 000 \textbullet{{}} City, Country
-\end{{center}}
-
-\section*{{{title}}}
-A short profile describing your experience, interests and goals.
-
-\section*{{Experience}}
-\begin{{itemize}}[leftmargin=1.2em]
-  \item \textbf{{Job title}}, Company \hfill 2024--Present\\
-        Short description of your responsibilities and achievements.
-  \item \textbf{{Job title}}, Company \hfill 2021--2024\\
-        Short description of your responsibilities and achievements.
-\end{{itemize}}
-
-\section*{{Education}}
-\begin{{itemize}}[leftmargin=1.2em]
-  \item \textbf{{Degree}}, University \hfill 2018--2021
-\end{{itemize}}
-
-\section*{{Skills}}
-LaTeX, Rust, technical writing, data analysis.
-\end{{document}}
-"#
-    )
 }
 
 // ---------- Configuration ----------
@@ -585,21 +230,8 @@ pub fn short_path(path: &Path) -> String {
 /// Creates the example project and returns its folder.
 pub fn ensure_welcome(workspace: &Path) -> Result<PathBuf, String> {
     let dir = unique_dir(workspace, "Welcome");
-    fill(&dir, Template::Report, "Welcome to rustyteX")?;
+    templates::find("report").ok_or("The welcome document is missing.")?.create(&dir, "Welcome to rustyteX")?;
     Ok(dir)
-}
-
-fn fill(dir: &Path, template: Template, title: &str) -> Result<(), String> {
-    let failed = |path: &Path, e: std::io::Error| format!("Could not create {}: {}.", path.display(), store::reason(&e));
-    fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
-    for (rel, content) in template.files(title) {
-        let path = dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
-        }
-        fs::write(&path, content).map_err(|e| failed(&path, e))?;
-    }
-    Ok(())
 }
 
 pub fn unique_dir(parent: &Path, name: &str) -> PathBuf {
@@ -650,13 +282,13 @@ pub fn is_device(name: &str) -> bool {
     numbered || ["con", "prn", "aux", "nul"].contains(&stem.as_str())
 }
 
-pub fn create_project(parent: &Path, name: &str, template: Template) -> Result<PathBuf, String> {
+pub fn create_project(parent: &Path, name: &str, template: &Template) -> Result<PathBuf, String> {
     let name = sanitize_project_name(name)?;
     let dir = parent.join(&name);
     if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false) {
         return Err(format!("Folder already exists and is not empty: {}", dir.display()));
     }
-    fill(&dir, template, &name)?;
+    template.create(&dir, &name)?;
     Ok(dir)
 }
 
@@ -850,19 +482,6 @@ pub fn recent_add(recent: &mut Vec<PathBuf>, path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn templates_are_non_empty_latex() {
-        for t in Template::ALL {
-            let files = t.files("My Project");
-            assert_eq!(files[0].0, "main.tex");
-            let src = &files[0].1;
-            assert!(files.iter().all(|(_, text)| !text.contains("@TITLE@")));
-            assert!(src.contains("\\documentclass"));
-            assert!(src.contains("\\begin{document}"));
-            assert!(src.contains("\\end{document}"));
-        }
-    }
 
     #[test]
     fn a_chapter_leads_to_its_document() {

@@ -1066,7 +1066,7 @@ mod tests {
             }
         }
         // Cut a real document at every position.
-        let text = include_str!("../assets/templates/lab.tex");
+        let text = include_str!("../assets/templates/lab-report/main.tex");
         for end in (0..text.len()).filter(|c| text.is_char_boundary(*c)) {
             seen(&text[..end], Some(end));
         }

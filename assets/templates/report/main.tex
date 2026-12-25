@@ -1,0 +1,68 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+
+\title{@TITLE@}
+\author{Your Name}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document was created with rustyteX. Edit the source on the left, then press
+\textbf{Compile} (or Ctrl+Enter) to rebuild the PDF preview on the right.
+\end{abstract}
+
+\tableofcontents
+\listoftables
+
+\chapter{Introduction}
+\section{Overview}
+Write your text here. Use \verb|\section{...}| and \verb|\subsection{...}| to structure the document.
+The document is typeset by the XeTeX engine installed on your computer.
+
+\begin{itemize}
+  \item Edit any \texttt{.tex} file in the project tree on the left.
+  \item Press \textbf{Compile} to update the preview.
+  \item Export the PDF or save a project archive from the \textbf{File} menu.
+\end{itemize}
+
+\section{Mathematics}
+Inline math such as $e^{i\pi} + 1 = 0$ works, and so do displayed equations:
+\begin{equation}
+  \int_{-\infty}^{\infty} e^{-x^2}\,\mathrm{d}x = \sqrt{\pi}.
+\end{equation}
+
+\chapter{Results}
+\section{A table}
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Item & Quantity & Value \\
+    \midrule
+    Alpha & 12 & 3.4 \\
+    Beta  & 7  & 8.1 \\
+    Gamma & 21 & 1.9 \\
+    \bottomrule
+  \end{tabular}
+  \caption{A sample table built with booktabs.}
+  \label{tab:sample}
+\end{table}
+
+Table~\ref{tab:sample} shows how cross-references are resolved automatically by rerunning XeTeX.
+
+\chapter{Conclusion}
+The project lives as plain files in a folder on your computer. Nothing is uploaded anywhere.
+
+\end{document}

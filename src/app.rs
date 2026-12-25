@@ -130,8 +130,6 @@ pub struct App {
     pub small_pictures: visual::Images,
     /// Shared with the thread that compiles.
     pub build: Arc<std::sync::Mutex<compile::BuildFolder>>,
-    /// Previews in the template gallery.
-    pub template_images: HashMap<Template, egui::TextureHandle>,
     pub sync: Option<SyncTex>,
     /// The folder in the project that names in `sync` start from, and the one of the running compilation.
     pub sync_folder: String,
@@ -219,7 +217,6 @@ impl App {
             build: Arc::new(std::sync::Mutex::new(
                 if cfg!(test) { None } else { kept::start() }.map_or_else(compile::BuildFolder::new, compile::BuildFolder::lasting),
             )),
-            template_images: HashMap::new(),
             sync: None,
             sync_folder: String::new(),
             compiling_in: String::new(),

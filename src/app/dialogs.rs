@@ -7,7 +7,7 @@ pub enum Dialog {
     NewProject {
         name: String,
         location: String,
-        template: Template,
+        gallery: view::Gallery,
         error: Option<String>,
         first: bool,
     },
@@ -76,13 +76,15 @@ impl App {
                     self.dialog = Dialog::ReplaceAll;
                 }
             }
-            Dialog::NewProject { name, location, template, error, first } => {
+            Dialog::NewProject { name, location, gallery, error, first } => {
                 let mut keep = true;
                 let mut create = false;
                 theme::dialog(ctx, "New project").show(ctx, |ui| {
                     let screen = ctx.content_rect().size();
                     theme::dialog_title(ui, "New project", (screen.x - 80.0).min(700.0));
-                    view::template_gallery(ui, &mut self.template_images, template, (screen.y - 380.0).clamp(150.0, 380.0));
+                    if let Err(e) = gallery.show(ui, (screen.y - 380.0).clamp(150.0, 380.0)) {
+                        *error = Some(e);
+                    }
                     ui.add_space(10.0);
                     let label = ui.label(RichText::new("Project name").weak()).id;
                     let resp =
@@ -119,7 +121,7 @@ impl App {
                 });
                 if create {
                     let parent = PathBuf::from(location.trim());
-                    match create_project(&parent, name, *template) {
+                    match create_project(&parent, name, gallery.chosen()) {
                         Ok(dir) => {
                             keep = false;
                             self.open_project(dir, ctx, true);
