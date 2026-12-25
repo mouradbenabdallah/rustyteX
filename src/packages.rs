@@ -11,8 +11,13 @@ use crate::compile::{personal_fonts, personal_tree, quiet_command, tex_command};
 const TIMEOUT: Duration = Duration::from_secs(900);
 /// Packages for older versions of TeX Live, which the normal servers stop offering every spring.
 const ARCHIVE: &str = "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive";
-/// Sends each download to a server nearby, for when the usual one does not answer.
-const MIRROR: &str = "https://mirror.ctan.org/systems/texlive/tlnet";
+/// Tried one after the other when the usual server does not answer. The first one chooses a server
+/// nearby, which can be that same one, so the others are fixed.
+const MIRRORS: [&str; 3] = [
+    "https://mirror.ctan.org/systems/texlive/tlnet",
+    "https://ftp.fau.de/ctan/systems/texlive/tlnet",
+    "https://mirrors.mit.edu/CTAN/systems/texlive/tlnet",
+];
 
 /// Stands for the program that `biblatex` needs, which is not a file that TeX reads.
 const BIBER: &str = "biber";
@@ -181,16 +186,24 @@ impl Tlmgr<'_> {
         run(self.program, &all, Some(self.texbin))
     }
 
+    /// A server that was not tried yet, if the one before did not answer.
+    fn other_server(&self, success: bool, output: &str) -> Option<&'static str> {
+        let unreachable = !success && output.contains("could not get texlive.tlpdb");
+        let fixed = self.options.iter().any(|o| o.starts_with(ARCHIVE));
+        MIRRORS.into_iter().find(|m| unreachable && !fixed && !self.options.iter().any(|o| o == m))
+    }
+
     /// Runs tlmgr and repairs what commonly keeps it from working.
     fn run(&mut self, args: &[&str]) -> Result<String, String> {
         let mut updated = false;
-        for _ in 0..5 {
+        for _ in 0..7 {
             let (success, output) = self.once(args)?;
             let archive = self.options.iter().any(|o| o.starts_with(ARCHIVE));
             if let Some(year) = outdated(&output).filter(|_| !archive) {
                 self.options.extend(["--repository".to_owned(), format!("{ARCHIVE}/{year}/tlnet-final")]);
-            } else if !success && output.contains("could not get texlive.tlpdb") && !self.options.iter().any(|o| o == "--repository") {
-                self.options.extend(["--repository".to_owned(), MIRROR.to_owned()]);
+            } else if let Some(mirror) = self.other_server(success, &output) {
+                // The last one counts.
+                self.options.extend(["--repository".to_owned(), mirror.to_owned()]);
             } else if output.contains("tlmgr itself needs to be updated") && !updated {
                 updated = true;
                 self.once(&["update", "--self"])?;
@@ -359,6 +372,19 @@ mod tests {
 
     /// Changes the TeX installation and needs the internet, so it only runs when asked for:
     /// `cargo test -- --ignored installs`
+    #[test]
+    fn tries_other_servers() {
+        let mut tlmgr = Tlmgr { program: Path::new("tlmgr"), texbin: Path::new(""), options: Vec::new() };
+        let output = "TLPDB::from_file could not get texlive.tlpdb from: https://example.org";
+        assert_eq!(tlmgr.other_server(true, output), None);
+        assert_eq!(tlmgr.other_server(false, "No space left"), None);
+        for mirror in MIRRORS {
+            assert_eq!(tlmgr.other_server(false, output), Some(mirror));
+            tlmgr.options.extend(["--repository".to_owned(), mirror.to_owned()]);
+        }
+        assert_eq!(tlmgr.other_server(false, output), None);
+    }
+
     #[test]
     #[ignore]
     fn installs_what_a_document_needs() {
