@@ -24,10 +24,10 @@ impl Language {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Match the document",
-            Self::English => "English",
-            Self::French => "French",
-            Self::Off => "Off",
+            Self::Auto => t!("Match the document"),
+            Self::English => t!("English"),
+            Self::French => t!("French"),
+            Self::Off => t!("Off"),
         }
     }
 

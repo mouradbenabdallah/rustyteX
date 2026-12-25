@@ -10,7 +10,7 @@ mod writing;
 use super::*;
 use crate::preview::GLIDE_TIME;
 use eframe::egui::{Event, Key, Modifiers, Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::time::Instant;
 

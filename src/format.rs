@@ -29,12 +29,12 @@ impl Edit {
 }
 
 pub const HEADINGS: [(&str, &str); 6] = [
-    ("Normal text", ""),
-    ("Chapter", "chapter"),
-    ("Section", "section"),
-    ("Subsection", "subsection"),
-    ("Subsubsection", "subsubsection"),
-    ("Paragraph", "paragraph"),
+    (later!("Normal text"), ""),
+    (later!("Chapter"), "chapter"),
+    (later!("Section"), "section"),
+    (later!("Subsection"), "subsection"),
+    (later!("Subsubsection"), "subsubsection"),
+    (later!("Paragraph"), "paragraph"),
 ];
 
 fn line_at(text: &str, position: usize) -> Range<usize> {
@@ -185,7 +185,7 @@ pub fn link(text: &str, selection: Range<usize>) -> Edit {
     if inner.starts_with("http") {
         return Edit::marked(selection.clone(), &format!("\\href{{{inner}}}{{\u{1}link text\u{1}}}"));
     }
-    let shown = if inner.is_empty() { "link text" } else { inner };
+    let shown = if inner.is_empty() { t!("link text") } else { inner };
     Edit::marked(selection.clone(), &format!("\\href{{\u{1}https://\u{1}}}{{{shown}}}"))
 }
 

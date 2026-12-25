@@ -47,12 +47,32 @@ pub fn replace_all(text: &str, query: &str, with: &str, match_case: bool) -> (St
     (out, matches.len())
 }
 
+/// The small letter without its accent, because not everybody types them in a search field.
+fn plain(c: char) -> char {
+    match c {
+        'à' | 'â' | 'ä' | 'á' | 'ã' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' | 'í' => 'i',
+        'ô' | 'ö' | 'ó' | 'õ' => 'o',
+        'ù' | 'û' | 'ü' | 'ú' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        '’' => '\'',
+        _ => c,
+    }
+}
+
+/// The text in small letters without accents, for comparing.
+pub fn folded(text: &str) -> String {
+    text.to_lowercase().chars().map(plain).collect()
+}
+
 /// How well `query` matches `text` when its letters may be spread out. Lower is better.
 pub fn fuzzy(text: &str, query: &str) -> Option<usize> {
-    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().map(plain).collect();
     let mut score = 0;
     let mut at = 0;
-    for q in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
+    for q in query.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(plain) {
         let step = text[at..].iter().position(|c| *c == q)?;
         // Skipping letters costs little at the start of a word and more inside one.
         let word_start = at + step == 0 || !text[at + step - 1].is_alphanumeric();
@@ -93,5 +113,6 @@ mod tests {
         assert!(fuzzy("Export PDF", "ep").unwrap() < fuzzy("Open preferences", "ep").unwrap());
         assert!(fuzzy("Export PDF", "xyz").is_none());
         assert!(fuzzy("main.tex", "").is_some());
+        assert!(fuzzy("Afficher l’aperçu", "l'apercu").is_some() && fuzzy("Resume", "résumé").is_some());
     }
 }

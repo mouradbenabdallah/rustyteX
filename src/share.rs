@@ -95,10 +95,12 @@ fn stays_inside(root: &Path, path: &Path) -> bool {
 fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     let path = root.join(rel);
     if !safe_path(rel) || !stays_inside(root, &path) {
-        return Err(format!("{rel} was not saved, because it is outside the project."));
+        return Err(t!("{name} was not saved, because it is outside the project.", name = rel));
     }
     let folder = path.parent().unwrap_or(root);
-    fs::create_dir_all(folder).and_then(|_| store::write(&path, bytes)).map_err(|e| format!("Could not save {rel}: {}.", store::reason(&e)))
+    fs::create_dir_all(folder)
+        .and_then(|_| store::write(&path, bytes))
+        .map_err(|e| t!("Could not save {name}: {reason}.", name = rel, reason = store::reason(&e)))
 }
 
 impl App {
@@ -148,34 +150,34 @@ impl App {
         let mut copy = None;
         let (mut start, mut join) = (false, false);
         let response = theme::dialog(ctx, "Share").show(ctx, |ui| {
-            theme::dialog_title(ui, "Work together", 460.0);
+            theme::dialog_title(ui, t!("Work together"), 460.0);
             if let Some(share) = &self.share {
                 if share.session.hosting {
                     let invitation = share.session.invitation.to_string();
-                    ui.label("Send this invitation to the people who should join. Whoever has it can read and change this project.");
+                    ui.label(t!("Send this invitation to the people who should join. Whoever has it can read and change this project."));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let mut shown = invitation.as_str();
                         let edit = egui::TextEdit::singleline(&mut shown).desired_width(ui.available_width() - 90.0);
                         ui.add(edit.font(egui::TextStyle::Monospace));
-                        if ui.button("Copy").clicked() {
+                        if ui.button(t!("Copy")).clicked() {
                             copy = Some(invitation.clone());
                         }
                     });
                     ui.add_space(6.0);
                     let reach = if share.session.invitation.room.is_some() {
-                        "They can join from anywhere."
+                        t!("They can join from anywhere.")
                     } else {
-                        "They can join from the same network, such as your home or university. The firewall may ask you to allow it."
+                        t!("They can join from the same network, such as your home or university. The firewall may ask you to allow it.")
                     };
                     ui.label(RichText::new(reach).color(p.muted));
                 } else {
-                    ui.label("You are working in a shared project. Your copy stays on this computer when you leave.");
+                    ui.label(t!("You are working in a shared project. Your copy stays on this computer when you leave."));
                 }
                 ui.add_space(12.0);
                 ui.label(semibold(match share.people.len() {
-                    0 => "Nobody else is here yet".to_owned(),
-                    n => format!("{} {}", n + 1, "people"),
+                    0 => t!("Nobody else is here yet").to_owned(),
+                    n => t!("{count} people", count = n + 1),
                 }));
                 for person in share.people.values() {
                     ui.horizontal(|ui| {
@@ -191,33 +193,37 @@ impl App {
                     ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY)).labelled_by(name);
                     ui.add_space(8.0);
                 };
-                field(ui, "Your name, shown to the others", "", &mut form.name);
+                field(ui, t!("Your name, shown to the others"), "", &mut form.name);
                 let named = !form.name.trim().is_empty();
                 if self.project.is_some() {
                     ui.add_space(6.0);
-                    ui.label(semibold("Share this project"));
+                    ui.label(semibold(t!("Share this project")));
                     let (count, size) = *form.contents.get_or_insert_with(|| self.shareable_size());
                     let folder = self.project.as_ref().map(|p| project::short_path(&p.root)).unwrap_or_default();
-                    let what =
-                        format!("Everyone who joins gets the {count} documents and pictures in {folder} ({:.1} MB).", size as f64 / 1e6);
+                    let what = t!(
+                        "Everyone who joins gets the documents and pictures in {folder} ({files}, {size} MB).",
+                        folder,
+                        files = tn!("{count} file", "{count} files", count),
+                        size = lang::decimal((size as f64 / 1e6).max(0.1), 1)
+                    );
                     ui.label(RichText::new(what).color(p.muted));
                     ui.add_space(4.0);
-                    ui.checkbox(&mut form.use_relay, "Let people outside my network join, through a relay");
+                    ui.checkbox(&mut form.use_relay, t!("Let people outside my network join, through a relay"));
                     if form.use_relay {
-                        field(ui, "Address of the relay", "example.com", &mut form.relay);
-                        let relay = "To run one, start rustytex --relay on any server. It only passes on encrypted data.";
+                        field(ui, t!("Address of the relay"), "example.com", &mut form.relay);
+                        let relay = t!("To run one, start rustytex --relay on any server. It only passes on encrypted data.");
                         ui.label(RichText::new(relay).color(p.muted));
                     }
                     ui.add_space(4.0);
-                    start = primary_button(ui, idle && named, "Start sharing").clicked();
+                    start = primary_button(ui, idle && named, t!("Start sharing")).clicked();
                     ui.add_space(14.0);
                     ui.separator();
                     ui.add_space(8.0);
                 }
-                ui.label(semibold("Join someone else's project"));
+                ui.label(semibold(t!("Join someone else's project")));
                 ui.add_space(4.0);
-                field(ui, "Invitation", "192.168.1.5:47600#…", &mut form.invitation);
-                join = ui.add_enabled(idle && named, egui::Button::new("Join")).clicked();
+                field(ui, t!("Invitation"), "192.168.1.5:47600#…", &mut form.invitation);
+                join = ui.add_enabled(idle && named, egui::Button::new(t!("Join"))).clicked();
             }
             if let Some(error) = &form.error {
                 ui.add_space(10.0);
@@ -225,24 +231,24 @@ impl App {
             }
             ui.add_space(14.0);
             theme::dialog_buttons(ui, |ui| {
-                close = ui.button("Close").clicked();
+                close = ui.button(t!("Close")).clicked();
                 if let Some(share) = &self.share {
-                    leave = ui.button(if share.session.hosting { "Stop sharing" } else { "Leave" }).clicked();
+                    leave = ui.button(if share.session.hosting { t!("Stop sharing") } else { t!("Leave") }).clicked();
                 }
                 if form.working.is_some() {
-                    ui.label(RichText::new("Connecting…").color(p.muted));
+                    ui.label(RichText::new(t!("Connecting…")).color(p.muted));
                     ui.add(egui::Spinner::new().size(14.0));
                 }
             });
         });
         if let Some(text) = copy {
             ctx.copy_text(text);
-            self.toast("Invitation copied", false);
+            self.toast(t!("Invitation copied"), false);
         }
         if leave {
             self.write_shared();
             self.share = None;
-            self.toast("You left the shared project", false);
+            self.toast(t!("You left the shared project"), false);
             return false;
         }
         if start || join {
@@ -266,13 +272,13 @@ impl App {
                 return;
             }
             if form.use_relay && self.cfg.relay.is_empty() {
-                form.error = Some("Enter the address of the relay.".into());
+                form.error = Some(t!("Enter the address of the relay.").into());
                 return;
             }
             let (count, size) = self.shareable_size();
             if count > collab::MOST_FILES || size > collab::LARGEST_PROJECT {
                 form.error =
-                    Some("This folder has too many or too large files to share. Move the project into a folder of its own.".into());
+                    Some(t!("This folder has too many or too large files to share. Move the project into a folder of its own.").into());
                 return;
             }
             let project = self.project.as_ref().map(ProjectState::name).unwrap_or_default();
@@ -280,13 +286,13 @@ impl App {
             let files = self.shareable_files();
             std::thread::spawn(move || {
                 let session = collab::host(&project, &name, files.clone(), relay.as_deref(), wake);
-                let what = relay.map_or("Could not start sharing".to_owned(), |relay| format!("Could not use the relay {relay}"));
+                let what = relay.map_or(t!("Could not start sharing").to_owned(), |relay| t!("Could not use the relay {relay}", relay));
                 let _ = tx.send(session.map(|s| (s, files)).map_err(|e| format!("{what}: {}.", store::reason(&e))));
                 ctx.request_repaint();
             });
         } else {
             let Some(invitation) = Invitation::parse(&form.invitation) else {
-                form.error = Some("This is not a complete invitation. Copy it again from the message you got.".into());
+                form.error = Some(t!("This is not a complete invitation. Copy it again from the message you got.").into());
                 return;
             };
             std::thread::spawn(move || {
@@ -352,7 +358,7 @@ impl App {
         if !arriving && self.project.as_ref().is_none_or(|p| p.root != share.root) {
             self.write_shared();
             self.share = None;
-            self.toast("You left the shared project", false);
+            self.toast(t!("You left the shared project"), false);
             return;
         }
         self.send_typing();
@@ -371,7 +377,7 @@ impl App {
                     if let Err(e) = self.receive(ctx, message) {
                         self.write_shared();
                         self.share = None;
-                        self.toast(format!("The session ended. {e}"), true);
+                        self.toast(t!("The session ended. {reason}", reason = e), true);
                         return;
                     }
                 }
@@ -379,7 +385,7 @@ impl App {
                 Err(TryRecvError::Disconnected) => {
                     self.write_shared();
                     self.share = None;
-                    self.toast("The session has ended. You keep a copy of the project.", false);
+                    self.toast(t!("The session has ended. You keep a copy of the project."), false);
                     return;
                 }
             }
@@ -498,15 +504,15 @@ impl App {
         match message {
             Message::Welcome { project, files, .. } => {
                 if files > collab::MOST_FILES as u64 || !share.session.hosting && !share.root.as_os_str().is_empty() {
-                    return Err("It sent something that is not allowed.".into());
+                    return Err(t!("It sent something that is not allowed.").into());
                 }
                 share.missing = files;
                 if !share.session.hosting {
-                    let name = project::sanitize_project_name(&project).unwrap_or_else(|_| "Project".into());
+                    let name = project::sanitize_project_name(&project).unwrap_or_else(|_| t!("Project").into());
                     let parent = if cfg!(test) { std::env::temp_dir() } else { project::default_workspace() };
-                    share.root = project::unique_dir(&parent, &format!("{name} (shared)"));
+                    share.root = project::unique_dir(&parent, &t!("{name} (shared)", name));
                     fs::create_dir_all(&share.root)
-                        .map_err(|e| format!("Could not create a folder for the project: {}.", store::reason(&e)))?;
+                        .map_err(|e| t!("Could not create a folder for the project: {reason}.", reason = store::reason(&e)))?;
                     if files == 0 {
                         self.open_shared(ctx);
                     }
@@ -527,10 +533,10 @@ impl App {
                 }
             }
             Message::Edit { path, op, .. } => {
-                let doc = share.docs.get_mut(&path).ok_or("A file is missing.")?;
+                let doc = share.docs.get_mut(&path).ok_or(t!("A file is missing."))?;
                 let op = doc.receive(op)?;
                 if doc.text.len() > collab::LARGEST_FILE {
-                    return Err("A file became too large.".into());
+                    return Err(t!("A file became too large.").into());
                 }
                 self.show_change(ctx, &path, &op);
             }
@@ -558,15 +564,15 @@ impl App {
                 person.range = limit(from)..limit(to).max(limit(from));
                 person.since = Instant::now();
                 if new && share.missing == 0 {
-                    self.toast(format!("{name} is here"), false);
+                    self.toast(t!("{name} is here", name), false);
                 }
             }
             Message::Left { id } => {
                 if let Some(person) = share.people.remove(&id) {
-                    self.toast(format!("{} left", person.name), false);
+                    self.toast(t!("{name} left", name = person.name), false);
                 }
             }
-            Message::Refused { reason } => return Err(reason),
+            Message::Refused { reason } => return Err(lang::name(&reason).to_owned()),
             Message::Hello { .. } | Message::Pulse => {}
         }
         Ok(())
@@ -578,7 +584,7 @@ impl App {
         };
         self.dialog = Dialog::None;
         if self.open_project(root, ctx, true) {
-            self.toast("You joined the shared project", false);
+            self.toast(t!("You joined the shared project"), false);
         }
     }
 
@@ -587,16 +593,16 @@ impl App {
             return Ok(());
         };
         if !safe_path(&path) {
-            return Err("It sent a file that is not allowed.".into());
+            return Err(t!("It sent a file that is not allowed.").into());
         }
         if share.root.as_os_str().is_empty() {
-            return Err("It sent something that is not allowed.".into());
+            return Err(t!("It sent something that is not allowed.").into());
         }
         let others = share.pictures.iter().filter(|(p, _)| **p != path);
         let size: u64 = others.clone().filter_map(|(_, stamp)| Some(stamp.as_ref()?.0)).sum();
         if bytes.len() > collab::LARGEST_FILE || others.count() >= collab::MOST_FILES || size + bytes.len() as u64 > collab::LARGEST_PROJECT
         {
-            return Err("The project became too large.".into());
+            return Err(t!("The project became too large.").into());
         }
         let mut renamed = None;
         let (stem, extension) = path.rsplit_once('.').unwrap_or((&path, "tex"));
@@ -604,11 +610,12 @@ impl App {
         let file = share.root.join(&path);
         if !share.docs.contains_key(&path) && !share.pictures.contains_key(&path) && stays_inside(&share.root, &file) && file.is_file() {
             // A file that is not shared, because of its size or encoding, must not be lost.
-            fs::rename(&file, share.root.join(&other_name)).map_err(|e| format!("Could not keep your {path}: {}.", store::reason(&e)))?;
+            fs::rename(&file, share.root.join(&other_name))
+                .map_err(|e| t!("Could not keep your {path}: {reason}.", path, reason = store::reason(&e)))?;
             renamed = Some(other_name.clone());
         }
         if is_text(&path) {
-            let text = String::from_utf8(bytes.clone()).map_err(|_| "It sent a damaged file.")?;
+            let text = String::from_utf8(bytes.clone()).map_err(|_| t!("It sent a damaged file."))?;
             if let Some(mine) = share.docs.get(&path).filter(|d| d.text != text) {
                 // Someone else made a file with this name first. Keep this one under another name.
                 write_file(&share.root, &other_name, mine.text.as_bytes())?;
@@ -639,7 +646,7 @@ impl App {
             self.recompile = self.cfg.live_preview;
         }
         if let Some(name) = renamed {
-            self.toast(format!("Someone else made {path} first. Your version is now {name}."), false);
+            self.toast(t!("Someone else made {path} first. Your version is now {name}.", path, name), false);
         }
         Ok(())
     }
@@ -700,7 +707,7 @@ impl App {
 
     /// The people in the session, shown in the top bar. Returns whether the button was clicked.
     pub fn people_button(&self, ui: &mut egui::Ui) -> bool {
-        let mut clicked = theme::icon_button(ui, icon::PEOPLE, "Work together", true).clicked();
+        let mut clicked = theme::icon_button(ui, icon::PEOPLE, t!("Work together"), true).clicked();
         if let Some(share) = &self.share {
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;

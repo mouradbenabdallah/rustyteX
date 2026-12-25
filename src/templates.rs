@@ -20,12 +20,8 @@ const PREVIEW: &str = "preview.png";
 /// Nobody wants a copy of the whole disk because of a wrong folder.
 const MOST_FILES: usize = 500;
 
-const HELP: &str = "Every folder in here is a template of your own.\r\n\r\n\
-    1. Make a folder, for example \"My university\".\r\n\
-    2. Put a document into it: main.tex, the chapters, the logo and so on.\r\n\
-    3. Write @TITLE@ where the name of the project belongs.\r\n\
-    4. If you like, add a picture of the first page with the name preview.png.\r\n\r\n\
-    The template is then under File > New project in rustyteX.\r\n";
+/// Names of files and what is in them.
+pub type Contents = Vec<(String, Cow<'static, [u8]>)>;
 
 #[derive(Clone)]
 pub struct Template {
@@ -80,14 +76,29 @@ fn own_folder() -> Option<PathBuf> {
     Some(project::config_path()?.with_file_name("templates"))
 }
 
+fn help() -> String {
+    let lines = [
+        t!("Every folder in here is a template of your own."),
+        "",
+        t!("1. Make a folder, for example “My university”."),
+        t!("2. Put a document into it: main.tex, the chapters, the logo and so on."),
+        t!("3. Write @TITLE@ where the name of the project belongs."),
+        t!("4. If you like, add a picture of the first page with the name preview.png."),
+        "",
+        t!("The template is then under File > New project in rustyteX."),
+        "",
+    ];
+    lines.join("\r\n")
+}
+
 /// The folder for the user's own templates, with a note that says what to do there.
 pub fn prepare_own_folder() -> Result<PathBuf, String> {
-    let folder = own_folder().ok_or("There is no place for your own templates.")?;
-    let failed = |e| format!("Could not create the folder {}: {}.", folder.display(), reason(&e));
+    let folder = own_folder().ok_or(t!("There is no place for your own templates."))?;
+    let failed = |e| t!("Could not create the folder {folder}: {reason}.", folder = folder.display(), reason = reason(&e));
     fs::create_dir_all(&folder).map_err(failed)?;
     let note = folder.join("README.txt");
     if !note.exists() {
-        fs::write(note, HELP).map_err(failed)?;
+        fs::write(note, help()).map_err(failed)?;
     }
     Ok(folder)
 }
@@ -133,7 +144,7 @@ impl Template {
 
     /// Copies the files into the folder of a new project.
     pub fn create(&self, folder: &Path, title: &str) -> Result<(), String> {
-        let failed = |path: &Path, e: std::io::Error| format!("Could not create {}: {}.", path.display(), reason(&e));
+        let failed = |path: &Path, e: std::io::Error| t!("Could not create {path}: {reason}.", path = path.display(), reason = reason(&e));
         fs::create_dir_all(folder).map_err(|e| failed(folder, e))?;
         for (name, bytes) in self.files(title)? {
             let path = folder.join(name);
@@ -146,10 +157,12 @@ impl Template {
     }
 
     /// The files of a project with this title.
-    pub fn files(&self, title: &str) -> Result<Vec<(String, Cow<'static, [u8]>)>, String> {
+    pub fn files(&self, title: &str) -> Result<Contents, String> {
         let title = latex_escape(title);
         let file = |name: String| {
-            let bytes = self.read(&name).ok_or_else(|| format!("The file {name} of the template {} cannot be read.", self.name))?;
+            let bytes = self
+                .read(&name)
+                .ok_or_else(|| t!("The file {name} of the template {template} cannot be read.", name, template = self.name))?;
             let filled = match std::str::from_utf8(&bytes) {
                 Ok(text) if project::is_text(&name) && text.contains("@TITLE@") => Some(text.replace("@TITLE@", &title)),
                 _ => None,

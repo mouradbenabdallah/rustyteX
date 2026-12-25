@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 
 use eframe::egui::{pos2, Pos2};
 
-use crate::search::fuzzy;
+use crate::lang;
+use crate::search::{folded, fuzzy};
 
 const POINTS: usize = 48;
 
@@ -12,7 +13,8 @@ pub struct Symbol {
     pub category: &'static str,
     pub command: &'static str,
     pub glyph: &'static str,
-    words: &'static str,
+    /// Other names for finding it. The language files have those of other languages.
+    pub words: &'static str,
     /// Needs the amssymb package.
     pub ams: bool,
     /// Points along the lines of the symbol, in a box from 0 to 1.
@@ -43,13 +45,18 @@ pub fn all() -> &'static [Symbol] {
 }
 
 pub fn search(query: &str) -> Vec<&'static Symbol> {
-    let query = query.trim().trim_start_matches('\\').to_lowercase();
+    let query = folded(query.trim().trim_start_matches('\\'));
+    // At the start of a word.
+    let inside = format!(" {query}");
+    let named = |words: &str| format!(" {}", folded(words)).contains(&inside);
     let score = |s: &Symbol| {
         let command = s.command[1..].to_lowercase();
         if command.starts_with(&query) {
             Some(command.len())
-        } else if s.words.split(' ').any(|w| w.starts_with(&query)) {
+        } else if named(s.words) || named(lang::name(s.words)) {
             Some(1000 + s.words.len())
+        } else if named(s.category) || named(lang::name(s.category)) {
+            Some(5000)
         } else {
             fuzzy(&command, &query).map(|n| 10_000 + n)
         }
@@ -125,6 +132,15 @@ mod tests {
         assert!(commands(search("integral")).contains(&"\\int"));
         assert!(commands(search("implies")).contains(&"\\Rightarrow"));
         assert!(search("qqqq").is_empty());
+    }
+
+    #[test]
+    fn finds_by_french_names() {
+        lang::choose("fr");
+        for (query, command) in [("intégrale", "\\int"), ("integrale", "\\int"), ("pour tout", "\\forall"), ("Flèche", "\\mapsto")] {
+            assert!(commands(search(query)).contains(&command), "{query}");
+        }
+        assert!(commands(search("implies")).contains(&"\\Rightarrow"), "English names work, too");
     }
 
     #[test]

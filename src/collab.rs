@@ -374,7 +374,7 @@ impl Doc {
     /// Applies a change made by someone else. Returns it as it applies to the text here. An error
     /// means that the copies do not match.
     pub fn receive(&mut self, mut op: OperationSeq) -> Result<OperationSeq, String> {
-        let wrong = |_| "The copies of a file do not match.".to_owned();
+        let wrong = |_| t!("The copies of a file do not match.").to_owned();
         for local in [&mut self.sent, &mut self.waiting].into_iter().flatten() {
             let (local2, op2) = local.transform(&op).map_err(wrong)?;
             *local = local2;
@@ -637,10 +637,10 @@ impl Channel {
             let (more, part) = buffer[..length].split_first().ok_or_else(|| refuse("empty frame"))?;
             message.extend(part);
             if message.len() > LARGEST_MESSAGE {
-                return Err(refuse("message too long"));
+                return Err(refuse(t!("message too long")));
             }
             if *more == 0 {
-                return Message::decode(&message).ok_or_else(|| refuse("unknown message"));
+                return Message::decode(&message).ok_or_else(|| refuse(t!("unknown message")));
             }
         }
     }
@@ -782,7 +782,7 @@ impl Drop for Session {
 }
 
 fn connect(address: &str) -> io::Result<TcpStream> {
-    let unknown = || io::Error::new(io::ErrorKind::AddrNotAvailable, "there is no such address, or this computer is offline");
+    let unknown = || io::Error::new(io::ErrorKind::AddrNotAvailable, t!("there is no such address, or this computer is offline"));
     let mut last = unknown();
     for address in address.to_socket_addrs().map_err(|_| unknown())? {
         match TcpStream::connect_timeout(&address, Duration::from_secs(8)) {
@@ -856,7 +856,7 @@ pub fn host(project: &str, name: &str, files: Vec<(String, Vec<u8>)>, relay: Opt
             match event {
                 Event::Join(id, name, to) => {
                     if room.people.len() >= MOST_PEOPLE {
-                        let _ = to.send(Message::Refused { reason: "This session is full.".into() });
+                        let _ = to.send(Message::Refused { reason: later!("This session is full.").into() });
                     } else {
                         room.join(id, name, to);
                     }
@@ -933,13 +933,13 @@ fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &Sy
             writer.send_all(&mut output, &mut 0, &outbox);
         });
         if version != VERSION {
-            let reason = "The other person uses a different version of rustyteX. Update both to the newest one.";
+            let reason = later!("The other person uses a different version of rustyteX. Update both to the newest one.");
             let _ = to.send(Message::Refused { reason: reason.into() });
             return;
         }
         let id = random::<8>().map_or(1, |b| u64::from_le_bytes(b).max(1));
         let name = tidy(&name, 40);
-        let name = if name.is_empty() { "Guest".to_owned() } else { name };
+        let name = if name.is_empty() { t!("Guest").to_owned() } else { name };
         let _ = events.send(Event::Join(id, name, to));
         while let Ok(message) = secure.read(&mut stream, &mut nonce) {
             if events.send(Event::Message(id, message)).is_err() {
@@ -954,16 +954,16 @@ fn serve(mut stream: TcpStream, secret: [u8; 32], streams: &Streams, events: &Sy
 pub fn join(invitation: Invitation, name: &str, wake: Wake) -> Result<Session, String> {
     let unreachable = |e: io::Error| {
         let help = match invitation.room {
-            Some(_) => "Try again, or ask for a new invitation.",
-            None => "The other person must be sharing now, be in the same network, and allow rustyteX in the firewall.",
+            Some(_) => t!("Try again, or ask for a new invitation."),
+            None => t!("The other person must be sharing now, be in the same network, and allow rustyteX in the firewall."),
         };
-        format!("Could not connect to {}: {}. {help}", invitation.address, reason(&e))
+        t!("Could not connect to {address}: {reason}. {help}", address = invitation.address, reason = reason(&e), help)
     };
     let mut stream = connect(&invitation.address).map_err(unreachable)?;
     if let Some(room) = &invitation.room {
         stream.write_all(format!("JOIN {room}\n").as_bytes()).map_err(unreachable)?;
     }
-    let closed = |_| "The session has ended, or the invitation is not valid any more.".to_owned();
+    let closed = |_| t!("The session has ended, or the invitation is not valid any more.").to_owned();
     let secure = Arc::new(Channel::open(&mut stream, &invitation.secret, true, Instant::now() + 2 * PATIENCE).map_err(closed)?);
     let mut nonce = 0;
     let hello = Message::Hello { version: VERSION, name: tidy(name, 40) };
@@ -1110,10 +1110,10 @@ pub fn relay(listener: TcpListener) -> io::Result<()> {
 /// Runs `rustytex --relay [ADDRESS:PORT]`.
 pub fn run_relay(address: Option<&str>) -> Result<(), String> {
     let address = address.map_or(format!("0.0.0.0:{PORT}"), with_port);
-    let address: SocketAddr = address.parse().map_err(|_| format!("Not an address: {address}"))?;
-    let listener = TcpListener::bind(address).map_err(|e| format!("Could not listen on {address}: {}.", reason(&e)))?;
+    let address: SocketAddr = address.parse().map_err(|_| t!("Not an address: {address}", address))?;
+    let listener = TcpListener::bind(address).map_err(|e| t!("Could not listen on {address}: {reason}.", address, reason = reason(&e)))?;
     println!("rustyteX relay is listening on {address}. It passes on encrypted data and stores nothing.");
-    relay(listener).map_err(|e| format!("The relay stopped: {}.", reason(&e)))
+    relay(listener).map_err(|e| t!("The relay stopped: {reason}.", reason = reason(&e)))
 }
 
 /// A message like those that a broken or malicious program could send. `dice` gives a number below

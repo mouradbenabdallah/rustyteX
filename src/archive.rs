@@ -15,13 +15,15 @@ use crate::store::{patiently, reason, write_with};
 const LARGEST_IMPORT: u64 = 600 << 20;
 const LARGEST_EXPORT: u64 = 2 << 30;
 const MOST_FILES: usize = 5000;
-const DAMAGED: &str = "it is damaged or incomplete. Download it again";
+fn damaged() -> String {
+    t!("it is damaged or incomplete. Download it again").to_owned()
+}
 
 /// Unpacks a ZIP file into a new folder in `workspace`. Returns the folder of the project, and how
 /// many files got another name.
 pub fn import(zip: &Path, workspace: &Path) -> Result<(PathBuf, usize), String> {
     let name = zip.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let failed = |why: String| format!("Could not open {name}: {why}.");
+    let failed = |why: String| t!("Could not open {name}: {why}.", name, why);
     let mut file = patiently(|| File::open(zip)).map_err(|e| failed(reason(&e)))?;
     let mut start = Vec::new();
     (&file).take(400).read_to_end(&mut start).and_then(|_| file.rewind()).map_err(|e| failed(reason(&e)))?;
@@ -29,9 +31,11 @@ pub fn import(zip: &Path, workspace: &Path) -> Result<(PathBuf, usize), String> 
         return Err(failed(other.to_owned()));
     }
     let mut archive = ZipArchive::new(file).map_err(|e| failed(explain(&e)))?;
-    let stem = zip.file_stem().and_then(|s| s.to_str()).filter(|s| sanitize_project_name(s).is_ok()).unwrap_or("Imported");
-    let create =
-        |dir: &Path| fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder {}: {}.", dir.display(), reason(&e)));
+    let stem = zip.file_stem().and_then(|s| s.to_str()).filter(|s| sanitize_project_name(s).is_ok()).unwrap_or(t!("Imported"));
+    let create = |dir: &Path| {
+        fs::create_dir_all(dir)
+            .map_err(|e| t!("Could not create the folder {folder}: {reason}.", folder = dir.display(), reason = reason(&e)))
+    };
     create(workspace)?;
     let folder = unique_dir(workspace, stem.trim());
     create(&folder)?;
@@ -55,13 +59,13 @@ pub fn import(zip: &Path, workspace: &Path) -> Result<(PathBuf, usize), String> 
 fn disguise(start: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(start).trim_start_matches(['\u{feff}', ' ', '\r', '\n', '\t']).to_ascii_lowercase();
     match start {
-        [] => Some("it is empty. Download it again"),
-        _ if start.starts_with(b"Rar!") => Some("it is a RAR file. Unpack it, then open the folder"),
-        _ if start.starts_with(b"7z\xbc\xaf\x27\x1c") => Some("it is a 7z file. Unpack it, then open the folder"),
-        [0x1f, 0x8b, ..] => Some("it is a GZ file. Unpack it, then open the folder"),
-        _ if start.starts_with(b"%PDF") => Some("it is a PDF"),
+        [] => Some(t!("it is empty. Download it again")),
+        _ if start.starts_with(b"Rar!") => Some(t!("it is a RAR file. Unpack it, then open the folder")),
+        _ if start.starts_with(b"7z\xbc\xaf\x27\x1c") => Some(t!("it is a 7z file. Unpack it, then open the folder")),
+        [0x1f, 0x8b, ..] => Some(t!("it is a GZ file. Unpack it, then open the folder")),
+        _ if start.starts_with(b"%PDF") => Some(t!("it is a PDF")),
         _ if text.starts_with("<!doctype") || text.starts_with("<html") => {
-            Some("it is a web page. Sign in on the website, then download it again")
+            Some(t!("it is a web page. Sign in on the website, then download it again"))
         }
         _ => None,
     }
@@ -75,12 +79,12 @@ fn explain(e: &ZipError) -> String {
             reason(e)
         }
         ZipError::InvalidPassword | ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => {
-            "it has a password. Unpack it yourself, then open the folder".into()
+            t!("it has a password. Unpack it yourself, then open the folder").into()
         }
         ZipError::UnsupportedArchive(_) | ZipError::CompressionMethodNotSupported(_) => {
-            "it was packed in an unusual way. Unpack it yourself, then open the folder".into()
+            t!("it was packed in an unusual way. Unpack it yourself, then open the folder").into()
         }
-        _ => DAMAGED.into(),
+        _ => damaged(),
     }
 }
 
@@ -95,10 +99,10 @@ fn unpack(archive: &mut ZipArchive<File>, folder: &Path) -> Result<usize, String
         };
         count += 1;
         if count > MOST_FILES {
-            return Err(format!("it has more than {MOST_FILES} files. Unpack it yourself, then open the folder"));
+            return Err(t!("it has more than {count} files. Unpack it yourself, then open the folder", count = MOST_FILES));
         }
         let path = folder.join(&rel);
-        let failed = |e: io::Error| format!("{} cannot be saved, because {}", rel.display(), reason(&e));
+        let failed = |e: io::Error| t!("{name} cannot be saved, because {reason}", name = rel.display(), reason = reason(&e));
         if entry.is_dir() {
             fs::create_dir_all(&path).map_err(failed)?;
             continue;
@@ -111,7 +115,7 @@ fn unpack(archive: &mut ZipArchive<File>, folder: &Path) -> Result<usize, String
         copy(&mut entry, &mut left, |bytes| out.write_all(bytes).map_err(failed))?;
     }
     if count == 0 {
-        return Err("it is empty".into());
+        return Err(t!("it is empty").into());
     }
     Ok(renamed)
 }
@@ -120,11 +124,11 @@ fn unpack(archive: &mut ZipArchive<File>, folder: &Path) -> Result<usize, String
 fn copy(entry: &mut ZipFile<File>, left: &mut u64, mut write: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
     let mut buffer = vec![0; 1 << 16];
     loop {
-        let read = entry.read(&mut buffer).map_err(|_| DAMAGED)?;
+        let read = entry.read(&mut buffer).map_err(|_| damaged())?;
         if read == 0 {
             return Ok(());
         }
-        *left = left.checked_sub(read as u64).ok_or("it has more than 600 MB. Unpack it yourself, then open the folder")?;
+        *left = left.checked_sub(read as u64).ok_or(t!("it has more than 600 MB. Unpack it yourself, then open the folder"))?;
         write(&buffer[..read])?;
     }
 }
@@ -178,7 +182,7 @@ pub fn export(root: &Path, zip: &Path) -> Result<Vec<String>, String> {
     let is_old = |rel: &str| old.is_some() && rel.to_ascii_lowercase().ends_with(".zip") && fs::canonicalize(root.join(rel)).ok() == old;
     files.retain(|(rel, _)| !is_old(rel));
     if files.iter().map(|(_, size)| size).sum::<u64>() > LARGEST_EXPORT {
-        return Err("This folder has more than 2 GB of files. Move the document into a folder of its own.".into());
+        return Err(t!("This folder has more than 2 GB of files. Move the document into a folder of its own.").into());
     }
     let mut left_out = Vec::new();
     let result = write_with(zip, |file| {
@@ -198,7 +202,7 @@ pub fn export(root: &Path, zip: &Path) -> Result<Vec<String>, String> {
         writer.finish()?;
         Ok(())
     });
-    result.map(|_| left_out).map_err(|e| format!("Could not export the project: {}.", reason(&e)))
+    result.map(|_| left_out).map_err(|e| t!("Could not export the project: {reason}.", reason = reason(&e)))
 }
 
 /// Pictures are packed already, and trying it again takes long.

@@ -217,10 +217,24 @@ pub fn wait_or_stop(child: &mut Child, folder: Option<&Path>, stop: &Stop) -> (O
     }
 }
 
-/// Starts a line of the log about this computer, not about the document.
-pub const OWN: &str = "! rustyteX: ";
+const OWN: &str = "! rustyteX";
 
-pub const CRASH: &str = "\n! rustyteX: LaTeX crashed. Try again, or undo your last change.\n";
+/// A line of the log about this computer, not about the document: "Title. Advice." If a program
+/// could not do its work because of that, it is named in `stopped`.
+pub fn own_line(stopped: &str, message: &str) -> String {
+    let stopped = if stopped.is_empty() { String::new() } else { format!(" ({stopped})") };
+    format!("\n{OWN}{stopped}: {message}\n")
+}
+
+/// The program that was stopped, or nothing, and the message, if the line is such a line.
+pub fn own_message(line: &str) -> Option<(&str, &str)> {
+    let (stopped, message) = line.strip_prefix(OWN)?.split_once(": ")?;
+    Some((stopped.trim_matches([' ', '(', ')']), message))
+}
+
+pub fn crash() -> String {
+    own_line("", t!("LaTeX crashed. Try again, or undo your last change."))
+}
 
 /// Whether the system ended the program. Windows has large negative codes for that, others have none.
 pub fn crashed(code: Option<i32>) -> bool {
@@ -232,19 +246,25 @@ pub fn no_memory(log: &str) -> bool {
     log.contains("fatal: memory exhausted (") || log.contains("Out of memory - asked for ")
 }
 
-pub const NO_MEMORY: &str =
-    "\n! rustyteX: LaTeX could not run, because there is not enough memory. Close other programs, then try again.\n";
+pub fn needs_memory() -> String {
+    own_line("LaTeX", t!("LaTeX could not run, because there is not enough memory. Close other programs, then try again."))
+}
 
 pub fn not_started(program: &str, e: &io::Error) -> String {
     // Not a program, for another system, or without its libraries.
     const DAMAGED: &[i32] = if cfg!(windows) { &[126, 127, 193, 216, 14001] } else { &[8] };
     let why = match e.kind() {
-        ErrorKind::NotFound => "a part of it is missing. Install rustyteX again".to_owned(),
-        ErrorKind::PermissionDenied => "the system blocks it. Allow it in your virus scanner, then try again".to_owned(),
-        _ if e.raw_os_error().is_some_and(|code| DAMAGED.contains(&code)) => "it is damaged. Install rustyteX again".to_owned(),
+        ErrorKind::NotFound => t!("a part of it is missing. Install rustyteX again").to_owned(),
+        ErrorKind::PermissionDenied => t!("the system blocks it. Allow it in your virus scanner, then try again").to_owned(),
+        _ if e.raw_os_error().is_some_and(|code| DAMAGED.contains(&code)) => t!("it is damaged. Install rustyteX again").to_owned(),
         _ => reason(e),
     };
-    format!("\n{OWN}{program} could not be started, because {why}.\n")
+    own_line(program, &t!("{program} could not be started, because {reason}.", program, reason = why))
+}
+
+/// LaTeX has no place for its files.
+pub fn cannot_save(e: &io::Error) -> String {
+    own_line("LaTeX", &t!("LaTeX could not save its files, because {reason}.", reason = reason(e)))
 }
 
 /// Why nothing can be saved in the folder, which TeX does not always say.
@@ -252,7 +272,7 @@ pub fn no_room(folder: &Path) -> Option<String> {
     let file = folder.join("__room");
     let result = fs::write(&file, vec![0; 1 << 20]);
     let _ = fs::remove_file(file);
-    result.err().map(|e| format!("{OWN}LaTeX could not save its files, because {}.\n", reason(&e)))
+    result.err().map(|e| cannot_save(&e))
 }
 
 /// Runs a TeX program to its end. Returns its exit code, its output and whether it timed out.
@@ -270,11 +290,12 @@ pub fn run_tex(mut command: Command, log_path: &Path, stop: &Stop) -> (Option<i3
     let (code, timed_out) = wait_or_stop(&mut child, log_path.parent(), stop);
     let mut log = read_lossy(log_path);
     if timed_out {
-        log.push_str("\n! Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.\n");
+        let message = t!("Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends.");
+        log.push_str(&own_line("", message));
     } else if !stop.requested() && no_memory(&log) {
-        log.push_str(NO_MEMORY);
+        log.push_str(&needs_memory());
     } else if !stop.requested() && crashed(code) {
-        log.push_str(CRASH);
+        log.push_str(&crash());
     }
     (code, log, timed_out)
 }

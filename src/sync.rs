@@ -65,28 +65,26 @@ fn labeled(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String) -> egu
 
 /// Explains how to get Git. Returns whether the user wants to install it from here.
 fn get_git(ui: &mut egui::Ui, idle: bool) -> bool {
-    ui.label("Syncing with GitHub needs the free program Git, which is not installed yet.");
+    ui.label(t!("Syncing with GitHub needs the free program Git, which is not installed yet."));
     ui.add_space(10.0);
     if packages::has_dnf() {
-        let install = primary_button(ui, idle, "Install Git").clicked();
+        let install = primary_button(ui, idle, t!("Install Git")).clicked();
         ui.add_space(6.0);
-        ui.label(RichText::new("Fedora may ask for your password.").weak());
+        ui.label(RichText::new(t!("Fedora may ask for your password.")).weak());
         return install;
     }
     if cfg!(windows) {
-        if primary_button(ui, true, "Download Git").clicked() {
+        if primary_button(ui, true, t!("Download Git")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab("https://git-scm.com/download/win"));
         }
         ui.add_space(6.0);
-        ui.label(RichText::new("Run the installer and keep its suggested settings. This window continues by itself afterwards.").weak());
+        ui.label(
+            RichText::new(t!("Run the installer and keep its suggested settings. This window continues by itself afterwards.")).weak(),
+        );
     } else {
-        ui.label("Install it with the package manager of your system. This window continues by itself afterwards.");
+        ui.label(t!("Install it with the package manager of your system. This window continues by itself afterwards."));
     }
     false
-}
-
-fn plural(count: usize, one: &str) -> String {
-    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
 }
 
 impl App {
@@ -122,7 +120,7 @@ impl App {
         self.dialog = Dialog::Git;
         // Ask the server too, so the window can say whether there is something to pull.
         if matches!(&self.git.state, Some(State::Ready(s)) if s.remote.is_some()) {
-            self.git_work(ctx, "Checking GitHub…", |folder| git::fetch(folder).map(|_| ""));
+            self.git_work(ctx, t!("Checking GitHub…"), |folder| git::fetch(folder).map(|_| ""));
         }
     }
 
@@ -188,11 +186,13 @@ impl App {
             _ => None,
         };
         let label = match status {
-            Some(s) if !s.changes.is_empty() => format!("GitHub: {} not committed", plural(s.changes.len(), "file")),
-            Some(s) if s.behind > 0 => "GitHub: there are new changes to pull".to_owned(),
-            Some(s) if s.ahead > 0 => format!("GitHub: {} not pushed", plural(s.ahead, "commit")),
-            Some(_) => "GitHub: everything is saved".to_owned(),
-            None => "Sync with GitHub".to_owned(),
+            Some(s) if !s.changes.is_empty() => {
+                tn!("GitHub: {count} file not committed", "GitHub: {count} files not committed", s.changes.len())
+            }
+            Some(s) if s.behind > 0 => t!("GitHub: there are new changes to pull").to_owned(),
+            Some(s) if s.ahead > 0 => tn!("GitHub: {count} commit not pushed", "GitHub: {count} commits not pushed", s.ahead),
+            Some(_) => t!("GitHub: everything is saved").to_owned(),
+            None => t!("Sync with GitHub").to_owned(),
         };
         let news = status.is_some_and(|s| !s.changes.is_empty() || s.behind > 0 || s.ahead > 0);
         let response = theme::icon_button(ui, icon::BRANCH, &label, true);
@@ -214,7 +214,7 @@ impl App {
                 Some(State::NoGit) => {
                     let idle = self.git.working.is_none();
                     if get_git(ui, idle) {
-                        self.git_work(ui.ctx(), "Installing Git…", |_| packages::dnf(&["git-core"]).map(|_| "Git is installed"));
+                        self.git_work(ui.ctx(), t!("Installing Git…"), |_| packages::install_git().map(|_| t!("Git is installed")));
                     }
                     // Continue by itself once Git is there.
                     if idle && self.git.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -237,7 +237,7 @@ impl App {
             }
             ui.add_space(14.0);
             theme::dialog_buttons(ui, |ui| {
-                close = ui.button("Close").clicked();
+                close = ui.button(t!("Close")).clicked();
                 if self.git.working.is_some() {
                     ui.label(RichText::new(self.git.step).weak());
                     ui.add(egui::Spinner::new().size(14.0));
@@ -250,33 +250,33 @@ impl App {
     /// Asks for the address of an empty repository.
     fn connect_form(&mut self, ui: &mut egui::Ui, new: bool) {
         let idle = self.git.working.is_none();
-        ui.label("Keep this project on GitHub to have a backup and to work on it with others.");
+        ui.label(t!("Keep this project on GitHub to have a backup and to work on it with others."));
         ui.add_space(12.0);
-        ui.label(semibold("1. Create an empty repository"));
+        ui.label(semibold(t!("1. Create an empty repository")));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label("Open");
+            ui.label(t!("Open"));
             ui.hyperlink_to("github.com/new", "https://github.com/new");
-            ui.label("and choose Private if only you should see it.");
+            ui.label(t!("and choose Private if only you should see it."));
         });
         ui.add_space(10.0);
-        ui.label(semibold("2. Paste its address here"));
+        ui.label(semibold(t!("2. Paste its address here")));
         ui.add_space(2.0);
-        labeled(ui, "Address", "https://github.com/name/project", &mut self.git.address);
+        labeled(ui, t!("Address"), "https://github.com/name/project", &mut self.git.address);
         if let Some(project) = self.project.as_ref() {
-            let what = format!("Everything in the folder {} is uploaded.", project::short_path(&project.root));
+            let what = t!("Everything in the folder {folder} is uploaded.", folder = project::short_path(&project.root));
             ui.label(RichText::new(what).weak());
         }
         let identified = self.identity_fields(ui);
         ui.horizontal(|ui| {
-            if primary_button(ui, idle && identified, "Connect and upload").clicked() {
+            if primary_button(ui, idle && identified, t!("Connect and upload")).clicked() {
                 match git::check_address(&self.git.address) {
                     Err(e) => self.git.error = Some(e),
-                    Ok(address) => self.git_commit(ui.ctx(), "Uploading…", new, Some(address), true, "First version".into()),
+                    Ok(address) => self.git_commit(ui.ctx(), t!("Uploading…"), new, Some(address), true, t!("First version").into()),
                 }
             }
-            if new && ui.add_enabled(idle && identified, egui::Button::new("Only on this computer")).clicked() {
-                self.git_commit(ui.ctx(), "Saving…", true, None, false, "First version".into());
+            if new && ui.add_enabled(idle && identified, egui::Button::new(t!("Only on this computer"))).clicked() {
+                self.git_commit(ui.ctx(), t!("Saving…"), true, None, false, t!("First version").into());
             }
         });
     }
@@ -287,10 +287,10 @@ impl App {
             return true;
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Git writes your name and email into every version you save.").weak());
+        ui.label(RichText::new(t!("Git writes your name and email into every version you save.")).weak());
         ui.add_space(4.0);
-        labeled(ui, "Your name", "", &mut self.git.name);
-        labeled(ui, "Your email", "", &mut self.git.email);
+        labeled(ui, t!("Your name"), "", &mut self.git.name);
+        labeled(ui, t!("Your email"), "", &mut self.git.email);
         !self.git.name.trim().is_empty() && self.git.email.contains('@')
     }
 
@@ -324,9 +324,9 @@ impl App {
             }
             if push {
                 git::push(folder)?;
-                return Ok("Pushed to GitHub");
+                return Ok(t!("Pushed to GitHub"));
             }
-            Ok("Changes committed")
+            Ok(t!("Changes committed"))
         });
     }
 
@@ -347,20 +347,23 @@ impl App {
             }
         });
         let server = match (status.ahead, status.behind) {
-            _ if status.remote.is_none() => "Saved only on this computer.".to_owned(),
-            _ if !status.published => "This branch is not on GitHub yet.".to_owned(),
-            (0, 0) => "Up to date with GitHub.".to_owned(),
-            (a, 0) => format!("{} not pushed yet.", plural(a, "commit")),
-            (0, b) => format!("{} to pull from GitHub.", plural(b, "new commit")),
-            (a, b) => format!("{} to pull, and {} not pushed yet.", plural(b, "new commit"), plural(a, "commit")),
+            _ if status.remote.is_none() => t!("Saved only on this computer.").to_owned(),
+            _ if !status.published => t!("This branch is not on GitHub yet.").to_owned(),
+            (0, 0) => t!("Up to date with GitHub.").to_owned(),
+            (own, 0) => tn!("{count} commit not pushed yet.", "{count} commits not pushed yet.", own),
+            (0, new) => tn!("{count} new commit to pull from GitHub.", "{count} new commits to pull from GitHub.", new),
+            (own, new) => {
+                let new = tn!("{count} new commit to pull from GitHub.", "{count} new commits to pull from GitHub.", new);
+                format!("{new} {}", tn!("{count} commit not pushed yet.", "{count} commits not pushed yet.", own))
+            }
         };
         ui.label(RichText::new(server).color(p.muted));
         ui.add_space(10.0);
 
         if status.changes.is_empty() {
-            ui.label("No changes since the last commit.");
+            ui.label(t!("No changes since the last commit."));
         } else {
-            ui.label(semibold(format!("{} changed", plural(status.changes.len(), "file"))));
+            ui.label(semibold(tn!("{count} file changed", "{count} files changed", status.changes.len())));
             ui.add_space(4.0);
             let frame = egui::Frame::new().stroke(Stroke::new(1.0, p.border)).corner_radius(4.0).inner_margin(Margin::symmetric(10, 6));
             frame.show(ui, |ui| {
@@ -373,7 +376,7 @@ impl App {
                             ui.painter().text(
                                 rect.left_center(),
                                 egui::Align2::LEFT_CENTER,
-                                change.kind,
+                                lang::text(change.kind),
                                 egui::FontId::proportional(12.0),
                                 color,
                             );
@@ -383,7 +386,7 @@ impl App {
                 });
             });
             ui.add_space(10.0);
-            labeled(ui, "What did you change?", "For example: rewrite the introduction", &mut self.git.message);
+            labeled(ui, t!("What did you change?"), t!("For example: rewrite the introduction"), &mut self.git.message);
         }
         let identified = self.identity_fields(ui);
         let message = self.git.message.trim().to_owned();
@@ -392,21 +395,21 @@ impl App {
         ui.horizontal(|ui| {
             let remote = status.remote.is_some();
             if !status.changes.is_empty() {
-                if remote && primary_button(ui, ready, "Commit and push").clicked() {
-                    self.git_commit(ui.ctx(), "Pushing…", false, None, true, message.clone());
+                if remote && primary_button(ui, ready, t!("Commit and push")).clicked() {
+                    self.git_commit(ui.ctx(), t!("Pushing…"), false, None, true, message.clone());
                 }
-                if ui.add_enabled(ready, egui::Button::new("Commit")).clicked() {
-                    self.git_commit(ui.ctx(), "Saving…", false, None, false, message.clone());
+                if ui.add_enabled(ready, egui::Button::new(t!("Commit"))).clicked() {
+                    self.git_commit(ui.ctx(), t!("Saving…"), false, None, false, message.clone());
                 }
-            } else if remote && (status.ahead > 0 || !status.published) && primary_button(ui, idle, "Push").clicked() {
-                self.git_work(ui.ctx(), "Pushing…", |folder| git::push(folder).map(|_| "Pushed to GitHub"));
+            } else if remote && (status.ahead > 0 || !status.published) && primary_button(ui, idle, t!("Push")).clicked() {
+                self.git_work(ui.ctx(), t!("Pushing…"), |folder| git::push(folder).map(|_| t!("Pushed to GitHub")));
             }
             if status.merging {
-                if ui.add_enabled(idle, egui::Button::new("Cancel pull")).clicked() {
-                    self.git_work(ui.ctx(), "Cancelling…", |folder| git::cancel_merge(folder).map(|_| "Pull cancelled"));
+                if ui.add_enabled(idle, egui::Button::new(t!("Cancel pull"))).clicked() {
+                    self.git_work(ui.ctx(), t!("Cancelling…"), |folder| git::cancel_merge(folder).map(|_| t!("Pull cancelled")));
                 }
-            } else if remote && ui.add_enabled(idle, egui::Button::new("Pull")).clicked() {
-                self.git_work(ui.ctx(), "Pulling…", |folder| git::pull(folder).map(|_| "Up to date with GitHub"));
+            } else if remote && ui.add_enabled(idle, egui::Button::new(t!("Pull"))).clicked() {
+                self.git_work(ui.ctx(), t!("Pulling…"), |folder| git::pull(folder).map(|_| t!("Up to date with GitHub")));
             }
         });
         if conflict {
@@ -450,23 +453,23 @@ impl App {
             return self.clone_without_git(ctx, form);
         }
         theme::dialog(ctx, "Clone").show(ctx, |ui| {
-            theme::dialog_title(ui, "Clone from GitHub", 460.0);
-            let address = labeled(ui, "Address", "https://github.com/name/project", &mut form.address);
+            theme::dialog_title(ui, t!("Clone from GitHub"), 460.0);
+            let address = labeled(ui, t!("Address"), "https://github.com/name/project", &mut form.address);
             if std::mem::take(&mut form.first) {
                 address.request_focus();
             }
             start = address.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            labeled(ui, "Folder for the copy", "", &mut form.location);
+            labeled(ui, t!("Folder for the copy"), "", &mut form.location);
             if let Some(error) = &form.error {
                 ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
             }
             ui.add_space(10.0);
             theme::dialog_buttons(ui, |ui| {
                 let idle = form.working.is_none();
-                start |= primary_button(ui, idle, "Clone").clicked();
-                close = ui.button("Cancel").clicked();
+                start |= primary_button(ui, idle, t!("Clone")).clicked();
+                close = ui.button(t!("Cancel")).clicked();
                 if !idle {
-                    ui.label(RichText::new("Downloading…").weak());
+                    ui.label(RichText::new(t!("Downloading…")).weak());
                     ui.add(egui::Spinner::new().size(14.0));
                 }
             });
@@ -478,7 +481,7 @@ impl App {
                 Ok(address) => {
                     let folder = PathBuf::from(form.location.trim()).join(git::name_of(&address));
                     if folder.exists() {
-                        form.error = Some(format!("This folder already exists: {}", folder.display()));
+                        form.error = Some(t!("This folder already exists: {folder}", folder = folder.display()));
                         return true;
                     }
                     let (tx, rx) = mpsc::channel();
@@ -507,12 +510,12 @@ impl App {
         ctx.request_repaint_after(Duration::from_secs(2));
         let mut close = false;
         theme::dialog(ctx, "Clone").show(ctx, |ui| {
-            theme::dialog_title(ui, "Clone from GitHub", 460.0);
+            theme::dialog_title(ui, t!("Clone from GitHub"), 460.0);
             if get_git(ui, form.installing.is_none()) {
                 let (tx, rx) = mpsc::channel();
                 let ctx = ui.ctx().clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(packages::dnf(&["git-core"]));
+                    let _ = tx.send(packages::install_git());
                     ctx.request_repaint();
                 });
                 form.error = None;
@@ -522,7 +525,7 @@ impl App {
                 ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
             }
             ui.add_space(14.0);
-            theme::dialog_buttons(ui, |ui| close = ui.button("Cancel").clicked());
+            theme::dialog_buttons(ui, |ui| close = ui.button(t!("Cancel")).clicked());
         });
         !close
     }

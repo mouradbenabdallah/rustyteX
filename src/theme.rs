@@ -369,7 +369,7 @@ fn sky(width: usize, height: usize, night: f32, held: f32) -> egui::ColorImage {
 /// The switch between the light and dark theme. `darkness` is the animated state from 0 to 1.
 pub fn theme_switch(ui: &mut egui::Ui, dark: bool, darkness: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(54.0, 26.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, dark, "Dark theme"));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, dark, t!("Dark theme")));
     let ctx = ui.ctx();
     let near = ctx.animate_bool_with_time(response.id.with("near"), response.hovered() || response.has_focus(), 0.2);
     let held = ctx.animate_bool_with_time(response.id.with("held"), response.is_pointer_button_down_on(), 0.15);
@@ -399,7 +399,7 @@ pub fn theme_switch(ui: &mut egui::Ui, dark: bool, darkness: f32) -> egui::Respo
     ui.painter().rect_stroke(track, track.height() / 2.0, Stroke::new(1.5, ring), egui::StrokeKind::Outside);
     let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     ui.painter().image(texture.id(), track, whole, Color32::WHITE);
-    response.on_hover_text(if dark { "Use light theme" } else { "Use dark theme" })
+    response.on_hover_text(if dark { t!("Use light theme") } else { t!("Use dark theme") })
 }
 
 /// A borderless icon button that shows a background only under the pointer.

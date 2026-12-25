@@ -62,10 +62,10 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), BAR_HEIGHT), Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(6.0);
-                    new_file = icon_button(ui, icon::PLUS, "New file", self.project.is_some()).clicked();
+                    new_file = icon_button(ui, icon::PLUS, t!("New file"), self.project.is_some()).clicked();
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.add_space(14.0);
-                        ui.label(semibold("Files"));
+                        ui.label(semibold(t!("Files")));
                     });
                 });
                 let Some(project) = self.project.as_ref() else {
@@ -134,8 +134,8 @@ impl App {
                     }
                     ui.add_space(skipped);
                     let note = match project.items.len() {
-                        0 => "This folder is empty",
-                        project::MOST_ITEMS.. => "There are more files. Put your document in a folder of its own.",
+                        0 => t!("This folder is empty"),
+                        project::MOST_ITEMS.. => t!("There are more files. Put your document in a folder of its own."),
                         _ => return,
                     };
                     ui.horizontal_wrapped(|ui| {
@@ -175,7 +175,7 @@ fn outline_list(ui: &mut egui::Ui, p: &Palette, project: &ProjectState, line: us
     ui.painter().hline(ui.max_rect().x_range(), ui.max_rect().top(), Stroke::new(1.0, p.border));
     ui.allocate_ui_with_layout(vec2(ui.available_width(), BAR_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
         ui.add_space(14.0);
-        ui.label(semibold("Outline"));
+        ui.label(semibold(t!("Outline")));
     });
     // The section being read is the last one that starts before the current line.
     let here = |h: &latex::Heading| Some(&h.file) == project.active.as_ref() && h.line <= line;
@@ -198,7 +198,7 @@ fn outline_list(ui: &mut egui::Ui, p: &Palette, project: &ProjectState, line: us
             }
             let x = rect.left() + 16.0 + heading.level as f32 * 13.0;
             let color = if Some(i) == current { p.text } else { p.muted };
-            let title = if heading.title.is_empty() { "Untitled" } else { &heading.title };
+            let title = if heading.title.is_empty() { t!("Untitled") } else { &heading.title };
             let mut job = LayoutJob::simple_singleline(title.to_owned(), FontId::proportional(13.0), color);
             job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - x - 8.0).max(10.0));
             let galley = ui.painter().layout_job(job);

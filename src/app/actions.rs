@@ -69,7 +69,7 @@ impl App {
                     .as_ref()
                     .map(|p| p.root.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| p.root.clone()))
                     .unwrap_or_else(project::default_workspace);
-                if let Some(dir) = rfd::FileDialog::new().set_title("Open LaTeX project folder").set_directory(start).pick_folder() {
+                if let Some(dir) = rfd::FileDialog::new().set_title(t!("Open LaTeX project folder")).set_directory(start).pick_folder() {
                     self.open_project(dir, ctx, true);
                 }
             }
@@ -82,7 +82,7 @@ impl App {
                 let start = project::default_workspace();
                 let _ = fs::create_dir_all(&start);
                 if let Some(zip) = rfd::FileDialog::new()
-                    .set_title("Import project ZIP")
+                    .set_title(t!("Import project ZIP"))
                     .add_filter("ZIP archive", &["zip"])
                     .set_directory(&start)
                     .pick_file()
@@ -94,12 +94,12 @@ impl App {
                 let Some((root, name, start)) = self.project.as_ref().map(|p| {
                     (p.root.clone(), p.name(), p.root.parent().map(|d| d.to_path_buf()).unwrap_or_else(project::default_workspace))
                 }) else {
-                    self.toast("No project open.", true);
+                    self.toast(t!("No project open."), true);
                     return;
                 };
                 let default_name = format!("{name}.zip");
                 if let Some(mut path) = rfd::FileDialog::new()
-                    .set_title("Export project as ZIP")
+                    .set_title(t!("Export project as ZIP"))
                     .add_filter("ZIP archive", &["zip"])
                     .set_directory(&start)
                     .set_file_name(&default_name)
@@ -113,7 +113,7 @@ impl App {
             }
             TopAction::Save => {
                 if self.project.is_some() && self.save_active() {
-                    self.toast("File saved", false);
+                    self.toast(t!("File saved"), false);
                 }
             }
             TopAction::ExportPdf => self.export_pdf(),
@@ -131,7 +131,7 @@ impl App {
             TopAction::Focus => {
                 self.focus = !self.focus;
                 if self.focus {
-                    self.toast("Press F11 or Esc to leave focus mode", false);
+                    self.toast(t!("Press F11 or Esc to leave focus mode"), false);
                 }
             }
             TopAction::ToggleFiles => self.show_files = !self.show_files,
@@ -178,17 +178,17 @@ impl App {
 
     pub fn export_pdf(&mut self) {
         if self.drafted.is_some() {
-            self.toast("The rest of the document is still being compiled. Try again in a moment.", true);
+            self.toast(t!("The rest of the document is still being compiled. Try again in a moment."), true);
             return;
         }
         let Some(pdf) = self.pdf.as_ref() else {
-            self.toast("Compile first to produce a PDF.", true);
+            self.toast(t!("Compile first to produce a PDF."), true);
             return;
         };
         let default_name = self.project.as_ref().map(|p| format!("{}.pdf", p.name())).unwrap_or_else(|| "document.pdf".into());
         let start = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_else(project::default_workspace);
         if let Some(mut path) = rfd::FileDialog::new()
-            .set_title("Export PDF")
+            .set_title(t!("Export PDF"))
             .add_filter("PDF document", &["pdf"])
             .set_directory(&start)
             .set_file_name(&default_name)
@@ -198,9 +198,13 @@ impl App {
                 path.set_extension("pdf");
             }
             match store::write(&path, pdf.bytes.as_slice()) {
-                Ok(()) => self.toast(format!("PDF saved to {}", path.display()), false),
+                Ok(()) => self.toast(t!("PDF saved to {path}", path = path.display()), false),
                 Err(e) => self.toast(
-                    format!("Could not save {}: {}.", path.file_name().unwrap_or_default().to_string_lossy(), store::reason(&e)),
+                    t!(
+                        "Could not save {name}: {reason}.",
+                        name = path.file_name().unwrap_or_default().to_string_lossy(),
+                        reason = store::reason(&e)
+                    ),
                     true,
                 ),
             }

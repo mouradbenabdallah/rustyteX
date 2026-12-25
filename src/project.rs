@@ -42,6 +42,8 @@ pub struct Config {
     /// Address of a relay for sharing over the internet.
     pub relay: String,
     pub spelling: Language,
+    /// Of the app. Empty for the one of the computer.
+    pub language: String,
 }
 
 impl Default for Config {
@@ -57,6 +59,7 @@ impl Default for Config {
             name: String::new(),
             relay: String::new(),
             spelling: Language::Auto,
+            language: String::new(),
         }
     }
 }
@@ -68,6 +71,7 @@ const VISUAL: &str = "visual-editor";
 const NAME: &str = "name=";
 const RELAY: &str = "relay=";
 const SPELLING: &str = "spelling=";
+const LANGUAGE: &str = "language=";
 
 pub fn config_path() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -103,6 +107,7 @@ pub fn load_config() -> Config {
     let setting = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").trim().to_owned();
     cfg.name = setting(NAME);
     cfg.relay = setting(RELAY);
+    cfg.language = setting(LANGUAGE);
     let language = text.lines().find_map(|l| Language::from_code(l.trim().strip_prefix(SPELLING)?));
     cfg.spelling = language.unwrap_or(cfg.spelling);
     let mut projs: Vec<PathBuf> = lines
@@ -116,6 +121,7 @@ pub fn load_config() -> Config {
                 && !l.starts_with(NAME)
                 && !l.starts_with(RELAY)
                 && !l.starts_with(SPELLING)
+                && !l.starts_with(LANGUAGE)
         })
         .map(PathBuf::from)
         .collect();
@@ -175,6 +181,10 @@ pub fn save_config(cfg: &Config) {
         out.push_str(&p);
         out.push('\n');
     }
+    // At the end, where version 3.0.1 and older take it for a project that is gone.
+    if !cfg.language.is_empty() {
+        out.push_str(&format!("{LANGUAGE}{}\n", cfg.language));
+    }
     let _ = crate::store::write(&path, out.as_bytes());
 }
 
@@ -230,7 +240,7 @@ pub fn short_path(path: &Path) -> String {
 /// Creates the example project and returns its folder.
 pub fn ensure_welcome(workspace: &Path) -> Result<PathBuf, String> {
     let dir = unique_dir(workspace, "Welcome");
-    templates::find("report").ok_or("The welcome document is missing.")?.create(&dir, "Welcome to rustyteX")?;
+    templates::find("report").ok_or(t!("The welcome document is missing."))?.create(&dir, "Welcome to rustyteX")?;
     Ok(dir)
 }
 
@@ -247,13 +257,13 @@ pub fn unique_dir(parent: &Path, name: &str) -> PathBuf {
 pub fn sanitize_project_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Enter a project name.".into());
+        return Err(t!("Enter a project name.").into());
     }
     if let Some(problem) = wrong_name(name) {
         return Err(problem);
     }
     if name.chars().count() > 80 {
-        return Err("The project name is too long.".into());
+        return Err(t!("The project name is too long.").into());
     }
     Ok(name.to_string())
 }
@@ -263,15 +273,15 @@ pub fn wrong_name(name: &str) -> Option<String> {
     const BAD: &str = "/\\:*?\"<>|";
     if let Some(bad) = name.chars().find(|c| c.is_control() || BAD.contains(*c)) {
         return Some(if bad.is_control() {
-            "The name contains a character that cannot be seen.".into()
+            t!("The name contains a character that cannot be seen.").into()
         } else {
-            format!("The name cannot contain {bad}")
+            t!("The name cannot contain {character}", character = bad)
         });
     }
     if name.trim_end_matches(['.', ' ']).is_empty() {
-        return Some("Enter a name.".into());
+        return Some(t!("Enter a name.").into());
     }
-    is_device(name).then(|| format!("Windows keeps the name {name} for itself. Choose another one."))
+    is_device(name).then(|| t!("Windows keeps the name {name} for itself. Choose another one.", name))
 }
 
 /// Names that Windows keeps for devices, such as `aux` and `con.tex`.
@@ -286,7 +296,7 @@ pub fn create_project(parent: &Path, name: &str, template: &Template) -> Result<
     let name = sanitize_project_name(name)?;
     let dir = parent.join(&name);
     if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false) {
-        return Err(format!("Folder already exists and is not empty: {}", dir.display()));
+        return Err(t!("Folder already exists and is not empty: {folder}", folder = dir.display()));
     }
     template.create(&dir, &name)?;
     Ok(dir)

@@ -1,0 +1,3200 @@
+# rustyteX in French. See README.md.
+msgid ""
+msgstr ""
+"Language: fr\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/app/actions.rs
+msgid "Open LaTeX project folder"
+msgstr "Ouvrir un dossier de projet LaTeX"
+
+#: src/app/actions.rs
+msgid "Import project ZIP"
+msgstr "Importer un projet ZIP"
+
+#: src/app/actions.rs
+msgid "No project open."
+msgstr "Aucun projet ouvert."
+
+#: src/app/actions.rs src/commands.rs
+msgid "Export project as ZIP"
+msgstr "Exporter le projet en ZIP"
+
+#: src/app/actions.rs
+msgid "File saved"
+msgstr "Fichier enregistré"
+
+#: src/app/actions.rs
+msgid "Press F11 or Esc to leave focus mode"
+msgstr "Appuyez sur F11 ou Échap pour quitter le mode concentration"
+
+#: src/app/actions.rs
+msgid "The rest of the document is still being compiled. Try again in a moment."
+msgstr "Le reste du document est encore en cours de compilation. Réessayez dans un instant."
+
+#: src/app/actions.rs src/preview.rs
+msgid "Compile first to produce a PDF."
+msgstr "Compilez d’abord pour obtenir un PDF."
+
+#: src/app/actions.rs src/commands.rs src/preview.rs
+msgid "Export PDF"
+msgstr "Exporter le PDF"
+
+#: src/app/actions.rs
+msgid "PDF saved to {path}"
+msgstr "PDF enregistré dans {path}"
+
+#: src/app/actions.rs src/editor.rs src/share.rs src/view/problems.rs
+msgid "Could not save {name}: {reason}."
+msgstr "Impossible d’enregistrer {name} : {reason}."
+
+#: src/app/compiling.rs
+msgid "Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live."
+msgstr "Installez rustyteX avec son programme d’installation pour Windows, qui contient TeX, ou installez MiKTeX ou TeX Live."
+
+#: src/app/compiling.rs
+msgid "Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended"
+msgstr "Installez-le avec : sudo dnf install texlive-xetex texlive-collection-latexrecommended"
+
+#: src/app/compiling.rs
+msgid "No .tex file found in this project. Create main.tex first."
+msgstr "Aucun fichier .tex dans ce projet. Créez d’abord main.tex."
+
+#: src/app/compiling.rs
+msgid "Nothing to compile"
+msgstr "Rien à compiler"
+
+#: src/app/compiling.rs
+msgid "No TeX engine found. {help}"
+msgstr "Aucun moteur TeX trouvé. {help}"
+
+#: src/app/compiling.rs
+msgid "No TeX engine"
+msgstr "Aucun moteur TeX"
+
+#: src/app/compiling.rs src/preview.rs src/view.rs
+msgid "Compiling…"
+msgstr "Compilation…"
+
+#: src/app/compiling.rs
+msgid "Compiled in {seconds} s"
+msgstr "Compilé en {seconds} s"
+
+#: src/app/compiling.rs
+msgid "rustyteX could not finish the compilation. Try again."
+msgstr "rustyteX n’a pas pu terminer la compilation. Réessayez."
+
+#: src/app/compiling.rs
+msgid "Compiled{name} in {chapter} s (all pages: {seconds} s)"
+msgstr "Compilé{name} en {chapter} s (toutes les pages : {seconds} s)"
+
+#: src/app/compiling.rs
+msgid "Compiled{name} in {seconds} s"
+msgstr "Compilé{name} en {seconds} s"
+
+#: src/app/compiling.rs
+msgid "LaTeX finished, but there is no PDF."
+msgstr "LaTeX a terminé, mais il n’y a pas de PDF."
+
+#: src/app/compiling.rs
+msgid "{reason} Recompile to make a new one."
+msgstr "{reason} Recompilez pour en créer un nouveau."
+
+#: src/app/compiling.rs
+msgid "rustyteX cannot show the PDF"
+msgstr "rustyteX ne peut pas afficher le PDF"
+
+#: src/app/compiling.rs
+msgid "PDF preview failed"
+msgstr "Échec de l’aperçu du PDF"
+
+#: src/app/compiling.rs
+msgid "Undo your last change, or look at the end of the log."
+msgstr "Annulez votre dernière modification, ou regardez la fin du journal."
+
+#: src/app/compiling.rs
+msgid "LaTeX stopped without saying why"
+msgstr "LaTeX s’est arrêté sans dire pourquoi"
+
+#: src/app/compiling.rs
+msgid "Compilation failed"
+msgstr "Échec de la compilation"
+
+#: src/app/dialogs.rs
+msgid "Replace in all files?"
+msgstr "Remplacer dans tous les fichiers ?"
+
+#: src/app/dialogs.rs
+msgid "\"{query}\" becomes \"{with}\" in {files} files. This cannot be undone."
+msgstr "« {query} » devient « {with} » dans {files} fichiers. Cette action est irréversible."
+
+#: src/app/dialogs.rs src/editor.rs
+msgid "Replace all"
+msgstr "Tout remplacer"
+
+#: src/app/dialogs.rs src/report.rs src/sync.rs src/tools.rs
+msgid "Cancel"
+msgstr "Annuler"
+
+#: src/app/dialogs.rs src/commands.rs src/view/welcome.rs
+msgid "New project"
+msgstr "Nouveau projet"
+
+#: src/app/dialogs.rs
+msgid "Project name"
+msgstr "Nom du projet"
+
+#: src/app/dialogs.rs
+msgid "My thesis"
+msgstr "Mon mémoire"
+
+#: src/app/dialogs.rs
+msgid "Location"
+msgstr "Emplacement"
+
+#: src/app/dialogs.rs
+msgid "Browse…"
+msgstr "Parcourir…"
+
+#: src/app/dialogs.rs
+msgid "Choose parent folder"
+msgstr "Choisir le dossier parent"
+
+#: src/app/dialogs.rs
+msgid "Create project"
+msgstr "Créer le projet"
+
+#: src/app/dialogs.rs src/commands.rs src/view/files.rs
+msgid "New file"
+msgstr "Nouveau fichier"
+
+#: src/app/dialogs.rs
+msgid "Name, with a folder if needed"
+msgstr "Nom, avec un dossier si nécessaire"
+
+#: src/app/dialogs.rs
+msgid "Create file"
+msgstr "Créer le fichier"
+
+#: src/app/dialogs.rs
+msgid "Enter a valid relative path such as chapter1.tex or sections/intro.tex."
+msgstr "Entrez un chemin relatif valide, par exemple chapitre1.tex ou sections/intro.tex."
+
+#: src/app/dialogs.rs
+msgid "Use a text/LaTeX extension: .tex, .bib, .sty, .cls, .txt or .md."
+msgstr "Utilisez une extension de texte ou de LaTeX : .tex, .bib, .sty, .cls, .txt ou .md."
+
+#: src/app/dialogs.rs
+msgid "A file with this name already exists."
+msgstr "Un fichier de ce nom existe déjà."
+
+#: src/app/dialogs.rs
+msgid "Could not create the file: {reason}."
+msgstr "Impossible de créer le fichier : {reason}."
+
+#: src/app/dialogs.rs
+msgid "Version {version}"
+msgstr "Version {version}"
+
+#: src/app/dialogs.rs
+msgid "An offline LaTeX reader and editor for Windows and Fedora."
+msgstr "Un lecteur et éditeur LaTeX hors ligne pour Windows et Fedora."
+
+#: src/app/dialogs.rs
+msgid "Project page"
+msgstr "Page du projet"
+
+#: src/app/dialogs.rs
+msgid "Check for updates at startup"
+msgstr "Rechercher les mises à jour au démarrage"
+
+#: src/app/dialogs.rs
+msgid "Looking for the version…"
+msgstr "Recherche de la version…"
+
+#: src/app/dialogs.rs
+msgid "TeX is not installed."
+msgstr "TeX n’est pas installé."
+
+#: src/app/dialogs.rs src/share.rs src/sync.rs src/view/problems.rs
+msgid "Close"
+msgstr "Fermer"
+
+#: src/app.rs
+msgid "Ready"
+msgstr "Prêt"
+
+#: src/app.rs
+msgid "Could not open {name}: {reason}."
+msgstr "Impossible d’ouvrir {name} : {reason}."
+
+#: src/app.rs
+msgid "Another program also changed {name}. Its version is in {path}"
+msgstr "Un autre programme a aussi modifié {name}. Sa version est dans {path}"
+
+#: src/app.rs
+msgid " Your text is kept in {path}"
+msgstr " Votre texte est conservé dans {path}"
+
+#: src/app.rs
+msgid "Could not save {name}: {reason}.{copy}"
+msgstr "Impossible d’enregistrer {name} : {reason}.{copy}"
+
+#: src/app.rs src/store.rs
+msgid "Could not open the folder {folder}: {reason}."
+msgstr "Impossible d’ouvrir le dossier {folder} : {reason}."
+
+#: src/app.rs
+msgid "“{part}” belongs to a document in “{folder}”, so that folder was opened"
+msgstr "« {part} » fait partie d’un document de « {folder} », ce dossier a donc été ouvert"
+
+#: src/app.rs
+msgid "That did not work. Try again."
+msgstr "Cela n’a pas fonctionné. Réessayez."
+
+#: src/app.rs
+msgid "Importing {name}…"
+msgstr "Importation de {name}…"
+
+#: src/app.rs
+msgid "Project imported from ZIP"
+msgstr "Projet importé depuis le ZIP"
+
+#: src/app.rs
+msgid "Project imported. One file has a new name, because Windows does not allow the old one"
+msgstr "Projet importé. Un fichier a un nouveau nom, car Windows n’autorise pas l’ancien"
+
+#: src/app.rs
+msgid "Project imported. {count} files have new names, because Windows does not allow the old ones"
+msgstr "Projet importé. {count} fichiers ont un nouveau nom, car Windows n’autorise pas les anciens"
+
+#: src/app.rs
+msgid "Exporting {name}…"
+msgstr "Exportation de {name}…"
+
+#: src/app.rs
+msgid "Project exported to {path}"
+msgstr "Projet exporté dans {path}"
+
+#: src/app.rs
+msgid "Exported, but without {names}"
+msgstr "Exporté, mais sans {names}"
+
+#: src/app.rs
+msgid "Your text is saved."
+msgstr "Votre texte est enregistré."
+
+#: src/app.rs
+msgid "rustyteX has to close because of a mistake in the program. {note}"
+msgstr "rustyteX doit se fermer à cause d’une erreur dans le programme. {note}"
+
+#: src/archive.rs
+msgid "it is damaged or incomplete. Download it again"
+msgstr "il est endommagé ou incomplet. Téléchargez-le à nouveau"
+
+#: src/archive.rs
+msgid "Could not open {name}: {why}."
+msgstr "Impossible d’ouvrir {name} : {why}."
+
+#: src/archive.rs
+msgid "Imported"
+msgstr "Importé"
+
+#: src/archive.rs src/templates.rs
+msgid "Could not create the folder {folder}: {reason}."
+msgstr "Impossible de créer le dossier {folder} : {reason}."
+
+#: src/archive.rs
+msgid "it is empty. Download it again"
+msgstr "il est vide. Téléchargez-le à nouveau"
+
+#: src/archive.rs
+msgid "it is a RAR file. Unpack it, then open the folder"
+msgstr "c’est un fichier RAR. Décompressez-le, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "it is a 7z file. Unpack it, then open the folder"
+msgstr "c’est un fichier 7z. Décompressez-le, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "it is a GZ file. Unpack it, then open the folder"
+msgstr "c’est un fichier GZ. Décompressez-le, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "it is a PDF"
+msgstr "c’est un PDF"
+
+#: src/archive.rs
+msgid "it is a web page. Sign in on the website, then download it again"
+msgstr "c’est une page web. Connectez-vous au site, puis téléchargez-le à nouveau"
+
+#: src/archive.rs
+msgid "it has a password. Unpack it yourself, then open the folder"
+msgstr "il est protégé par un mot de passe. Décompressez-le vous-même, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "it was packed in an unusual way. Unpack it yourself, then open the folder"
+msgstr "il a été compressé d’une manière inhabituelle. Décompressez-le vous-même, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "it has more than {count} files. Unpack it yourself, then open the folder"
+msgstr "il contient plus de {count} fichiers. Décompressez-le vous-même, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "{name} cannot be saved, because {reason}"
+msgstr "{name} ne peut pas être enregistré, car {reason}"
+
+#: src/archive.rs
+msgid "it is empty"
+msgstr "il est vide"
+
+#: src/archive.rs
+msgid "it has more than 600 MB. Unpack it yourself, then open the folder"
+msgstr "il contient plus de 600 Mo. Décompressez-le vous-même, puis ouvrez le dossier"
+
+#: src/archive.rs
+msgid "This folder has more than 2 GB of files. Move the document into a folder of its own."
+msgstr "Ce dossier contient plus de 2 Go de fichiers. Déplacez le document dans un dossier à part."
+
+#: src/archive.rs
+msgid "Could not export the project: {reason}."
+msgstr "Impossible d’exporter le projet : {reason}."
+
+#: src/collab.rs
+msgid "The copies of a file do not match."
+msgstr "Les copies d’un fichier ne correspondent pas."
+
+#: src/collab.rs
+msgid "message too long"
+msgstr "message trop long"
+
+#: src/collab.rs
+msgid "unknown message"
+msgstr "message inconnu"
+
+#: src/collab.rs
+msgid "there is no such address, or this computer is offline"
+msgstr "cette adresse n’existe pas, ou cet ordinateur est hors ligne"
+
+#: src/collab.rs
+msgid "This session is full."
+msgstr "Cette session est complète."
+
+#: src/collab.rs
+msgid "The other person uses a different version of rustyteX. Update both to the newest one."
+msgstr "L’autre personne utilise une version différente de rustyteX. Installez tous les deux la plus récente."
+
+#: src/collab.rs
+msgid "Guest"
+msgstr "Invité"
+
+#: src/collab.rs
+msgid "Try again, or ask for a new invitation."
+msgstr "Réessayez, ou demandez une nouvelle invitation."
+
+#: src/collab.rs
+msgid "The other person must be sharing now, be in the same network, and allow rustyteX in the firewall."
+msgstr "L’autre personne doit partager en ce moment, être sur le même réseau et autoriser rustyteX dans le pare-feu."
+
+#: src/collab.rs
+msgid "Could not connect to {address}: {reason}. {help}"
+msgstr "Impossible de se connecter à {address} : {reason}. {help}"
+
+#: src/collab.rs
+msgid "The session has ended, or the invitation is not valid any more."
+msgstr "La session est terminée, ou l’invitation n’est plus valable."
+
+#: src/collab.rs
+msgid "Not an address: {address}"
+msgstr "Ce n’est pas une adresse : {address}"
+
+#: src/collab.rs
+msgid "Could not listen on {address}: {reason}."
+msgstr "Impossible d’écouter sur {address} : {reason}."
+
+#: src/collab.rs
+msgid "The relay stopped: {reason}."
+msgstr "Le relais s’est arrêté : {reason}."
+
+#: src/commands.rs src/view.rs
+msgid "Recompile"
+msgstr "Recompiler"
+
+#: src/commands.rs src/editor.rs src/view.rs
+msgid "Find"
+msgstr "Rechercher"
+
+#: src/commands.rs src/view.rs
+msgid "Find and replace"
+msgstr "Rechercher et remplacer"
+
+#: src/commands.rs src/view.rs
+msgid "Find in project"
+msgstr "Rechercher dans le projet"
+
+#: src/commands.rs
+msgid "Show cursor position in PDF"
+msgstr "Montrer la position du curseur dans le PDF"
+
+#: src/commands.rs src/view.rs
+msgid "Present PDF"
+msgstr "Présenter le PDF"
+
+#: src/commands.rs
+msgid "Leave focus mode"
+msgstr "Quitter le mode concentration"
+
+#: src/commands.rs src/view.rs
+msgid "Focus mode"
+msgstr "Mode concentration"
+
+#: src/commands.rs src/view.rs
+msgid "Hide files"
+msgstr "Masquer les fichiers"
+
+#: src/commands.rs src/view.rs
+msgid "Show files"
+msgstr "Afficher les fichiers"
+
+#: src/commands.rs src/view.rs
+msgid "Hide outline"
+msgstr "Masquer le plan"
+
+#: src/commands.rs src/view.rs
+msgid "Show outline"
+msgstr "Afficher le plan"
+
+#: src/commands.rs src/view.rs
+msgid "Hide preview"
+msgstr "Masquer l’aperçu"
+
+#: src/commands.rs src/view.rs
+msgid "Show preview"
+msgstr "Afficher l’aperçu"
+
+#: src/commands.rs
+msgid "Hide page thumbnails"
+msgstr "Masquer les miniatures"
+
+#: src/commands.rs
+msgid "Show page thumbnails"
+msgstr "Afficher les miniatures"
+
+#: src/commands.rs src/view.rs
+msgid "Hide log"
+msgstr "Masquer le journal"
+
+#: src/commands.rs src/view.rs
+msgid "Show log"
+msgstr "Afficher le journal"
+
+#: src/commands.rs
+msgid "Insert {name}"
+msgstr "Insérer : {name}"
+
+#: src/commands.rs
+msgid "Use code editor"
+msgstr "Utiliser l’éditeur de code"
+
+#: src/commands.rs
+msgid "Use visual editor"
+msgstr "Utiliser l’éditeur visuel"
+
+#: src/commands.rs src/share.rs
+msgid "Work together"
+msgstr "Travailler à plusieurs"
+
+#: src/commands.rs src/sync.rs
+msgid "Sync with GitHub"
+msgstr "Synchroniser avec GitHub"
+
+#: src/commands.rs src/tools.rs src/view.rs
+msgid "Save"
+msgstr "Enregistrer"
+
+#: src/commands.rs
+msgid "Close tab"
+msgstr "Fermer l’onglet"
+
+#: src/commands.rs src/view.rs
+msgid "Close project"
+msgstr "Fermer le projet"
+
+#: src/commands.rs
+msgid "Turn live preview off"
+msgstr "Désactiver l’aperçu en direct"
+
+#: src/commands.rs
+msgid "Turn live preview on"
+msgstr "Activer l’aperçu en direct"
+
+#: src/commands.rs src/theme.rs src/view.rs
+msgid "Use light theme"
+msgstr "Utiliser le thème clair"
+
+#: src/commands.rs src/theme.rs src/view.rs
+msgid "Use dark theme"
+msgstr "Utiliser le thème sombre"
+
+#: src/commands.rs
+msgid "current"
+msgstr "actuel"
+
+#: src/commands.rs
+msgid "Spelling: {language}"
+msgstr "Orthographe : {language}"
+
+#: src/commands.rs src/view.rs
+msgid "Larger editor text"
+msgstr "Agrandir le texte de l’éditeur"
+
+#: src/commands.rs src/view.rs
+msgid "Smaller editor text"
+msgstr "Réduire le texte de l’éditeur"
+
+#: src/commands.rs src/view/welcome.rs
+msgid "Open folder"
+msgstr "Ouvrir un dossier"
+
+#: src/commands.rs src/view/welcome.rs
+msgid "Import ZIP"
+msgstr "Importer un ZIP"
+
+#: src/commands.rs src/sync.rs src/view/welcome.rs
+msgid "Clone from GitHub"
+msgstr "Cloner depuis GitHub"
+
+#: src/commands.rs src/report.rs
+msgid "Report a problem"
+msgstr "Signaler un problème"
+
+#: src/commands.rs src/view.rs
+msgid "About rustyteX"
+msgstr "À propos de rustyteX"
+
+#: src/commands.rs
+msgid "Search commands, files, headings and projects"
+msgstr "Rechercher commandes, fichiers, titres et projets"
+
+#: src/commands.rs
+msgid "Search commands"
+msgstr "Rechercher des commandes"
+
+#: src/commands.rs
+msgid "Nothing found"
+msgstr "Aucun résultat"
+
+#: src/compile/tex.rs
+msgid "LaTeX crashed. Try again, or undo your last change."
+msgstr "LaTeX a planté. Réessayez, ou annulez votre dernière modification."
+
+#: src/compile/tex.rs
+msgid "LaTeX could not run, because there is not enough memory. Close other programs, then try again."
+msgstr "LaTeX n’a pas pu fonctionner, car il n’y a pas assez de mémoire. Fermez d’autres programmes, puis réessayez."
+
+#: src/compile/tex.rs
+msgid "a part of it is missing. Install rustyteX again"
+msgstr "une partie du programme manque. Réinstallez rustyteX"
+
+#: src/compile/tex.rs
+msgid "the system blocks it. Allow it in your virus scanner, then try again"
+msgstr "le système le bloque. Autorisez-le dans votre antivirus, puis réessayez"
+
+#: src/compile/tex.rs
+msgid "it is damaged. Install rustyteX again"
+msgstr "le programme est endommagé. Réinstallez rustyteX"
+
+#: src/compile/tex.rs
+msgid "{program} could not be started, because {reason}."
+msgstr "{program} n’a pas pu démarrer, car {reason}."
+
+#: src/compile/tex.rs
+msgid "LaTeX could not save its files, because {reason}."
+msgstr "LaTeX n’a pas pu enregistrer ses fichiers, car {reason}."
+
+#: src/compile/tex.rs
+msgid "Compilation was stopped, because it took too long or wrote too much. Look for a loop that never ends."
+msgstr "La compilation a été arrêtée, car elle durait trop longtemps ou écrivait trop de données. Cherchez une boucle sans fin."
+
+#: src/compile.rs
+msgid "Root file is not inside the project folder."
+msgstr "Le fichier principal n’est pas dans le dossier du projet."
+
+#: src/compile.rs
+msgid "The project folder is not there any more. It was moved or renamed, or its drive is not connected."
+msgstr "Le dossier du projet n’existe plus. Il a été déplacé ou renommé, ou son disque n’est pas connecté."
+
+#: src/compile.rs
+msgid "The project folder contains the program {name}, which LaTeX could start by mistake. If you do not know where it comes from, delete it. Otherwise move it into a subfolder, then recompile."
+msgstr "Le dossier du projet contient le programme {name}, que LaTeX pourrait lancer par erreur. Si vous ne savez pas d’où il vient, supprimez-le. Sinon, déplacez-le dans un sous-dossier, puis recompilez."
+
+#: src/compile.rs
+msgid "The PDF is not complete. Try again."
+msgstr "Le PDF n’est pas complet. Réessayez."
+
+#: src/editor.rs
+msgid "Close {name}"
+msgstr "Fermer {name}"
+
+#: src/editor.rs
+msgid "Replaced {count} match"
+msgid_plural "Replaced {count} matches"
+msgstr[0] "{count} occurrence remplacée"
+msgstr[1] "{count} occurrences remplacées"
+
+#: src/editor.rs src/view/problems.rs
+msgid "No results"
+msgstr "Aucun résultat"
+
+#: src/editor.rs src/preview.rs
+msgid "{number} of {count}"
+msgstr "{number} sur {count}"
+
+#: src/editor.rs
+msgid "Previous match"
+msgstr "Résultat précédent"
+
+#: src/editor.rs
+msgid "Next match"
+msgstr "Résultat suivant"
+
+#: src/editor.rs
+msgid "Match case"
+msgstr "Respecter la casse"
+
+#: src/editor.rs src/share.rs
+msgid "Project"
+msgstr "Projet"
+
+#: src/editor.rs
+msgid "Search all files (Ctrl+Shift+F)"
+msgstr "Rechercher dans tous les fichiers (Ctrl+Shift+F)"
+
+#: src/editor.rs
+msgid "Close search"
+msgstr "Fermer la recherche"
+
+#: src/editor.rs
+msgid "Replace with"
+msgstr "Remplacer par"
+
+#: src/editor.rs
+msgid "Replace"
+msgstr "Remplacer"
+
+#: src/editor.rs
+msgid "No file open"
+msgstr "Aucun fichier ouvert"
+
+#: src/editor.rs
+msgid "Choose a file on the left, or create one."
+msgstr "Choisissez un fichier à gauche, ou créez-en un."
+
+#: src/editor.rs
+msgid "{width} × {height} pixels"
+msgstr "{width} × {height} pixels"
+
+#: src/editor.rs src/tools.rs
+msgid "Add to document"
+msgstr "Ajouter au document"
+
+#: src/editor.rs
+msgid "Show {name}"
+msgstr "Afficher {name}"
+
+#: src/editor.rs
+msgid "No suggestions"
+msgstr "Aucune suggestion"
+
+#: src/editor.rs
+msgid "Add \"{word}\" to dictionary"
+msgstr "Ajouter « {word} » au dictionnaire"
+
+#: src/editor.rs
+msgid "Cut"
+msgstr "Couper"
+
+#: src/editor.rs src/report.rs src/share.rs src/view/problems.rs
+msgid "Copy"
+msgstr "Copier"
+
+#: src/editor.rs
+msgid "Paste"
+msgstr "Coller"
+
+#: src/editor.rs src/view.rs
+msgid "Show in PDF"
+msgstr "Montrer dans le PDF"
+
+#: src/format.rs
+msgid "Normal text"
+msgstr "Texte normal"
+
+#: src/format.rs
+msgid "Chapter"
+msgstr "Chapitre"
+
+#: src/format.rs
+msgid "Section"
+msgstr "Section"
+
+#: src/format.rs
+msgid "Subsection"
+msgstr "Sous-section"
+
+#: src/format.rs
+msgid "Subsubsection"
+msgstr "Sous-sous-section"
+
+#: src/format.rs
+msgid "Paragraph"
+msgstr "Paragraphe"
+
+#: src/format.rs
+msgid "link text"
+msgstr "texte du lien"
+
+#: src/git.rs
+msgid "Git is off for this project, because its setting {setting} could start a program. If you downloaded the project, delete the folder .git in it. Otherwise remove the setting from .git/config."
+msgstr "Git est désactivé pour ce projet, car son paramètre {setting} pourrait lancer un programme. Si vous avez téléchargé le projet, supprimez le dossier .git qu’il contient. Sinon, retirez ce paramètre de .git/config."
+
+#: src/git.rs
+msgid "Could not start Git: {reason}."
+msgstr "Impossible de lancer Git : {reason}."
+
+#: src/git.rs
+msgid "New"
+msgstr "Nouveau"
+
+#: src/git.rs
+msgid "Deleted"
+msgstr "Supprimé"
+
+#: src/git.rs
+msgid "Changed"
+msgstr "Modifié"
+
+#: src/git.rs
+msgid "Renamed"
+msgstr "Renommé"
+
+#: src/git.rs
+msgid "Conflict"
+msgstr "Conflit"
+
+#: src/git.rs
+msgid "Enter an address such as https://github.com/name/project"
+msgstr "Entrez une adresse comme https://github.com/nom/projet"
+
+#: src/git.rs
+msgid "Remove the user name and password from the address. Git asks you to sign in."
+msgstr "Retirez le nom d’utilisateur et le mot de passe de l’adresse. Git vous demandera de vous connecter."
+
+#: src/git.rs
+msgid "There are no changes to commit."
+msgstr "Il n’y a aucune modification à valider."
+
+#: src/git.rs
+msgid "The project on the server has newer changes. Pull them first, then push again."
+msgstr "Le projet sur le serveur a des modifications plus récentes. Récupérez-les d’abord avec Pull, puis refaites un Push."
+
+#: src/git.rs
+msgid "You and someone else changed the same lines. Fix the marked places, then commit."
+msgstr "Quelqu’un d’autre et vous avez modifié les mêmes lignes. Corrigez les endroits marqués, puis faites un Commit."
+
+#: src/git.rs
+msgid "The new changes affect files that you also changed. Commit your changes first, then pull."
+msgstr "Les nouvelles modifications touchent des fichiers que vous avez aussi modifiés. Faites d’abord un Commit, puis un Pull."
+
+#: src/git.rs
+msgid "Choose a folder."
+msgstr "Choisissez un dossier."
+
+#: src/git.rs
+msgid "Could not create the folder {parent}: {reason}."
+msgstr "Impossible de créer le dossier {parent} : {reason}."
+
+#: src/help.rs
+msgid "This is only a part of a document"
+msgstr "Ce n’est qu’une partie d’un document"
+
+#: src/help.rs
+msgid "LaTeX needs a main file that begins with \\documentclass. If you have one, open the folder it is in. If not, turn this file into a document."
+msgstr "LaTeX a besoin d’un fichier principal qui commence par \\documentclass. Si vous en avez un, ouvrez le dossier où il se trouve. Sinon, transformez ce fichier en document."
+
+#: src/help.rs
+msgid "Make it a document"
+msgstr "En faire un document"
+
+#: src/help.rs
+msgid "Remove {text}"
+msgstr "Retirer {text}"
+
+#: src/help.rs
+msgid "Change to {text}"
+msgstr "Remplacer par {text}"
+
+#: src/help.rs
+msgid "Add the {name} package"
+msgstr "Ajouter le package {name}"
+
+#: src/help.rs
+msgid "Write ${formula}$"
+msgstr "Écrire ${formula}$"
+
+#: src/help.rs
+msgid "Add } at the end of the line"
+msgstr "Ajouter } à la fin de la ligne"
+
+#: src/help.rs
+msgid "LaTeX does not know a command here"
+msgstr "LaTeX ne connaît pas une commande utilisée ici"
+
+#: src/help.rs
+msgid "LaTeX does not know {command}"
+msgstr "LaTeX ne connaît pas {command}"
+
+#: src/help.rs
+msgid "It comes with the {name} package, which this document does not load."
+msgstr "Cette commande vient du package {name}, que ce document ne charge pas."
+
+#: src/help.rs
+msgid "Articles have no chapters. Use \\section, or change the first line to \\documentclass{report}."
+msgstr "Les articles n’ont pas de chapitres. Utilisez \\section, ou changez la première ligne en \\documentclass{report}."
+
+#: src/help.rs
+msgid "Change to \\section"
+msgstr "Remplacer par \\section"
+
+#: src/help.rs
+msgid "Switch this line off"
+msgstr "Désactiver cette ligne"
+
+#: src/help.rs
+msgid "It only works with pdfLaTeX. rustyteX uses XeLaTeX, where it is not needed."
+msgstr "Cela ne fonctionne qu’avec pdfLaTeX. rustyteX utilise XeLaTeX, qui n’en a pas besoin."
+
+#: src/help.rs
+msgid "It only works with LuaLaTeX. rustyteX uses XeLaTeX."
+msgstr "Cela ne fonctionne qu’avec LuaLaTeX. rustyteX utilise XeLaTeX."
+
+#: src/help.rs
+msgid "Did you mean {name}?"
+msgstr "Vouliez-vous dire {name} ?"
+
+#: src/help.rs
+msgid "Check the spelling. If it is right, the package that brings it is missing."
+msgstr "Vérifiez l’orthographe. Si elle est correcte, il manque le package qui fournit cette commande."
+
+#: src/help.rs
+msgid "LaTeX does not know the block “{name}”"
+msgstr "LaTeX ne connaît pas le bloc « {name} »"
+
+#: src/help.rs
+msgid "Did you mean {name}? Change it in \\begin and \\end."
+msgstr "Vouliez-vous dire {name} ? Changez-le dans \\begin et dans \\end."
+
+#: src/help.rs
+msgid "Define it before \\begin{document}, for example with \\newtheorem{{name}}{{name}}."
+msgstr "Définissez-le avant \\begin{document}, par exemple avec \\newtheorem{{name}}{{name}}."
+
+#: src/help.rs src/math.rs
+msgid "A } is missing"
+msgstr "Il manque une }"
+
+#: src/help.rs
+msgid "A command starts with { here, but it never ends. Add the } where its text ends."
+msgstr "Une commande commence ici par {, mais ne se termine jamais. Ajoutez la } à la fin de son texte."
+
+#: src/help.rs src/math.rs
+msgid "There is one } too many"
+msgstr "Il y a une } de trop"
+
+#: src/help.rs
+msgid "Delete it, or add the { that belongs to it."
+msgstr "Supprimez-la, ou ajoutez la { qui va avec."
+
+#: src/help.rs
+msgid "Remove the }"
+msgstr "Retirer la }"
+
+#: src/help.rs
+msgid "A { or } is missing"
+msgstr "Il manque une { ou une }"
+
+#: src/help.rs
+msgid "Every { needs a } in the same formula or paragraph."
+msgstr "Chaque { a besoin d’une } dans la même formule ou le même paragraphe."
+
+#: src/help.rs
+msgid "Write \\_"
+msgstr "Écrire \\_"
+
+#: src/help.rs
+msgid "_ only works in formulas"
+msgstr "_ ne fonctionne que dans les formules"
+
+#: src/help.rs
+msgid "To print it, write \\_. In a formula, put $ before and after it."
+msgstr "Pour l’afficher, écrivez \\_. Dans une formule, mettez $ avant et après."
+
+#: src/help.rs
+msgid "^ only works in formulas"
+msgstr "^ ne fonctionne que dans les formules"
+
+#: src/help.rs
+msgid "Put $ before and after the formula, for example $x^2$."
+msgstr "Mettez $ avant et après la formule, par exemple $x^2$."
+
+#: src/help.rs
+msgid "{name} only works in formulas"
+msgstr "{name} ne fonctionne que dans les formules"
+
+#: src/help.rs
+msgid "Put $ before and after the formula."
+msgstr "Mettez $ avant et après la formule."
+
+#: src/help.rs
+msgid "A formula does not end"
+msgstr "Une formule ne se termine pas"
+
+#: src/help.rs
+msgid "It starts with $ or \\[ but its end is missing. Formulas must not contain empty lines."
+msgstr "Elle commence par $ ou \\[ mais sa fin manque. Une formule ne doit pas contenir de ligne vide."
+
+#: src/help.rs
+msgid "There is a $ inside a formula"
+msgstr "Il y a un $ à l’intérieur d’une formule"
+
+#: src/help.rs
+msgid "Between \\[ and \\] the text already is a formula. Delete the $ signs there."
+msgstr "Entre \\[ et \\], le texte est déjà une formule. Supprimez les signes $ à cet endroit."
+
+#: src/help.rs
+msgid "Remove this $"
+msgstr "Retirer ce $"
+
+#: src/help.rs
+msgid "Two small letters at the same place"
+msgstr "Deux indices ou exposants au même endroit"
+
+#: src/help.rs
+msgid "Group them with braces, for example $x_{1,2}$ in place of $x_1_2$."
+msgstr "Regroupez-les avec des accolades, par exemple $x_{1,2}$ au lieu de $x_1_2$."
+
+#: src/help.rs
+msgid "& only works in tables"
+msgstr "& ne fonctionne que dans les tableaux"
+
+#: src/help.rs
+msgid "To print it, write \\&."
+msgstr "Pour l’afficher, écrivez \\&."
+
+#: src/help.rs
+msgid "Write \\&"
+msgstr "Écrire \\&"
+
+#: src/help.rs
+msgid "# has a special meaning in LaTeX"
+msgstr "# a un sens particulier en LaTeX"
+
+#: src/help.rs
+msgid "To print it, write \\#."
+msgstr "Pour l’afficher, écrivez \\#."
+
+#: src/help.rs
+msgid "Write \\#"
+msgstr "Écrire \\#"
+
+#: src/help.rs
+msgid "This table row has too many cells"
+msgstr "Cette ligne du tableau a trop de cellules"
+
+#: src/help.rs
+msgid "It has more & than the table has columns. Delete one, or add a letter such as c to the columns after \\begin{tabular}."
+msgstr "Elle contient plus de & que le tableau n’a de colonnes. Supprimez-en un, ou ajoutez une lettre, par exemple c, aux colonnes après \\begin{tabular}."
+
+#: src/help.rs
+msgid "End the row before with \\\\"
+msgstr "Terminer la ligne précédente par \\\\"
+
+#: src/help.rs
+msgid "A line of the table is at the wrong place"
+msgstr "Une ligne du tableau est au mauvais endroit"
+
+#: src/help.rs
+msgid "Lines such as \\hline only work in tables, and only after \\\\ at the end of a row."
+msgstr "Des lignes comme \\hline ne fonctionnent que dans les tableaux, et seulement après \\\\ à la fin d’une ligne."
+
+#: src/help.rs
+msgid "\\end{{name}} has no \\begin{{name}}"
+msgstr "\\end{{name}} n’a pas de \\begin{{name}}"
+
+#: src/help.rs
+msgid "Delete it, or add the beginning."
+msgstr "Supprimez-le, ou ajoutez le début."
+
+#: src/help.rs
+msgid "The block “{name}” does not end"
+msgstr "Le bloc « {name} » ne se termine pas"
+
+#: src/help.rs
+msgid "Add {command}"
+msgstr "Ajouter {command}"
+
+#: src/help.rs
+msgid "Write {command} where it ends."
+msgstr "Écrivez {command} là où il se termine."
+
+#: src/help.rs
+msgid "The list of sources is empty"
+msgstr "La liste des sources est vide"
+
+#: src/help.rs
+msgid "Cite at least one source with \\cite, or remove the list."
+msgstr "Citez au moins une source avec \\cite, ou retirez la liste."
+
+#: src/help.rs
+msgid "The list has no \\item"
+msgstr "La liste n’a pas de \\item"
+
+#: src/help.rs
+msgid "Every entry of a list starts with \\item."
+msgstr "Chaque élément d’une liste commence par \\item."
+
+#: src/help.rs
+msgid "\\item only works in lists"
+msgstr "\\item ne fonctionne que dans les listes"
+
+#: src/help.rs
+msgid "Put \\begin{itemize} before the first \\item and \\end{itemize} after the last one."
+msgstr "Mettez \\begin{itemize} avant le premier \\item et \\end{itemize} après le dernier."
+
+#: src/help.rs
+msgid "\\caption only works in figures and tables"
+msgstr "\\caption ne fonctionne que dans les figures et les tableaux"
+
+#: src/help.rs
+msgid "Put it between \\begin{figure} and \\end{figure}, or \\begin{table} and \\end{table}."
+msgstr "Mettez-le entre \\begin{figure} et \\end{figure}, ou entre \\begin{table} et \\end{table}."
+
+#: src/help.rs
+msgid "Too many lists inside each other"
+msgstr "Trop de listes imbriquées"
+
+#: src/help.rs
+msgid "LaTeX allows four. An \\end{itemize} may be missing."
+msgstr "LaTeX en autorise quatre. Il manque peut-être un \\end{itemize}."
+
+#: src/help.rs
+msgid "Remove the \\\\"
+msgstr "Retirer le \\\\"
+
+#: src/help.rs
+msgid "\\\\ is at the wrong place"
+msgstr "\\\\ est au mauvais endroit"
+
+#: src/help.rs
+msgid "There is no text before it that could end. For more space, use an empty line or \\vspace{1cm}."
+msgstr "Aucun texte avant lui ne pourrait se terminer. Pour plus d’espace, utilisez une ligne vide ou \\vspace{1cm}."
+
+#: src/help.rs
+msgid "There is text before \\begin{document}"
+msgstr "Il y a du texte avant \\begin{document}"
+
+#: src/help.rs
+msgid "Only settings belong there. Move the text after \\begin{document}."
+msgstr "Seuls des réglages ont leur place ici. Déplacez le texte après \\begin{document}."
+
+#: src/help.rs
+msgid "This command is too late"
+msgstr "Cette commande arrive trop tard"
+
+#: src/help.rs
+msgid "Move it up, before \\begin{document}."
+msgstr "Déplacez-la plus haut, avant \\begin{document}."
+
+#: src/help.rs
+msgid "The document has no \\documentclass"
+msgstr "Le document n’a pas de \\documentclass"
+
+#: src/help.rs
+msgid "The first line must name the kind of document, for example \\documentclass{article}."
+msgstr "La première ligne doit indiquer le type de document, par exemple \\documentclass{article}."
+
+#: src/help.rs
+msgid "The document has no end"
+msgstr "Le document n’a pas de fin"
+
+#: src/help.rs
+msgid "The last line must be \\end{document}."
+msgstr "La dernière ligne doit être \\end{document}."
+
+#: src/help.rs
+msgid "LaTeX had to stop here"
+msgstr "LaTeX a dû s’arrêter ici"
+
+#: src/help.rs
+msgid "The problem before this one is the reason."
+msgstr "Le problème précédent en est la cause."
+
+#: src/help.rs
+msgid "Change to \\renewcommand"
+msgstr "Remplacer par \\renewcommand"
+
+#: src/help.rs
+msgid "{name} already exists"
+msgstr "{name} existe déjà"
+
+#: src/help.rs
+msgid "Choose another name, or use \\renewcommand to change what it does."
+msgstr "Choisissez un autre nom, ou utilisez \\renewcommand pour changer ce que fait la commande."
+
+#: src/help.rs
+msgid "The package {name} is loaded twice"
+msgstr "Le package {name} est chargé deux fois"
+
+#: src/help.rs
+msgid "Keep one \\usepackage line for it, with all options."
+msgstr "Gardez une seule ligne \\usepackage pour lui, avec toutes les options."
+
+#: src/help.rs
+msgid "The language “{name}” is not installed"
+msgstr "La langue « {name} » n’est pas installée"
+
+#: src/help.rs
+msgid "Install it with one click above."
+msgstr "Installez-la en un clic ci-dessus."
+
+#: src/help.rs
+msgid "Check the spelling, or install the language above."
+msgstr "Vérifiez l’orthographe, ou installez la langue ci-dessus."
+
+#: src/help.rs
+msgid "The language “{name}” is not known"
+msgstr "La langue « {name} » n’est pas connue"
+
+#: src/help.rs
+msgid "The package {name} has no option “{option}”"
+msgstr "Le package {name} n’a pas d’option « {option} »"
+
+#: src/help.rs
+msgid "Check the spelling, or delete the option."
+msgstr "Vérifiez l’orthographe, ou supprimez l’option."
+
+#: src/help.rs
+msgid "The package inputenc is not needed"
+msgstr "Le package inputenc n’est pas nécessaire"
+
+#: src/help.rs
+msgid "It is for old documents. rustyteX uses UTF-8, which has all letters."
+msgstr "Il sert aux anciens documents. rustyteX utilise UTF-8, qui contient toutes les lettres."
+
+#: src/help.rs
+msgid "Use a name such as red, or define it with \\definecolor."
+msgstr "Utilisez un nom comme red, ou définissez-la avec \\definecolor."
+
+#: src/help.rs
+msgid "The color “{name}” is not known"
+msgstr "La couleur « {name} » n’est pas connue"
+
+#: src/help.rs
+msgid "A length has no unit"
+msgstr "Une longueur n’a pas d’unité"
+
+#: src/help.rs
+msgid "Write it with a unit, for example 3cm, 10mm or 12pt."
+msgstr "Écrivez-la avec une unité, par exemple 3cm, 10mm ou 12pt."
+
+#: src/help.rs
+msgid "A number is missing"
+msgstr "Il manque un nombre"
+
+#: src/help.rs
+msgid "LaTeX expects a number here."
+msgstr "LaTeX attend un nombre ici."
+
+#: src/help.rs
+msgid "There is no counter “{name}”"
+msgstr "Il n’y a pas de compteur « {name} »"
+
+#: src/help.rs
+msgid "Check the spelling, for example page, section or figure."
+msgstr "Vérifiez l’orthographe, par exemple page, section ou figure."
+
+#: src/help.rs
+msgid "\\left and \\right do not fit together"
+msgstr "\\left et \\right ne vont pas ensemble"
+
+#: src/help.rs
+msgid "Every \\left( needs a \\right) in the same formula."
+msgstr "Chaque \\left( a besoin d’un \\right) dans la même formule."
+
+#: src/help.rs
+msgid "\\verb cannot be used like this"
+msgstr "\\verb ne peut pas être utilisé ainsi"
+
+#: src/help.rs
+msgid "It must end in the same line, and does not work inside other commands. Use \\texttt{…} there."
+msgstr "Il doit se terminer sur la même ligne, et ne fonctionne pas dans d’autres commandes. Utilisez plutôt \\texttt{…}."
+
+#: src/help.rs
+msgid "Too many figures and tables wait for a place"
+msgstr "Trop de figures et de tableaux attendent une place"
+
+#: src/help.rs
+msgid "Write \\clearpage between them, so LaTeX prints those it has."
+msgstr "Écrivez \\clearpage entre eux, pour que LaTeX imprime ceux qu’il a déjà."
+
+#: src/help.rs
+msgid "This position of a figure or table is not known"
+msgstr "Cette position de figure ou de tableau n’est pas connue"
+
+#: src/help.rs
+msgid "The position H needs the float package."
+msgstr "La position H a besoin du package float."
+
+#: src/help.rs
+msgid "The columns of this table are not right"
+msgstr "Les colonnes de ce tableau ne sont pas correctes"
+
+#: src/help.rs
+msgid "Use l, c, r or p{3cm} for every column. X only works in tabularx, m{3cm} needs the array package."
+msgstr "Utilisez l, c, r ou p{3cm} pour chaque colonne. X ne fonctionne que dans tabularx, m{3cm} a besoin du package array."
+
+#: src/help.rs
+msgid "This programming language is not known"
+msgstr "Ce langage de programmation n’est pas connu"
+
+#: src/help.rs
+msgid "listings has no colors for it, for example for JavaScript. Remove the language option, or define it with \\lstdefinelanguage."
+msgstr "listings n’a pas de couleurs pour lui, par exemple pour JavaScript. Retirez l’option language, ou définissez-le avec \\lstdefinelanguage."
+
+#: src/help.rs
+msgid "Use the normal font"
+msgstr "Utiliser la police normale"
+
+#: src/help.rs
+msgid "The font “{name}” is not on this computer"
+msgstr "La police « {name} » n’est pas sur cet ordinateur"
+
+#: src/help.rs
+msgid "Install it, or choose another one."
+msgstr "Installez-la, ou choisissez-en une autre."
+
+#: src/help.rs
+msgid "Install it with one click above. If that does not find it, check the spelling."
+msgstr "Installez-le en un clic ci-dessus. S’il n’est pas trouvé, vérifiez l’orthographe."
+
+#: src/help.rs
+msgid "Did you mean {name}? If not, install it above."
+msgstr "Vouliez-vous dire {name} ? Sinon, installez-le ci-dessus."
+
+#: src/help.rs
+msgid "The package {name} is not installed"
+msgstr "Le package {name} n’est pas installé"
+
+#: src/help.rs
+msgid "The file {name} is not in the project"
+msgstr "Le fichier {name} n’est pas dans le projet"
+
+#: src/help.rs
+msgid "Undo your last change, or remove the last picture or font you added. The program that writes the PDF said: {why}"
+msgstr "Annulez votre dernière modification, ou retirez la dernière image ou police ajoutée. Le programme qui écrit le PDF a dit : {why}"
+
+#: src/help.rs
+msgid "The PDF could not be made"
+msgstr "Le PDF n’a pas pu être créé"
+
+#: src/help.rs
+msgid "This needs too much memory"
+msgstr "Cela demande trop de mémoire"
+
+#: src/help.rs
+msgid "Mostly a command calls itself without end. Look at the commands you defined."
+msgstr "Le plus souvent, une commande s’appelle elle-même sans fin. Regardez les commandes que vous avez définies."
+
+#: src/help.rs
+msgid "A file cannot be written"
+msgstr "Un fichier ne peut pas être écrit"
+
+#: src/help.rs
+msgid "Close other programs that use it, and check that the disk is not full."
+msgstr "Fermez les autres programmes qui l’utilisent, et vérifiez que le disque n’est pas plein."
+
+#: src/help.rs
+msgid "The LaTeX installation is damaged"
+msgstr "L’installation de LaTeX est endommagée"
+
+#: src/help.rs
+msgid "Install rustyteX again."
+msgstr "Réinstallez rustyteX."
+
+#: src/help.rs
+msgid "Look at this line and the ones before it."
+msgstr "Regardez cette ligne et celles qui la précèdent."
+
+#: src/help.rs
+msgid "Move it up"
+msgstr "La déplacer plus haut"
+
+#: src/help.rs
+msgid "Check the name, or add the file to the project. You can drop it on the window."
+msgstr "Vérifiez le nom, ou ajoutez le fichier au projet. Vous pouvez le déposer sur la fenêtre."
+
+#: src/help.rs
+msgid "Look at the file outside rustyteX, then recompile"
+msgstr "Regardez le fichier en dehors de rustyteX, puis recompilez"
+
+#: src/help.rs
+msgid "LaTeX cannot read {name}, because {reason}"
+msgstr "LaTeX ne peut pas lire {name}, car {reason}"
+
+#: src/help.rs
+msgid "The picture {name} is not in the project"
+msgstr "L’image {name} n’est pas dans le projet"
+
+#: src/help.rs
+msgid "LaTeX cannot read the picture {name}"
+msgstr "LaTeX ne peut pas lire l’image {name}"
+
+#: src/help.rs
+msgid "Convert it to PNG"
+msgstr "La convertir en PNG"
+
+#: src/help.rs
+msgid "It is a {kind} picture. LaTeX needs PNG, JPEG or PDF."
+msgstr "C’est une image {kind}. LaTeX a besoin de PNG, JPEG ou PDF."
+
+#: src/help.rs
+msgid "Nothing is labeled “{name}”"
+msgstr "Rien ne porte l’étiquette « {name} »"
+
+#: src/help.rs
+msgid "Add \\label{{name}} to what you mean, or check the spelling."
+msgstr "Ajoutez \\label{{name}} à l’élément visé, ou vérifiez l’orthographe."
+
+#: src/help.rs
+msgid "The source “{name}” is not in the bibliography"
+msgstr "La source « {name} » n’est pas dans la bibliographie"
+
+#: src/help.rs
+msgid "Add it to your .bib file, or check the spelling."
+msgstr "Ajoutez-la à votre fichier .bib, ou vérifiez l’orthographe."
+
+#: src/help.rs
+msgid "Two things are labeled “{name}”"
+msgstr "Deux éléments portent l’étiquette « {name} »"
+
+#: src/help.rs
+msgid "References to it may show the wrong number. Rename one of them."
+msgstr "Les renvois peuvent afficher le mauvais numéro. Renommez l’une des deux."
+
+#: src/help.rs
+msgid "The bibliography {name} is not in the project"
+msgstr "La bibliographie {name} n’est pas dans le projet"
+
+#: src/help.rs
+msgid "A part of the photo {name} is missing"
+msgstr "Il manque une partie de la photo {name}"
+
+#: src/help.rs
+msgid "Copy or download it again."
+msgstr "Copiez-la ou téléchargez-la à nouveau."
+
+#: src/help.rs
+msgid "Turn it"
+msgstr "La tourner"
+
+#: src/help.rs
+msgid "The photo {name} lies on its side"
+msgstr "La photo {name} est couchée sur le côté"
+
+#: src/help.rs
+msgid "LaTeX shows photos the way the camera was held."
+msgstr "LaTeX montre les photos telles que l’appareil a été tenu."
+
+#: src/help.rs
+msgid "Convert the files"
+msgstr "Convertir les fichiers"
+
+#: src/help.rs
+msgid "Some letters are lost in the PDF"
+msgstr "Certaines lettres manquent dans le PDF"
+
+#: src/help.rs
+msgid "A file is saved in an old format. rustyteX can convert it to UTF-8."
+msgstr "Un fichier est enregistré dans un ancien format. rustyteX peut le convertir en UTF-8."
+
+#: src/help.rs
+msgid "The PDF shows no Arabic letters"
+msgstr "Le PDF ne montre pas les lettres arabes"
+
+#: src/help.rs
+msgid "The font of this document has none. Choose one that has them, for example with \\usepackage{fontspec} and \\setmainfont{Amiri}, or leave this text out."
+msgstr "La police de ce document n’en a pas. Choisissez-en une qui les contient, par exemple avec \\usepackage{fontspec} et \\setmainfont{Amiri}, ou laissez ce texte de côté."
+
+#: src/help.rs
+msgid "The PDF does not show emoji ({found})"
+msgstr "Le PDF ne montre pas les emojis ({found})"
+
+#: src/help.rs
+msgid "LaTeX fonts have no emoji. Delete them, or insert them as pictures."
+msgstr "Les polices de LaTeX n’ont pas d’emojis. Supprimez-les, ou insérez-les comme images."
+
+#: src/help.rs
+msgid "The PDF does not show some characters ({found})"
+msgstr "Le PDF ne montre pas certains caractères ({found})"
+
+#: src/help.rs
+msgid "The font of this document does not have them. Choose another font, or write them with LaTeX commands."
+msgstr "La police de ce document ne les contient pas. Choisissez une autre police, ou écrivez-les avec des commandes LaTeX."
+
+#: src/help.rs
+msgid "LaTeX could not read {name}"
+msgstr "LaTeX n’a pas pu lire {name}"
+
+#: src/help.rs
+msgid "Another program used it for a moment. Recompile."
+msgstr "Un autre programme l’utilisait pendant un instant. Recompilez."
+
+#: src/help.rs
+msgid "{name} is a Word document. To use its text, copy it into a .tex file."
+msgstr "{name} est un document Word. Pour utiliser son texte, copiez-le dans un fichier .tex."
+
+#: src/help.rs
+msgid "{name} is packed. Unpack it first, then open the folder."
+msgstr "{name} est compressé. Décompressez-le d’abord, puis ouvrez le dossier."
+
+#: src/help.rs
+msgid "{name} is a PDF. Open the .tex file that it was made from."
+msgstr "{name} est un PDF. Ouvrez le fichier .tex à partir duquel il a été créé."
+
+#: src/help.rs
+msgid "{name} is a picture. Open a document first, then drop the picture into it."
+msgstr "{name} est une image. Ouvrez d’abord un document, puis déposez l’image dedans."
+
+#: src/help.rs
+msgid "rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."
+msgstr "rustyteX ne peut pas ouvrir {name}. Ouvrez un fichier .tex, un dossier ou un fichier ZIP."
+
+#: src/images.rs
+msgid "The file is damaged. Copy or export the picture again."
+msgstr "Le fichier est endommagé. Copiez ou exportez l’image à nouveau."
+
+#: src/images.rs
+msgid "It is not a picture but a web page. Download the picture itself again."
+msgstr "Ce n’est pas une image mais une page web. Téléchargez l’image elle-même à nouveau."
+
+#: src/images.rs
+msgid "The file is empty. Copy the picture again."
+msgstr "Le fichier est vide. Copiez l’image à nouveau."
+
+#: src/images.rs
+msgid "SVG pictures do not work in LaTeX. Save it as PDF, for example with Inkscape or your browser."
+msgstr "Les images SVG ne fonctionnent pas dans LaTeX. Enregistrez-la en PDF, par exemple avec Inkscape ou votre navigateur."
+
+#: src/images.rs
+msgid "It is a photo in the format of iPhones. Save it as JPEG, or choose Settings, Camera, Formats, Most Compatible on the phone."
+msgstr "C’est une photo au format des iPhone. Enregistrez-la en JPEG, ou choisissez Réglages, Appareil photo, Formats, Le plus compatible sur le téléphone."
+
+#: src/images.rs
+msgid "It is an AVIF picture. Save it as PNG, JPEG or PDF."
+msgstr "C’est une image AVIF. Enregistrez-la en PNG, JPEG ou PDF."
+
+#: src/images.rs
+msgid "It is a {kind} picture. Save it as PNG, JPEG or PDF."
+msgstr "C’est une image {kind}. Enregistrez-la en PNG, JPEG ou PDF."
+
+#: src/images.rs
+msgid "A part of the photo is missing. Copy or download it again."
+msgstr "Il manque une partie de la photo. Copiez-la ou téléchargez-la à nouveau."
+
+#: src/images.rs
+msgid "Could not copy the picture {name}: {reason}."
+msgstr "Impossible de copier l’image {name} : {reason}."
+
+#: src/images.rs
+msgid "Could not add {name}. {reason}"
+msgstr "Impossible d’ajouter {name}. {reason}"
+
+#: src/images.rs
+msgid "Could not convert the picture: {reason}."
+msgstr "Impossible de convertir l’image : {reason}."
+
+#: src/latex.rs
+msgid "your command"
+msgstr "votre commande"
+
+#: src/main.rs
+msgid "rustyteX cannot open its window. Update the driver of your graphics card, restart the computer, then try again."
+msgstr "rustyteX ne peut pas ouvrir sa fenêtre. Mettez à jour le pilote de votre carte graphique, redémarrez l’ordinateur, puis réessayez."
+
+#: src/main.rs
+msgid "rustyteX cannot start because of a mistake in the program. Install the newest version."
+msgstr "rustyteX ne peut pas démarrer à cause d’une erreur dans le programme. Installez la dernière version."
+
+#: src/math.rs
+msgid "This formula takes too long."
+msgstr "Cette formule prend trop de temps."
+
+#: src/math.rs
+msgid "This formula cannot be shown."
+msgstr "Cette formule ne peut pas être affichée."
+
+#: src/math.rs
+msgid "This formula is empty."
+msgstr "Cette formule est vide."
+
+#: src/packages.rs
+msgid "Could not start {program}: {reason}."
+msgstr "Impossible de lancer {program} : {reason}."
+
+#: src/packages.rs
+msgid "The package manager of TeX does not work."
+msgstr "Le gestionnaire de packages de TeX ne fonctionne pas."
+
+#: src/packages.rs
+msgid "Nothing was installed, because the password was not entered."
+msgstr "Rien n’a été installé, car le mot de passe n’a pas été saisi."
+
+#: src/packages.rs
+msgid "Fedora has no package for it."
+msgstr "Fedora n’a pas de package pour cela."
+
+#: src/packages.rs
+msgid "{file} does not belong to a package."
+msgstr "{file} n’appartient à aucun package."
+
+#: src/packages.rs
+msgid "No LaTeX package contains {file}. Check that its name is spelled correctly."
+msgstr "Aucun package LaTeX ne contient {file}. Vérifiez que son nom est bien écrit."
+
+#: src/packages.rs
+msgid "Install the package with the program you installed TeX with."
+msgstr "Installez le package avec le programme qui vous a servi à installer TeX."
+
+#: src/packages.rs
+msgid "{file} was installed, but TeX does not find it."
+msgstr "{file} a été installé, mais TeX ne le trouve pas."
+
+#: src/pdf.rs
+msgid "The PDF is damaged."
+msgstr "Le PDF est endommagé."
+
+#: src/pdf.rs
+msgid "The PDF has no pages."
+msgstr "Le PDF n’a pas de pages."
+
+#: src/pdf.rs
+msgid "Page out of range."
+msgstr "Page inexistante."
+
+#: src/pdf.rs
+msgid "The drawing failed."
+msgstr "Le dessin a échoué."
+
+#: src/pdf.rs
+msgid "Rendered page is empty."
+msgstr "La page dessinée est vide."
+
+#: src/preview.rs
+msgid "Preview"
+msgstr "Aperçu"
+
+#: src/preview.rs
+msgid "Page thumbnails"
+msgstr "Miniatures des pages"
+
+#: src/preview.rs
+msgid "Previous page"
+msgstr "Page précédente"
+
+#: src/preview.rs
+msgid "Next page"
+msgstr "Page suivante"
+
+#: src/preview.rs
+msgid "Export"
+msgstr "Exporter"
+
+#: src/preview.rs
+msgid "Present (F5)"
+msgstr "Présenter (F5)"
+
+#: src/preview.rs
+msgid "Zoom in"
+msgstr "Agrandir"
+
+#: src/preview.rs
+msgid "Fit width"
+msgstr "Ajuster à la largeur"
+
+#: src/preview.rs
+msgid "Zoom out"
+msgstr "Réduire"
+
+#: src/preview.rs src/view.rs
+msgid "TeX is not installed"
+msgstr "TeX n’est pas installé"
+
+#: src/preview.rs
+msgid "The document did not compile"
+msgstr "Le document n’a pas pu être compilé"
+
+#: src/preview.rs
+msgid "Fix the problems listed under the editor, then recompile."
+msgstr "Corrigez les problèmes affichés sous l’éditeur, puis recompilez."
+
+#: src/preview.rs
+msgid "No preview yet"
+msgstr "Pas encore d’aperçu"
+
+#: src/preview.rs
+msgid "Recompile to see the PDF here."
+msgstr "Recompilez pour voir le PDF ici."
+
+#: src/preview.rs
+msgid "This place has no matching source line."
+msgstr "Aucune ligne du code ne correspond à cet endroit."
+
+#: src/preview.rs
+msgid "This line is not in the PDF yet. Recompile first."
+msgstr "Cette ligne n’est pas encore dans le PDF. Recompilez d’abord."
+
+#: src/preview.rs
+msgid "Presentation"
+msgstr "Présentation"
+
+#: src/preview.rs
+msgid "Go to page {number}"
+msgstr "Aller à la page {number}"
+
+#: src/preview.rs
+msgid "Page {number} cannot be shown: {reason}"
+msgstr "La page {number} ne peut pas être affichée : {reason}"
+
+#: src/preview.rs
+msgid "Page {number}"
+msgstr "Page {number}"
+
+#: src/project.rs
+msgid "The welcome document is missing."
+msgstr "Le document de bienvenue est introuvable."
+
+#: src/project.rs
+msgid "Enter a project name."
+msgstr "Entrez un nom de projet."
+
+#: src/project.rs
+msgid "The project name is too long."
+msgstr "Le nom du projet est trop long."
+
+#: src/project.rs
+msgid "The name contains a character that cannot be seen."
+msgstr "Le nom contient un caractère invisible."
+
+#: src/project.rs
+msgid "The name cannot contain {character}"
+msgstr "Le nom ne peut pas contenir {character}"
+
+#: src/project.rs
+msgid "Enter a name."
+msgstr "Entrez un nom."
+
+#: src/project.rs
+msgid "Windows keeps the name {name} for itself. Choose another one."
+msgstr "Windows se réserve le nom {name}. Choisissez-en un autre."
+
+#: src/project.rs
+msgid "Folder already exists and is not empty: {folder}"
+msgstr "Le dossier existe déjà et n’est pas vide : {folder}"
+
+#: src/report.rs
+msgid "What did you do, and what happened?"
+msgstr "Qu’avez-vous fait, et que s’est-il passé ?"
+
+#: src/report.rs
+msgid "This opens a public page on GitHub, where you can read the report again and send it. Remove everything that others should not see."
+msgstr "Ceci ouvre une page publique sur GitHub, où vous pouvez relire le rapport avant de l’envoyer. Retirez tout ce que les autres ne doivent pas voir."
+
+#: src/report.rs
+msgid "Continue on GitHub"
+msgstr "Continuer sur GitHub"
+
+#: src/report.rs
+msgid "Copied the report"
+msgstr "Rapport copié"
+
+#: src/share.rs
+msgid "{name} was not saved, because it is outside the project."
+msgstr "{name} n’a pas été enregistré, car il est en dehors du projet."
+
+#: src/share.rs
+msgid "Send this invitation to the people who should join. Whoever has it can read and change this project."
+msgstr "Envoyez cette invitation aux personnes qui doivent participer. Toute personne qui l’a peut lire et modifier ce projet."
+
+#: src/share.rs
+msgid "They can join from anywhere."
+msgstr "Elles peuvent participer de n’importe où."
+
+#: src/share.rs
+msgid "They can join from the same network, such as your home or university. The firewall may ask you to allow it."
+msgstr "Elles peuvent participer depuis le même réseau, par exemple chez vous ou à l’université. Le pare-feu peut vous demander une autorisation."
+
+#: src/share.rs
+msgid "You are working in a shared project. Your copy stays on this computer when you leave."
+msgstr "Vous travaillez dans un projet partagé. Votre copie reste sur cet ordinateur quand vous le quittez."
+
+#: src/share.rs
+msgid "Nobody else is here yet"
+msgstr "Personne d’autre n’est encore là"
+
+#: src/share.rs
+msgid "{count} people"
+msgstr "{count} personnes"
+
+#: src/share.rs
+msgid "Your name, shown to the others"
+msgstr "Votre nom, visible par les autres"
+
+#: src/share.rs
+msgid "Share this project"
+msgstr "Partager ce projet"
+
+#: src/share.rs
+msgid "Everyone who joins gets the documents and pictures in {folder} ({files}, {size} MB)."
+msgstr "Chaque participant reçoit les documents et images de {folder} ({files}, {size} Mo)."
+
+#: src/share.rs
+msgid "{count} file"
+msgid_plural "{count} files"
+msgstr[0] "{count} fichier"
+msgstr[1] "{count} fichiers"
+
+#: src/share.rs
+msgid "Let people outside my network join, through a relay"
+msgstr "Permettre l’accès en dehors de mon réseau, par un relais"
+
+#: src/share.rs
+msgid "Address of the relay"
+msgstr "Adresse du relais"
+
+#: src/share.rs
+msgid "To run one, start rustytex --relay on any server. It only passes on encrypted data."
+msgstr "Pour en créer un, lancez rustytex --relay sur un serveur. Il ne transmet que des données chiffrées."
+
+#: src/share.rs
+msgid "Start sharing"
+msgstr "Commencer le partage"
+
+#: src/share.rs
+msgid "Join someone else's project"
+msgstr "Rejoindre le projet de quelqu’un"
+
+#: src/share.rs
+msgid "Invitation"
+msgstr "Invitation"
+
+#: src/share.rs
+msgid "Join"
+msgstr "Rejoindre"
+
+#: src/share.rs
+msgid "Stop sharing"
+msgstr "Arrêter le partage"
+
+#: src/share.rs
+msgid "Leave"
+msgstr "Quitter"
+
+#: src/share.rs
+msgid "Connecting…"
+msgstr "Connexion…"
+
+#: src/share.rs
+msgid "Invitation copied"
+msgstr "Invitation copiée"
+
+#: src/share.rs
+msgid "You left the shared project"
+msgstr "Vous avez quitté le projet partagé"
+
+#: src/share.rs
+msgid "Enter the address of the relay."
+msgstr "Entrez l’adresse du relais."
+
+#: src/share.rs
+msgid "This folder has too many or too large files to share. Move the project into a folder of its own."
+msgstr "Ce dossier contient des fichiers trop nombreux ou trop gros pour être partagés. Déplacez le projet dans un dossier à part."
+
+#: src/share.rs
+msgid "Could not start sharing"
+msgstr "Impossible de commencer le partage"
+
+#: src/share.rs
+msgid "Could not use the relay {relay}"
+msgstr "Impossible d’utiliser le relais {relay}"
+
+#: src/share.rs
+msgid "This is not a complete invitation. Copy it again from the message you got."
+msgstr "Cette invitation n’est pas complète. Copiez-la à nouveau depuis le message reçu."
+
+#: src/share.rs
+msgid "The session ended. {reason}"
+msgstr "La session est terminée. {reason}"
+
+#: src/share.rs
+msgid "The session has ended. You keep a copy of the project."
+msgstr "La session est terminée. Vous gardez une copie du projet."
+
+#: src/share.rs
+msgid "It sent something that is not allowed."
+msgstr "L’autre ordinateur a envoyé quelque chose qui n’est pas autorisé."
+
+#: src/share.rs
+msgid "{name} (shared)"
+msgstr "{name} (partagé)"
+
+#: src/share.rs
+msgid "Could not create a folder for the project: {reason}."
+msgstr "Impossible de créer un dossier pour le projet : {reason}."
+
+#: src/share.rs
+msgid "A file is missing."
+msgstr "Il manque un fichier."
+
+#: src/share.rs
+msgid "A file became too large."
+msgstr "Un fichier est devenu trop gros."
+
+#: src/share.rs
+msgid "{name} is here"
+msgstr "{name} est là"
+
+#: src/share.rs
+msgid "{name} left"
+msgstr "{name} a quitté la session"
+
+#: src/share.rs
+msgid "You joined the shared project"
+msgstr "Vous avez rejoint le projet partagé"
+
+#: src/share.rs
+msgid "It sent a file that is not allowed."
+msgstr "L’autre ordinateur a envoyé un fichier qui n’est pas autorisé."
+
+#: src/share.rs
+msgid "The project became too large."
+msgstr "Le projet est devenu trop gros."
+
+#: src/share.rs
+msgid "Could not keep your {path}: {reason}."
+msgstr "Impossible de garder votre {path} : {reason}."
+
+#: src/share.rs
+msgid "It sent a damaged file."
+msgstr "L’autre ordinateur a envoyé un fichier endommagé."
+
+#: src/share.rs
+msgid "Someone else made {path} first. Your version is now {name}."
+msgstr "Quelqu’un d’autre a créé {path} avant vous. Votre version s’appelle maintenant {name}."
+
+#: src/spell.rs
+msgid "Match the document"
+msgstr "Selon le document"
+
+#: src/spell.rs
+msgid "English"
+msgstr "Anglais"
+
+#: src/spell.rs
+msgid "French"
+msgstr "Français"
+
+#: src/spell.rs
+msgid "Off"
+msgstr "Désactivée"
+
+#: src/store.rs
+msgid "another program is using it. Close it there, then try again"
+msgstr "un autre programme l’utilise. Fermez-le là-bas, puis réessayez"
+
+#: src/store.rs
+msgid "the disk is full. Make some room, then try again"
+msgstr "le disque est plein. Libérez de la place, puis réessayez"
+
+#: src/store.rs
+msgid "the system does not allow it. The file or its folder may be write-protected"
+msgstr "le système ne l’autorise pas. Le fichier ou son dossier est peut-être protégé en écriture"
+
+#: src/store.rs
+msgid "the disk is write-protected"
+msgstr "le disque est protégé en écriture"
+
+#: src/store.rs
+msgid "the name has a character that is not allowed there"
+msgstr "le nom contient un caractère qui n’est pas autorisé à cet endroit"
+
+#: src/store.rs
+msgid "its path is too long. Move the project to a folder with a shorter one"
+msgstr "son chemin est trop long. Déplacez le projet dans un dossier dont le chemin est plus court"
+
+#: src/store.rs
+msgid "it is not there any more"
+msgstr "il n’est plus là"
+
+#: src/store.rs
+msgid "the drive or the network folder is not connected"
+msgstr "le disque ou le dossier réseau n’est pas connecté"
+
+#: src/store.rs
+msgid "it is still in the cloud. Go online and start OneDrive, then try again"
+msgstr "il est encore dans le cloud. Connectez-vous à Internet et lancez OneDrive, puis réessayez"
+
+#: src/store.rs
+msgid "the disk has an error in this place. Copy your work to another disk soon"
+msgstr "le disque a une erreur à cet endroit. Copiez vite votre travail sur un autre disque"
+
+#: src/store.rs
+msgid "Windows or the virus scanner blocks it"
+msgstr "Windows ou l’antivirus le bloque"
+
+#: src/store.rs
+msgid "there is not enough memory. Close other programs, then try again"
+msgstr "il n’y a pas assez de mémoire. Fermez d’autres programmes, puis réessayez"
+
+#: src/store.rs
+msgid "nobody answers there"
+msgstr "personne n’y répond"
+
+#: src/store.rs
+msgid "it took too long"
+msgstr "cela a pris trop de temps"
+
+#: src/store.rs
+msgid "there is no connection"
+msgstr "il n’y a pas de connexion"
+
+#: src/store.rs
+msgid "another program already uses this port"
+msgstr "un autre programme utilise déjà ce port"
+
+#: src/store.rs
+msgid "This file is damaged."
+msgstr "Ce fichier est endommagé."
+
+#: src/sync.rs
+msgid "Syncing with GitHub needs the free program Git, which is not installed yet."
+msgstr "Pour synchroniser avec GitHub, il faut le programme gratuit Git, qui n’est pas encore installé."
+
+#: src/sync.rs
+msgid "Install Git"
+msgstr "Installer Git"
+
+#: src/sync.rs
+msgid "Fedora may ask for your password."
+msgstr "Fedora peut demander votre mot de passe."
+
+#: src/sync.rs
+msgid "Download Git"
+msgstr "Télécharger Git"
+
+#: src/sync.rs
+msgid "Run the installer and keep its suggested settings. This window continues by itself afterwards."
+msgstr "Lancez le programme d’installation et gardez les réglages proposés. Cette fenêtre continuera ensuite toute seule."
+
+#: src/sync.rs
+msgid "Install it with the package manager of your system. This window continues by itself afterwards."
+msgstr "Installez-le avec le gestionnaire de packages de votre système. Cette fenêtre continuera ensuite toute seule."
+
+#: src/sync.rs
+msgid "Checking GitHub…"
+msgstr "Consultation de GitHub…"
+
+#: src/sync.rs
+msgid "GitHub: {count} file not committed"
+msgid_plural "GitHub: {count} files not committed"
+msgstr[0] "GitHub : {count} fichier sans commit"
+msgstr[1] "GitHub : {count} fichiers sans commit"
+
+#: src/sync.rs
+msgid "GitHub: there are new changes to pull"
+msgstr "GitHub : il y a de nouvelles modifications à récupérer (Pull)"
+
+#: src/sync.rs
+msgid "GitHub: {count} commit not pushed"
+msgid_plural "GitHub: {count} commits not pushed"
+msgstr[0] "GitHub : {count} commit pas encore envoyé"
+msgstr[1] "GitHub : {count} commits pas encore envoyés"
+
+#: src/sync.rs
+msgid "GitHub: everything is saved"
+msgstr "GitHub : tout est enregistré"
+
+#: src/sync.rs
+msgid "Installing Git…"
+msgstr "Installation de Git…"
+
+#: src/sync.rs
+msgid "Git is installed"
+msgstr "Git est installé"
+
+#: src/sync.rs
+msgid "Keep this project on GitHub to have a backup and to work on it with others."
+msgstr "Gardez ce projet sur GitHub pour avoir une sauvegarde et y travailler avec d’autres personnes."
+
+#: src/sync.rs
+msgid "1. Create an empty repository"
+msgstr "1. Créez un dépôt vide"
+
+#: src/sync.rs
+msgid "Open"
+msgstr "Ouvrez"
+
+#: src/sync.rs
+msgid "and choose Private if only you should see it."
+msgstr "et choisissez Private pour que personne d’autre ne le voie."
+
+#: src/sync.rs
+msgid "2. Paste its address here"
+msgstr "2. Collez son adresse ici"
+
+#: src/sync.rs
+msgid "Address"
+msgstr "Adresse"
+
+#: src/sync.rs
+msgid "Everything in the folder {folder} is uploaded."
+msgstr "Tout le contenu du dossier {folder} sera envoyé."
+
+#: src/sync.rs
+msgid "Connect and upload"
+msgstr "Connecter et envoyer"
+
+#: src/sync.rs
+msgid "Uploading…"
+msgstr "Envoi…"
+
+#: src/sync.rs
+msgid "First version"
+msgstr "Première version"
+
+#: src/sync.rs
+msgid "Only on this computer"
+msgstr "Seulement sur cet ordinateur"
+
+#: src/sync.rs
+msgid "Saving…"
+msgstr "Enregistrement…"
+
+#: src/sync.rs
+msgid "Git writes your name and email into every version you save."
+msgstr "Git inscrit votre nom et votre e-mail dans chaque version que vous enregistrez."
+
+#: src/sync.rs
+msgid "Your name"
+msgstr "Votre nom"
+
+#: src/sync.rs
+msgid "Your email"
+msgstr "Votre e-mail"
+
+#: src/sync.rs
+msgid "Pushed to GitHub"
+msgstr "Envoyé sur GitHub"
+
+#: src/sync.rs
+msgid "Changes committed"
+msgstr "Commit effectué"
+
+#: src/sync.rs
+msgid "Saved only on this computer."
+msgstr "Enregistré seulement sur cet ordinateur."
+
+#: src/sync.rs
+msgid "This branch is not on GitHub yet."
+msgstr "Cette branche n’est pas encore sur GitHub."
+
+#: src/sync.rs
+msgid "Up to date with GitHub."
+msgstr "À jour avec GitHub."
+
+#: src/sync.rs
+msgid "{count} commit not pushed yet."
+msgid_plural "{count} commits not pushed yet."
+msgstr[0] "{count} commit pas encore envoyé."
+msgstr[1] "{count} commits pas encore envoyés."
+
+#: src/sync.rs
+msgid "{count} new commit to pull from GitHub."
+msgid_plural "{count} new commits to pull from GitHub."
+msgstr[0] "{count} nouveau commit à récupérer depuis GitHub."
+msgstr[1] "{count} nouveaux commits à récupérer depuis GitHub."
+
+#: src/sync.rs
+msgid "No changes since the last commit."
+msgstr "Aucune modification depuis le dernier commit."
+
+#: src/sync.rs
+msgid "{count} file changed"
+msgid_plural "{count} files changed"
+msgstr[0] "{count} fichier modifié"
+msgstr[1] "{count} fichiers modifiés"
+
+#: src/sync.rs
+msgid "What did you change?"
+msgstr "Qu’avez-vous modifié ?"
+
+#: src/sync.rs
+msgid "For example: rewrite the introduction"
+msgstr "Par exemple : réécriture de l’introduction"
+
+#: src/sync.rs
+msgid "Commit and push"
+msgstr "Commit et push"
+
+#: src/sync.rs
+msgid "Pushing…"
+msgstr "Envoi (Push)…"
+
+#: src/sync.rs
+msgid "Commit"
+msgstr "Commit"
+
+#: src/sync.rs
+msgid "Push"
+msgstr "Push"
+
+#: src/sync.rs
+msgid "Cancel pull"
+msgstr "Annuler le Pull"
+
+#: src/sync.rs
+msgid "Cancelling…"
+msgstr "Annulation…"
+
+#: src/sync.rs
+msgid "Pull cancelled"
+msgstr "Pull annulé"
+
+#: src/sync.rs
+msgid "Pull"
+msgstr "Pull"
+
+#: src/sync.rs
+msgid "Pulling…"
+msgstr "Récupération (Pull)…"
+
+#: src/sync.rs
+msgid "Up to date with GitHub"
+msgstr "À jour avec GitHub"
+
+#: src/sync.rs
+msgid "Folder for the copy"
+msgstr "Dossier de la copie"
+
+#: src/sync.rs
+msgid "Clone"
+msgstr "Cloner"
+
+#: src/sync.rs
+msgid "Downloading…"
+msgstr "Téléchargement…"
+
+#: src/sync.rs
+msgid "This folder already exists: {folder}"
+msgstr "Ce dossier existe déjà : {folder}"
+
+#: src/templates.rs
+msgid "Every folder in here is a template of your own."
+msgstr "Chaque dossier placé ici est un modèle à vous."
+
+#: src/templates.rs
+msgid "1. Make a folder, for example “My university”."
+msgstr "1. Créez un dossier, par exemple « Mon université »."
+
+#: src/templates.rs
+msgid "2. Put a document into it: main.tex, the chapters, the logo and so on."
+msgstr "2. Mettez-y un document : main.tex, les chapitres, le logo, etc."
+
+#: src/templates.rs
+msgid "3. Write @TITLE@ where the name of the project belongs."
+msgstr "3. Écrivez @TITLE@ là où doit figurer le nom du projet."
+
+#: src/templates.rs
+msgid "4. If you like, add a picture of the first page with the name preview.png."
+msgstr "4. Si vous voulez, ajoutez une image de la première page nommée preview.png."
+
+#: src/templates.rs
+msgid "The template is then under File > New project in rustyteX."
+msgstr "Le modèle se trouve ensuite sous Fichier > Nouveau projet dans rustyteX."
+
+#: src/templates.rs
+msgid "There is no place for your own templates."
+msgstr "Il n’y a pas d’emplacement pour vos propres modèles."
+
+#: src/templates.rs
+msgid "Could not create {path}: {reason}."
+msgstr "Impossible de créer {path} : {reason}."
+
+#: src/templates.rs
+msgid "The file {name} of the template {template} cannot be read."
+msgstr "Le fichier {name} du modèle {template} ne peut pas être lu."
+
+#: src/theme.rs
+msgid "Dark theme"
+msgstr "Thème sombre"
+
+#: src/tools.rs
+msgid "Bold"
+msgstr "Gras"
+
+#: src/tools.rs
+msgid "Italic"
+msgstr "Italique"
+
+#: src/tools.rs
+msgid "Bulleted list"
+msgstr "Liste à puces"
+
+#: src/tools.rs
+msgid "Numbered list"
+msgstr "Liste numérotée"
+
+#: src/tools.rs
+msgid "Formula in text"
+msgstr "Formule dans le texte"
+
+#: src/tools.rs
+msgid "Formula on its own line"
+msgstr "Formule sur sa propre ligne"
+
+#: src/tools.rs
+msgid "Symbols"
+msgstr "Symboles"
+
+#: src/tools.rs
+msgid "Image"
+msgstr "Image"
+
+#: src/tools.rs
+msgid "Table"
+msgstr "Tableau"
+
+#: src/tools.rs
+msgid "Link"
+msgstr "Lien"
+
+#: src/tools.rs
+msgid "Citation"
+msgstr "Citation"
+
+#: src/tools.rs
+msgid "Reference"
+msgstr "Renvoi"
+
+#: src/tools.rs
+msgid "Added the {package} package to {document}"
+msgstr "Package {package} ajouté à {document}"
+
+#: src/tools.rs
+msgid "Could not add the {package} package to {document}: {reason}."
+msgstr "Impossible d’ajouter le package {package} à {document} : {reason}."
+
+#: src/tools.rs
+msgid "Open a .tex file to use this"
+msgstr "Ouvrez un fichier .tex pour utiliser ceci"
+
+#: src/tools.rs
+msgid "Insert pictures"
+msgstr "Insérer des images"
+
+#: src/tools.rs
+msgid "Pictures"
+msgstr "Images"
+
+#: src/tools.rs
+msgid "This table uses features that only the source editor can change"
+msgstr "Ce tableau utilise des fonctions que seul l’éditeur de code peut modifier"
+
+#: src/tools.rs
+msgid "Open a .tex file to paste an image"
+msgstr "Ouvrez un fichier .tex pour coller une image"
+
+#: src/tools.rs
+msgid "This picture is empty. Copy it again."
+msgstr "Cette image est vide. Copiez-la à nouveau."
+
+#: src/tools.rs
+msgid "Could not save the picture: {reason}."
+msgstr "Impossible d’enregistrer l’image : {reason}."
+
+#: src/tools.rs
+msgid "Open a .tex file to insert a picture"
+msgstr "Ouvrez un fichier .tex pour insérer une image"
+
+#: src/tools.rs
+msgid "Adding the picture…"
+msgstr "Ajout de l’image…"
+
+#: src/tools.rs
+msgid "Adding the pictures…"
+msgstr "Ajout des images…"
+
+#: src/tools.rs
+msgid "Inserted {path}"
+msgstr "{path} inséré"
+
+#: src/tools.rs
+msgid "Text style"
+msgstr "Style de texte"
+
+#: src/tools.rs
+msgid "More"
+msgstr "Plus"
+
+#: src/tools.rs
+msgid "Search symbols"
+msgstr "Rechercher des symboles"
+
+#: src/tools.rs
+msgid "Close symbols"
+msgstr "Fermer les symboles"
+
+#: src/tools.rs
+msgid "Best matches for your drawing"
+msgstr "Symboles les plus proches de votre dessin"
+
+#: src/tools.rs
+msgid "Results"
+msgstr "Résultats"
+
+#: src/tools.rs
+msgid "No symbols found"
+msgstr "Aucun symbole trouvé"
+
+#: src/tools.rs
+msgid "Edit table"
+msgstr "Modifier le tableau"
+
+#: src/tools.rs
+msgid "Insert table"
+msgstr "Insérer un tableau"
+
+#: src/tools.rs
+msgid "Paste cells from Excel or another spreadsheet with Ctrl+V."
+msgstr "Collez des cellules d’Excel ou d’un autre tableur avec Ctrl+V."
+
+#: src/tools.rs
+msgid "Add row"
+msgstr "Ajouter une ligne"
+
+#: src/tools.rs
+msgid "Add column"
+msgstr "Ajouter une colonne"
+
+#: src/tools.rs
+msgid "Line under the first row"
+msgstr "Trait sous la première ligne"
+
+#: src/tools.rs
+msgid "Caption (optional)"
+msgstr "Légende (facultative)"
+
+#: src/tools.rs
+msgid "Caption"
+msgstr "Légende"
+
+#: src/tools.rs
+msgid "The table was changed or deleted in the meantime. Copy your cells and open it again."
+msgstr "Le tableau a été modifié ou supprimé entre-temps. Copiez vos cellules et ouvrez-le à nouveau."
+
+#: src/tools.rs
+msgid "Column {number} is aligned left"
+msgstr "La colonne {number} est alignée à gauche"
+
+#: src/tools.rs
+msgid "Column {number} is centered"
+msgstr "La colonne {number} est centrée"
+
+#: src/tools.rs
+msgid "Column {number} is aligned right"
+msgstr "La colonne {number} est alignée à droite"
+
+#: src/tools.rs
+msgid "Delete column {number}"
+msgstr "Supprimer la colonne {number}"
+
+#: src/tools.rs
+msgid "Row {row}, column {column}"
+msgstr "Ligne {row}, colonne {column}"
+
+#: src/tools.rs
+msgid "Delete row {number}"
+msgstr "Supprimer la ligne {number}"
+
+#: src/tools.rs
+msgid "Visual editor"
+msgstr "Éditeur visuel"
+
+#: src/tools.rs
+msgid "Code"
+msgstr "Code"
+
+#: src/tools.rs
+msgid "Visual"
+msgstr "Visuel"
+
+#: src/tools.rs
+msgid "Show the source code"
+msgstr "Afficher le code source"
+
+#: src/tools.rs
+msgid "Show the visual editor"
+msgstr "Afficher l’éditeur visuel"
+
+#: src/tools.rs
+msgid "Draw a symbol"
+msgstr "Dessiner un symbole"
+
+#: src/tools.rs
+msgid "Clear drawing"
+msgstr "Effacer le dessin"
+
+#: src/tools.rs
+msgid "This document needs {name}"
+msgstr "Ce document a besoin de {name}"
+
+#: src/tools.rs
+msgid "Installing…"
+msgstr "Installation…"
+
+#: src/tools.rs
+msgid "Try again"
+msgstr "Réessayer"
+
+#: src/tools.rs
+msgid "Install"
+msgstr "Installer"
+
+#: src/tools.rs
+msgid "It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs."
+msgstr "Il n’est pas encore installé. rustyteX peut le télécharger depuis l’archive des packages LaTeX, avec tout ce dont ce document a encore besoin."
+
+#: src/tools.rs
+msgid "It is not installed yet. Fedora can download it, with anything else this document needs. It may ask for your password and take a few minutes."
+msgstr "Il n’est pas encore installé. Fedora peut le télécharger, avec tout ce dont ce document a encore besoin. Cela peut demander votre mot de passe et prendre quelques minutes."
+
+#: src/tools.rs
+msgid "It is not installed yet. Install it with the program you installed TeX with."
+msgstr "Il n’est pas encore installé. Installez-le avec le programme qui vous a servi à installer TeX."
+
+#: src/tools.rs
+msgid "{file} was installed, but TeX still does not find it."
+msgstr "{file} a été installé, mais TeX ne le trouve toujours pas."
+
+#: src/view/files.rs
+msgid "Files"
+msgstr "Fichiers"
+
+#: src/view/files.rs
+msgid "This folder is empty"
+msgstr "Ce dossier est vide"
+
+#: src/view/files.rs
+msgid "There are more files. Put your document in a folder of its own."
+msgstr "Il y a d’autres fichiers. Mettez votre document dans un dossier à part."
+
+#: src/view/files.rs
+msgid "Outline"
+msgstr "Plan"
+
+#: src/view/files.rs
+msgid "Untitled"
+msgstr "Sans titre"
+
+#: src/view/problems.rs
+msgid "Problems"
+msgstr "Problèmes"
+
+#: src/view/problems.rs
+msgid "Problems ({count})"
+msgstr "Problèmes ({count})"
+
+#: src/view/problems.rs
+msgid "Log"
+msgstr "Journal"
+
+#: src/view/problems.rs
+msgid "Search results"
+msgstr "Résultats de la recherche"
+
+#: src/view/problems.rs
+msgid "No problems"
+msgstr "Aucun problème"
+
+#: src/view/problems.rs
+msgid "This does not help? Report a problem"
+msgstr "Cela n’aide pas ? Signaler un problème"
+
+#: src/view/problems.rs
+msgid "{count} results in {files} files"
+msgstr "{count} résultats dans {files} fichiers"
+
+#: src/view/problems.rs
+msgid "The log appears here after compiling"
+msgstr "Le journal apparaît ici après la compilation"
+
+#: src/view/problems.rs
+msgid "Could not read {name}: {reason}."
+msgstr "Impossible de lire {name} : {reason}."
+
+#: src/view/problems.rs
+msgid "Could not keep a copy of the old file."
+msgstr "Impossible de garder une copie de l’ancien fichier."
+
+#: src/view/problems.rs
+msgid "Could not keep a copy of the old photo."
+msgstr "Impossible de garder une copie de l’ancienne photo."
+
+#: src/view/problems.rs
+msgid "The text has changed. Recompile and try again."
+msgstr "Le texte a changé. Recompilez et réessayez."
+
+#: src/view/problems.rs
+msgid "Done: {what}"
+msgstr "Fait : {what}"
+
+#: src/view/problems.rs
+msgid "{file}, line {line}"
+msgstr "{file}, ligne {line}"
+
+#: src/view/welcome.rs
+msgid "Write LaTeX and read the PDF, offline."
+msgstr "Écrivez en LaTeX et lisez le PDF, hors ligne."
+
+#: src/view/welcome.rs
+msgid "rustyteX {version} is available"
+msgstr "rustyteX {version} est disponible"
+
+#: src/view/welcome.rs
+msgid "You have {version}"
+msgstr "Vous avez la version {version}"
+
+#: src/view/welcome.rs
+msgid "Later"
+msgstr "Plus tard"
+
+#: src/view/welcome.rs
+msgid "Download"
+msgstr "Télécharger"
+
+#: src/view/welcome.rs
+msgid "Add your own"
+msgstr "Ajouter le vôtre"
+
+#: src/view/welcome.rs
+msgid "Start"
+msgstr "Démarrer"
+
+#: src/view/welcome.rs
+msgid "Join a shared project"
+msgstr "Rejoindre un projet partagé"
+
+#: src/view/welcome.rs
+msgid "Recent projects"
+msgstr "Projets récents"
+
+#: src/view/welcome.rs
+msgid "Projects you open will be listed here."
+msgstr "Les projets que vous ouvrez apparaîtront ici."
+
+#: src/view/welcome.rs
+msgid "Open the example project"
+msgstr "Ouvrir le projet d’exemple"
+
+#: src/view.rs
+msgid "File"
+msgstr "Fichier"
+
+#: src/view.rs
+msgid "New project…"
+msgstr "Nouveau projet…"
+
+#: src/view.rs
+msgid "New file…"
+msgstr "Nouveau fichier…"
+
+#: src/view.rs
+msgid "Open folder…"
+msgstr "Ouvrir un dossier…"
+
+#: src/view.rs
+msgid "Open recent"
+msgstr "Ouvrir un projet récent"
+
+#: src/view.rs
+msgid "Import ZIP…"
+msgstr "Importer un ZIP…"
+
+#: src/view.rs
+msgid "Clone from GitHub…"
+msgstr "Cloner depuis GitHub…"
+
+#: src/view.rs
+msgid "Export PDF…"
+msgstr "Exporter le PDF…"
+
+#: src/view.rs
+msgid "Work together…"
+msgstr "Travailler à plusieurs…"
+
+#: src/view.rs
+msgid "Sync with GitHub…"
+msgstr "Synchroniser avec GitHub…"
+
+#: src/view.rs
+msgid "Export project as ZIP…"
+msgstr "Exporter le projet en ZIP…"
+
+#: src/view.rs
+msgid "Quit"
+msgstr "Quitter"
+
+#: src/view.rs
+msgid "Edit"
+msgstr "Édition"
+
+#: src/view.rs
+msgid "Insert"
+msgstr "Insertion"
+
+#: src/view.rs
+msgid "View"
+msgstr "Affichage"
+
+#: src/view.rs
+msgid "Command palette…"
+msgstr "Palette de commandes…"
+
+#: src/view.rs
+msgid "Live preview"
+msgstr "Aperçu en direct"
+
+#: src/view.rs
+msgid "Compile by itself after typing"
+msgstr "Compiler automatiquement pendant la saisie"
+
+#: src/view.rs
+msgid "Language"
+msgstr "Langue"
+
+#: src/view.rs
+msgid "Spelling"
+msgstr "Orthographe"
+
+#: src/view.rs
+msgid "Help"
+msgstr "Aide"
+
+#: src/view.rs
+msgid "Report a problem…"
+msgstr "Signaler un problème…"
+
+#: src/view.rs
+msgid "{count} warning"
+msgid_plural "{count} warnings"
+msgstr[0] "{count} avertissement"
+msgstr[1] "{count} avertissements"
+
+#: src/view.rs
+msgid "{count} problem"
+msgid_plural "{count} problems"
+msgstr[0] "{count} problème"
+msgstr[1] "{count} problèmes"
+
+#: src/view.rs
+msgid "Line {line}, column {column}"
+msgstr "Ligne {line}, colonne {column}"
+
+#: src/view.rs
+msgid "{count} words"
+msgstr "{count} mots"
+
+#: src/visual.rs
+msgid "Table of contents"
+msgstr "Table des matières"
+
+#: src/visual.rs
+msgid "List of figures"
+msgstr "Table des figures"
+
+#: src/visual.rs
+msgid "List of tables"
+msgstr "Liste des tableaux"
+
+#: src/visual.rs
+msgid "Bibliography"
+msgstr "Bibliographie"
+
+#: src/visual.rs
+msgid "Contents of {file}"
+msgstr "Contenu de {file}"
+
+#: src/visual.rs
+msgid "Slide: {title}"
+msgstr "Diapositive : {title}"
+
+#: src/visual.rs
+msgid "Document settings"
+msgstr "Réglages du document"
+
+#: src/visual.rs
+msgid "Image not found"
+msgstr "Image introuvable"
+
+#: src/visual.rs
+msgid "This image cannot be shown"
+msgstr "Cette image ne peut pas être affichée"
+
+#: assets/templates/blank
+msgid "Blank"
+msgstr "Vide"
+
+#: assets/templates/article
+msgid "Article"
+msgstr "Article"
+
+#: assets/templates/report
+msgid "Report"
+msgstr "Rapport"
+
+#: assets/templates/thesis
+msgid "Thesis"
+msgstr "Mémoire ou thèse"
+
+#: assets/templates/paper
+msgid "Two-column paper"
+msgstr "Article à 2 colonnes"
+
+#: assets/templates/slides
+msgid "Slides"
+msgstr "Diapositives"
+
+#: assets/templates/lab-report
+msgid "Lab report"
+msgstr "Compte rendu de TP"
+
+#: assets/templates/homework
+msgid "Homework"
+msgstr "Devoir"
+
+#: assets/templates/exam
+msgid "Exam"
+msgstr "Examen"
+
+#: assets/templates/cv
+msgid "Modern CV"
+msgstr "CV moderne"
+
+#: assets/templates/resume
+msgid "Simple resume"
+msgstr "CV simple"
+
+#: assets/templates/letter
+msgid "Letter"
+msgstr "Lettre"
+
+#: assets/templates/cheat-sheet
+msgid "Cheat sheet"
+msgstr "Aide-mémoire"
+
+#: assets/templates/book
+msgid "Book"
+msgstr "Livre"
+
+#: assets/symbols/symbols.tsv
+msgid "Greek"
+msgstr "Grec"
+
+#: assets/symbols/symbols.tsv
+msgid "Operators"
+msgstr "Opérateurs"
+
+#: assets/symbols/symbols.tsv
+msgid "plus minus"
+msgstr "plus moins"
+
+#: assets/symbols/symbols.tsv
+msgid "minus plus"
+msgstr "moins plus"
+
+#: assets/symbols/symbols.tsv
+msgid "multiply cross"
+msgstr "multiplier fois croix"
+
+#: assets/symbols/symbols.tsv
+msgid "divide"
+msgstr "diviser"
+
+#: assets/symbols/symbols.tsv
+msgid "dot multiply"
+msgstr "point multiplier"
+
+#: assets/symbols/symbols.tsv
+msgid "star"
+msgstr "étoile"
+
+#: assets/symbols/symbols.tsv
+msgid "compose circle"
+msgstr "composée rond cercle"
+
+#: assets/symbols/symbols.tsv
+msgid "direct sum circle plus"
+msgstr "somme directe cercle plus"
+
+#: assets/symbols/symbols.tsv
+msgid "tensor circle times"
+msgstr "produit tensoriel cercle fois"
+
+#: assets/symbols/symbols.tsv
+msgid "circle dot"
+msgstr "cercle point"
+
+#: assets/symbols/symbols.tsv
+msgid "union"
+msgstr "union"
+
+#: assets/symbols/symbols.tsv
+msgid "intersection"
+msgstr "intersection"
+
+#: assets/symbols/symbols.tsv
+msgid "or"
+msgstr "ou"
+
+#: assets/symbols/symbols.tsv
+msgid "and"
+msgstr "et"
+
+#: assets/symbols/symbols.tsv
+msgid "difference"
+msgstr "différence"
+
+#: assets/symbols/symbols.tsv
+msgid "sigma"
+msgstr "somme"
+
+#: assets/symbols/symbols.tsv
+msgid "product"
+msgstr "produit"
+
+#: assets/symbols/symbols.tsv
+msgid "integral"
+msgstr "intégrale"
+
+#: assets/symbols/symbols.tsv
+msgid "double integral"
+msgstr "intégrale double"
+
+#: assets/symbols/symbols.tsv
+msgid "triple integral"
+msgstr "intégrale triple"
+
+#: assets/symbols/symbols.tsv
+msgid "contour integral"
+msgstr "intégrale curviligne contour"
+
+#: assets/symbols/symbols.tsv
+msgid "derivative"
+msgstr "dérivée partielle"
+
+#: assets/symbols/symbols.tsv
+msgid "gradient del"
+msgstr "gradient"
+
+#: assets/symbols/symbols.tsv
+msgid "root"
+msgstr "racine carrée"
+
+#: assets/symbols/symbols.tsv
+msgid "Relations"
+msgstr "Relations"
+
+#: assets/symbols/symbols.tsv
+msgid "less equal"
+msgstr "inférieur ou égal"
+
+#: assets/symbols/symbols.tsv
+msgid "greater equal"
+msgstr "supérieur ou égal"
+
+#: assets/symbols/symbols.tsv
+msgid "not equal"
+msgstr "différent non égal"
+
+#: assets/symbols/symbols.tsv
+msgid "identical congruent"
+msgstr "identique congru équivalent"
+
+#: assets/symbols/symbols.tsv
+msgid "similar tilde"
+msgstr "semblable équivalent"
+
+#: assets/symbols/symbols.tsv
+msgid "almost approximately"
+msgstr "environ presque égal"
+
+#: assets/symbols/symbols.tsv
+msgid "congruent isomorphic"
+msgstr "congru isomorphe"
+
+#: assets/symbols/symbols.tsv
+msgid "proportional"
+msgstr "proportionnel"
+
+#: assets/symbols/symbols.tsv
+msgid "much less"
+msgstr "très inférieur"
+
+#: assets/symbols/symbols.tsv
+msgid "much greater"
+msgstr "très supérieur"
+
+#: assets/symbols/symbols.tsv
+msgid "precedes"
+msgstr "précède"
+
+#: assets/symbols/symbols.tsv
+msgid "succeeds"
+msgstr "succède"
+
+#: assets/symbols/symbols.tsv
+msgid "subset equal"
+msgstr "inclus sous-ensemble"
+
+#: assets/symbols/symbols.tsv
+msgid "not subset"
+msgstr "non inclus"
+
+#: assets/symbols/symbols.tsv
+msgid "proper subset"
+msgstr "inclus strictement"
+
+#: assets/symbols/symbols.tsv
+msgid "element member"
+msgstr "appartient élément"
+
+#: assets/symbols/symbols.tsv
+msgid "contains"
+msgstr "contient"
+
+#: assets/symbols/symbols.tsv
+msgid "not element"
+msgstr "non appartenance"
+
+#: assets/symbols/symbols.tsv
+msgid "divides"
+msgstr "divise"
+
+#: assets/symbols/symbols.tsv
+msgid "not divides"
+msgstr "non divise"
+
+#: assets/symbols/symbols.tsv
+msgid "perpendicular orthogonal"
+msgstr "perpendiculaire orthogonal"
+
+#: assets/symbols/symbols.tsv
+msgid "proves"
+msgstr "démontre"
+
+#: assets/symbols/symbols.tsv
+msgid "satisfies"
+msgstr "satisfait"
+
+#: assets/symbols/symbols.tsv
+msgid "join"
+msgstr "jointure"
+
+#: assets/symbols/symbols.tsv
+msgid "defined"
+msgstr "défini par"
+
+#: assets/symbols/symbols.tsv
+msgid "Arrows"
+msgstr "Flèches"
+
+#: assets/symbols/symbols.tsv
+msgid "to"
+msgstr "vers"
+
+#: assets/symbols/symbols.tsv
+msgid "implied"
+msgstr "impliqué"
+
+#: assets/symbols/symbols.tsv
+msgid "implies"
+msgstr "implique"
+
+#: assets/symbols/symbols.tsv
+msgid "iff equivalent"
+msgstr "équivalence si et seulement si"
+
+#: assets/symbols/symbols.tsv
+msgid "maps"
+msgstr "associe"
+
+#: assets/symbols/symbols.tsv
+msgid "iff"
+msgstr "équivalence si et seulement si"
+
+#: assets/symbols/symbols.tsv
+msgid "injection"
+msgstr "injection"
+
+#: assets/symbols/symbols.tsv
+msgid "equilibrium"
+msgstr "équilibre"
+
+#: assets/symbols/symbols.tsv
+msgid "surjection"
+msgstr "surjection"
+
+#: assets/symbols/symbols.tsv
+msgid "Letters"
+msgstr "Lettres"
+
+#: assets/symbols/symbols.tsv
+msgid "natural numbers"
+msgstr "entiers naturels"
+
+#: assets/symbols/symbols.tsv
+msgid "integers"
+msgstr "entiers relatifs"
+
+#: assets/symbols/symbols.tsv
+msgid "rational"
+msgstr "nombres rationnels"
+
+#: assets/symbols/symbols.tsv
+msgid "real numbers"
+msgstr "nombres réels"
+
+#: assets/symbols/symbols.tsv
+msgid "complex"
+msgstr "nombres complexes"
+
+#: assets/symbols/symbols.tsv
+msgid "primes probability"
+msgstr "nombres premiers probabilité"
+
+#: assets/symbols/symbols.tsv
+msgid "quaternions"
+msgstr "quaternions"
+
+#: assets/symbols/symbols.tsv
+msgid "lagrangian laplace"
+msgstr "lagrangien laplace"
+
+#: assets/symbols/symbols.tsv
+msgid "hilbert"
+msgstr "hilbert"
+
+#: assets/symbols/symbols.tsv
+msgid "fourier"
+msgstr "fourier"
+
+#: assets/symbols/symbols.tsv
+msgid "planck"
+msgstr "planck"
+
+#: assets/symbols/symbols.tsv
+msgid "real part"
+msgstr "partie réelle"
+
+#: assets/symbols/symbols.tsv
+msgid "imaginary part"
+msgstr "partie imaginaire"
+
+#: assets/symbols/symbols.tsv
+msgid "cardinal"
+msgstr "cardinal"
+
+#: assets/symbols/symbols.tsv
+msgid "weierstrass"
+msgstr "weierstrass"
+
+#: assets/symbols/symbols.tsv
+msgid "Other"
+msgstr "Autres"
+
+#: assets/symbols/symbols.tsv
+msgid "infinity"
+msgstr "infini"
+
+#: assets/symbols/symbols.tsv
+msgid "for all"
+msgstr "pour tout quel que soit"
+
+#: assets/symbols/symbols.tsv
+msgid "there exists"
+msgstr "il existe"
+
+#: assets/symbols/symbols.tsv
+msgid "not exists"
+msgstr "non existence"
+
+#: assets/symbols/symbols.tsv
+msgid "not"
+msgstr "non négation"
+
+#: assets/symbols/symbols.tsv
+msgid "empty set"
+msgstr "ensemble vide"
+
+#: assets/symbols/symbols.tsv
+msgid "box"
+msgstr "carré boîte"
+
+#: assets/symbols/symbols.tsv
+msgid "qed"
+msgstr "cqfd"
+
+#: assets/symbols/symbols.tsv
+msgid "dots"
+msgstr "points de suspension"
+
+#: assets/symbols/symbols.tsv
+msgid "true"
+msgstr "vrai"
+
+#: assets/symbols/symbols.tsv
+msgid "false bottom"
+msgstr "faux"
+
+#: assets/symbols/symbols.tsv
+msgid "bracket"
+msgstr "crochet"
+
+#: assets/symbols/symbols.tsv
+msgid "ceiling"
+msgstr "plafond partie entière supérieure"
+
+#: assets/symbols/symbols.tsv
+msgid "floor"
+msgstr "plancher partie entière inférieure"
+
+#: assets/symbols/symbols.tsv
+msgid "norm"
+msgstr "norme"
+
+#: assets/symbols/symbols.tsv
+msgid "section"
+msgstr "section"
+
+#: assets/symbols/symbols.tsv
+msgid "paragraph"
+msgstr "paragraphe"

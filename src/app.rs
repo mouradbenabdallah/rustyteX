@@ -10,7 +10,7 @@ mod pages;
 pub use actions::TopAction;
 #[cfg(test)]
 pub use compiling::COMPLETE_EVERY;
-pub use compiling::{News, NO_TEX_HELP};
+pub use compiling::{no_tex_help, News};
 pub use dialogs::Dialog;
 pub use open_project::ProjectState;
 pub use pages::{page_column, render_width, PdfState, Zoom, PAGE_GAP};
@@ -167,7 +167,7 @@ impl App {
             completed: Instant::now(),
             outdated: false,
             stopped: false,
-            compile_msg: "Ready".into(),
+            compile_msg: t!("Ready").into(),
             pdf: None,
             texbin,
             tex_version,
@@ -249,7 +249,7 @@ impl App {
         };
         let name = name.to_string_lossy().into_owned();
         if let Err(e) = path.metadata() {
-            self.toast(format!("Could not open {name}: {}.", store::reason(&e)), true);
+            self.toast(t!("Could not open {name}: {reason}.", name, reason = store::reason(&e)), true);
             return false;
         }
         if name.to_ascii_lowercase().ends_with(".zip") {
@@ -316,15 +316,18 @@ impl App {
                     self.outdated = true;
                     self.git.refresh = true;
                     if let Some(kept) = kept {
-                        self.toast(format!("Another program also changed {rel}. Its version is in {}", kept.display()), true);
+                        self.toast(
+                            t!("Another program also changed {name}. Its version is in {path}", name = rel, path = kept.display()),
+                            true,
+                        );
                     }
                 }
                 Err(e) => {
                     // Try again after a while. Looking whether the file is free takes a moment.
                     p.last_edit = Some(Instant::now() + Duration::from_secs(4));
                     let copy = store::rescue(&p.root, &rel, &std::process::id().to_string(), p.buffer.as_bytes());
-                    let copy = copy.map_or(String::new(), |c| format!(" Your text is kept in {}", c.display()));
-                    let msg = format!("Could not save {rel}: {}.{copy}", store::reason(&e));
+                    let copy = copy.map_or(String::new(), |c| t!(" Your text is kept in {path}", path = c.display()));
+                    let msg = t!("Could not save {name}: {reason}.{copy}", name = rel, reason = store::reason(&e), copy);
                     self.toast(msg, true);
                     return false;
                 }
@@ -335,7 +338,10 @@ impl App {
 
     pub fn open_project(&mut self, dir: PathBuf, ctx: &egui::Context, auto_compile: bool) -> bool {
         if let Err(e) = fs::read_dir(&dir) {
-            self.toast(format!("Could not open the folder {}: {}.", project::short_path(&dir), store::reason(&e)), true);
+            self.toast(
+                t!("Could not open the folder {folder}: {reason}.", folder = project::short_path(&dir), reason = store::reason(&e)),
+                true,
+            );
             if e.kind() == std::io::ErrorKind::NotFound {
                 self.cfg.recent.retain(|p| *p != dir);
             }
@@ -367,7 +373,10 @@ impl App {
                 let part = p.name();
                 let opened = self.open_project(whole, ctx, auto_compile);
                 if let Some(p) = self.project.as_ref().filter(|_| opened) {
-                    self.toast(format!("“{part}” belongs to a document in “{}”, so that folder was opened", p.name()), false);
+                    self.toast(
+                        t!("“{part}” belongs to a document in “{folder}”, so that folder was opened", part, folder = p.name()),
+                        false,
+                    );
                 }
                 return opened;
             }
@@ -382,7 +391,7 @@ impl App {
                     p.update_index();
                 }
                 Err(e) => {
-                    self.toast(format!("Could not open {rel}: {}.", store::reason(&e)), true);
+                    self.toast(t!("Could not open {name}: {reason}.", name = rel, reason = store::reason(&e)), true);
                 }
             }
         }
@@ -432,7 +441,7 @@ impl App {
         self.compile_rx = None;
         self.drafted = None;
         self.compile_started = None;
-        self.compile_msg = "Ready".into();
+        self.compile_msg = t!("Ready").into();
         self.cursor = (1, 1);
     }
 
@@ -489,7 +498,7 @@ impl App {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.busy = None;
-                self.toast("That did not work. Try again.", true);
+                self.toast(t!("That did not work. Try again."), true);
             }
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));
@@ -508,7 +517,7 @@ impl App {
     }
 
     pub fn import(&mut self, zip: &Path, ctx: &egui::Context) {
-        let text = format!("Importing {}…", zip.file_name().unwrap_or_default().to_string_lossy());
+        let text = t!("Importing {name}…", name = zip.file_name().unwrap_or_default().to_string_lossy());
         let zip = zip.to_owned();
         let workspace = if cfg!(test) { zip.with_extension("imported") } else { project::default_workspace() };
         self.work(
@@ -519,9 +528,11 @@ impl App {
                 Ok((dir, renamed)) => {
                     if app.open_project(dir, ctx, true) {
                         let note = match renamed {
-                            0 => "Project imported from ZIP".to_owned(),
-                            1 => "Project imported. One file has a new name, because Windows does not allow the old one".into(),
-                            n => format!("Project imported. {n} files have new names, because Windows does not allow the old ones"),
+                            0 => t!("Project imported from ZIP").to_owned(),
+                            1 => t!("Project imported. One file has a new name, because Windows does not allow the old one").into(),
+                            n => {
+                                t!("Project imported. {count} files have new names, because Windows does not allow the old ones", count = n)
+                            }
                         };
                         app.toast(note, false);
                     }
@@ -536,15 +547,15 @@ impl App {
         if !self.save_active() {
             return;
         }
-        let text = format!("Exporting {}…", zip.file_name().unwrap_or_default().to_string_lossy());
+        let text = t!("Exporting {name}…", name = zip.file_name().unwrap_or_default().to_string_lossy());
         let to = zip.clone();
         self.work(
             ctx,
             text,
             move || archive::export(&root, &to),
             move |app, _, result| match result {
-                Ok(left_out) if left_out.is_empty() => app.toast(format!("Project exported to {}", zip.display()), false),
-                Ok(left_out) => app.toast(format!("Exported, but without {}", left_out.join("; ")), true),
+                Ok(left_out) if left_out.is_empty() => app.toast(t!("Project exported to {path}", path = zip.display()), false),
+                Ok(left_out) => app.toast(t!("Exported, but without {names}", names = left_out.join("; ")), true),
                 Err(e) => app.toast(e, true),
             },
         );
@@ -584,7 +595,7 @@ impl App {
         let text = match read_text(&p.root.join(rel)) {
             Ok(t) => t,
             Err(e) => {
-                self.toast(format!("Could not open {rel}: {}.", store::reason(&e)), true);
+                self.toast(t!("Could not open {name}: {reason}.", name = rel, reason = store::reason(&e)), true);
                 return false;
             }
         };
@@ -650,12 +661,12 @@ impl App {
     pub fn rescue_after_failure(&mut self) {
         self.write_shared();
         let saved = self.save_active();
-        let place = self.toast.take().filter(|_| !saved).map_or("Your text is saved.".into(), |(message, ..)| message);
+        let place = self.toast.take().filter(|_| !saved).map_or(t!("Your text is saved.").into(), |(message, ..)| message);
         if !cfg!(test) {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("rustyteX")
-                .set_description(format!("rustyteX has to close because of a mistake in the program. {place}"))
+                .set_description(t!("rustyteX has to close because of a mistake in the program. {note}", note = place))
                 .show();
         }
     }

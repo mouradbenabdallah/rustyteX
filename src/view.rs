@@ -106,14 +106,13 @@ impl App {
         let frame = Frame::new().fill(p.chrome).inner_margin(Margin::symmetric(8, 0));
         let mut shown = !self.focus;
         egui::Panel::top("top_bar").exact_size(42.0).frame(frame).show_collapsible(ui, &mut shown, |ui| {
-            let title = self.project.as_ref().map(ProjectState::name).unwrap_or_default();
-            ui.painter().text(ui.max_rect().center(), Align2::CENTER_CENTER, title, FontId::proportional(13.0), p.muted);
+            let center = ui.max_rect().center();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
                 let busy = self.compile_rx.is_some();
                 // Compiling after typing should not make the button flicker.
                 let waiting = busy && !self.quiet;
-                let text = if waiting { "Compiling…" } else { "Recompile" };
+                let text = if waiting { t!("Compiling…") } else { t!("Recompile") };
                 if self.project.is_some() {
                     compile = primary_button(ui, !waiting, text).on_hover_text("Ctrl+Enter").clicked();
                 }
@@ -129,23 +128,25 @@ impl App {
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(p.muted));
                 }
+                let buttons = ui.max_rect().right().min(ui.cursor().right());
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let mut menus = 0.0;
                     egui::MenuBar::new().ui(ui, |ui| {
-                        ui.menu_button("File", |ui| {
+                        ui.menu_button(t!("File"), |ui| {
                             ui.set_min_width(250.0);
                             let open = self.project.is_some();
-                            if menu_item(ui, "New project…", "") {
+                            if menu_item(ui, t!("New project…"), "") {
                                 action = Some(TopAction::NewProject);
                             }
-                            if open && menu_item(ui, "New file…", "Ctrl+N") {
+                            if open && menu_item(ui, t!("New file…"), "Ctrl+N") {
                                 action = Some(TopAction::NewFile);
                             }
                             ui.separator();
-                            if menu_item(ui, "Open folder…", "Ctrl+O") {
+                            if menu_item(ui, t!("Open folder…"), "Ctrl+O") {
                                 action = Some(TopAction::OpenFolder);
                             }
                             if !self.cfg.recent.is_empty() {
-                                ui.menu_button("Open recent", |ui| {
+                                ui.menu_button(t!("Open recent"), |ui| {
                                     ui.set_min_width(240.0);
                                     for path in &self.cfg.recent {
                                         let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
@@ -156,46 +157,46 @@ impl App {
                                     }
                                 });
                             }
-                            if menu_item(ui, "Import ZIP…", "") {
+                            if menu_item(ui, t!("Import ZIP…"), "") {
                                 action = Some(TopAction::ImportZip);
                             }
-                            if menu_item(ui, "Clone from GitHub…", "") {
+                            if menu_item(ui, t!("Clone from GitHub…"), "") {
                                 action = Some(TopAction::Clone);
                             }
                             ui.separator();
-                            if open && menu_item(ui, "Save", "Ctrl+S") {
+                            if open && menu_item(ui, t!("Save"), "Ctrl+S") {
                                 action = Some(TopAction::Save);
                             }
-                            if open && menu_item(ui, "Export PDF…", "Ctrl+E") {
+                            if open && menu_item(ui, t!("Export PDF…"), "Ctrl+E") {
                                 action = Some(TopAction::ExportPdf);
                             }
-                            if open && menu_item(ui, "Work together…", "") {
+                            if open && menu_item(ui, t!("Work together…"), "") {
                                 action = Some(TopAction::Share);
                             }
-                            if open && menu_item(ui, "Sync with GitHub…", "") {
+                            if open && menu_item(ui, t!("Sync with GitHub…"), "") {
                                 action = Some(TopAction::Git);
                             }
-                            if open && menu_item(ui, "Export project as ZIP…", "") {
+                            if open && menu_item(ui, t!("Export project as ZIP…"), "") {
                                 action = Some(TopAction::ExportZip);
                             }
                             if open {
                                 ui.separator();
                             }
-                            if open && menu_item(ui, "Close project", "") {
+                            if open && menu_item(ui, t!("Close project"), "") {
                                 action = Some(TopAction::CloseProject);
                             }
-                            if menu_item(ui, "Quit", "") {
+                            if menu_item(ui, t!("Quit"), "") {
                                 action = Some(TopAction::Quit);
                             }
                         });
                         if self.project.is_some() {
-                            ui.menu_button("Edit", |ui| {
+                            ui.menu_button(t!("Edit"), |ui| {
                                 ui.set_min_width(230.0);
                                 for (label, key, run) in [
-                                    ("Find", "Ctrl+F", TopAction::Find),
-                                    ("Find and replace", "Ctrl+H", TopAction::Replace),
-                                    ("Find in project", "Ctrl+Shift+F", TopAction::FindInProject),
-                                    ("Show in PDF", "Ctrl+J", TopAction::ShowInPdf),
+                                    (t!("Find"), "Ctrl+F", TopAction::Find),
+                                    (t!("Find and replace"), "Ctrl+H", TopAction::Replace),
+                                    (t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject),
+                                    (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
                                 ] {
                                     if menu_item(ui, label, key) {
                                         action = Some(run);
@@ -204,51 +205,61 @@ impl App {
                             });
                         }
                         if self.project.is_some() {
-                            ui.menu_button("Insert", |ui| {
+                            ui.menu_button(t!("Insert"), |ui| {
                                 ui.set_min_width(240.0);
                                 for (i, group) in tools::TOOLS.iter().enumerate() {
                                     if i > 0 {
                                         ui.separator();
                                     }
                                     for (name, shortcut, _, tool) in *group {
-                                        if menu_item(ui, name, shortcut) {
+                                        if menu_item(ui, lang::text(name), shortcut) {
                                             action = Some(TopAction::Tool(*tool));
                                         }
                                     }
                                 }
                             });
                         }
-                        ui.menu_button("View", |ui| {
+                        ui.menu_button(t!("View"), |ui| {
                             ui.set_min_width(210.0);
                             let open = self.project.is_some();
-                            if menu_item(ui, "Command palette…", "Ctrl+Shift+P") {
+                            if menu_item(ui, t!("Command palette…"), "Ctrl+Shift+P") {
                                 action = Some(TopAction::Palette);
                             }
                             ui.separator();
-                            if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+Shift+E") {
+                            if open && menu_item(ui, if self.show_files { t!("Hide files") } else { t!("Show files") }, "Ctrl+Shift+E") {
                                 self.show_files = !self.show_files;
                             }
-                            if open && menu_item(ui, if self.show_log { "Hide log" } else { "Show log" }, "Ctrl+L") {
+                            if open && menu_item(ui, if self.show_log { t!("Hide log") } else { t!("Show log") }, "Ctrl+L") {
                                 self.toggle_log();
                             }
                             if open {
-                                for (label, key, on, run) in [
-                                    ("Hide outline", "", self.show_outline, TopAction::ToggleOutline),
-                                    ("Hide preview", "", self.show_pdf, TopAction::TogglePdf),
-                                    ("Focus mode", "F11", true, TopAction::Focus),
-                                    ("Present PDF", "F5", true, TopAction::Present),
+                                for (label, key, run) in [
+                                    (if self.show_outline { t!("Hide outline") } else { t!("Show outline") }, "", TopAction::ToggleOutline),
+                                    (if self.show_pdf { t!("Hide preview") } else { t!("Show preview") }, "", TopAction::TogglePdf),
+                                    (t!("Focus mode"), "F11", TopAction::Focus),
+                                    (t!("Present PDF"), "F5", TopAction::Present),
                                 ] {
-                                    if menu_item(ui, &if on { label.to_owned() } else { label.replace("Hide", "Show") }, key) {
+                                    if menu_item(ui, label, key) {
                                         action = Some(run);
                                     }
                                 }
                                 ui.separator();
                             }
                             let mut live = self.cfg.live_preview;
-                            if ui.checkbox(&mut live, "Live preview").on_hover_text("Compile by itself after typing").changed() {
+                            if ui.checkbox(&mut live, t!("Live preview")).on_hover_text(t!("Compile by itself after typing")).changed() {
                                 action = Some(TopAction::ToggleLive);
                             }
-                            ui.menu_button("Spelling", |ui| {
+                            ui.menu_button(t!("Language"), |ui| {
+                                for language in &lang::ALL {
+                                    if ui.radio(lang::code() == language.code, language.name).clicked() {
+                                        self.cfg.language = language.code.to_owned();
+                                        lang::choose(language.code);
+                                        save_config(&self.cfg);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.menu_button(t!("Spelling"), |ui| {
                                 for language in Language::ALL {
                                     if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
                                         action = Some(TopAction::Spelling(language));
@@ -257,27 +268,36 @@ impl App {
                                 }
                             });
                             ui.separator();
-                            if menu_item(ui, "Larger editor text", "") {
+                            if menu_item(ui, t!("Larger editor text"), "") {
                                 self.change_font_size(1.0);
                             }
-                            if menu_item(ui, "Smaller editor text", "") {
+                            if menu_item(ui, t!("Smaller editor text"), "") {
                                 self.change_font_size(-1.0);
                             }
                             ui.separator();
-                            if menu_item(ui, if self.cfg.dark { "Use light theme" } else { "Use dark theme" }, "") {
+                            if menu_item(ui, if self.cfg.dark { t!("Use light theme") } else { t!("Use dark theme") }, "") {
                                 self.switch_theme();
                             }
                         });
-                        ui.menu_button("Help", |ui| {
+                        ui.menu_button(t!("Help"), |ui| {
                             ui.set_min_width(170.0);
-                            if menu_item(ui, "Report a problem…", "") {
+                            if menu_item(ui, t!("Report a problem…"), "") {
                                 action = Some(TopAction::Report);
                             }
-                            if menu_item(ui, "About rustyteX", "") {
+                            if menu_item(ui, t!("About rustyteX"), "") {
                                 action = Some(TopAction::About);
                             }
                         });
+                        // The bar itself takes all the space.
+                        menus = ui.cursor().left();
                     });
+                    // The name of the project is in the middle, between the menus and the buttons.
+                    let room = 2.0 * (center.x - menus).min(buttons - center.x) - 24.0;
+                    let name = self.project.as_ref().map(ProjectState::name).filter(|_| room > 40.0).unwrap_or_default();
+                    let mut job = egui::text::LayoutJob::simple_singleline(name, FontId::proportional(13.0), p.muted);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+                    let name = ui.painter().layout_job(job);
+                    ui.painter().galley(center - name.size() / 2.0, name, p.muted);
                 });
             });
         });
@@ -307,14 +327,16 @@ impl App {
             ui.horizontal_centered(|ui| {
                 let small = |text: String, color| RichText::new(text).size(12.0).color(color);
                 if self.texbin.is_none() {
-                    ui.label(small("TeX is not installed".into(), p.error)).on_hover_text(NO_TEX_HELP);
+                    ui.label(small(t!("TeX is not installed").into(), p.error)).on_hover_text(no_tex_help());
                 } else if self.errors.is_empty() {
                     ui.label(small(self.compile_msg.clone(), p.muted));
                 } else {
-                    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
                     let text = match self.errors.iter().filter(|e| !e.warning).count() {
-                        0 => small(format!("{}, {}", self.compile_msg, count(self.errors.len(), "warning")), p.muted),
-                        n => small(count(n, "problem"), p.error),
+                        0 => {
+                            let warnings = tn!("{count} warning", "{count} warnings", self.errors.len());
+                            small(format!("{}, {warnings}", self.compile_msg), p.muted)
+                        }
+                        problems => small(tn!("{count} problem", "{count} problems", problems), p.error),
                     };
                     if ui.add(egui::Label::new(text).sense(Sense::click())).clicked() {
                         self.bottom_tab = BottomTab::Problems;
@@ -325,8 +347,8 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 18.0;
                     if let Some(project) = self.project.as_ref().filter(|p| p.active.is_some()) {
                         let (line, column) = self.cursor;
-                        ui.label(small(format!("Line {line}, column {column}"), p.muted));
-                        ui.label(small(format!("{} words", project.buffer.split_whitespace().count()), p.muted));
+                        ui.label(small(t!("Line {line}, column {column}", line, column), p.muted));
+                        ui.label(small(t!("{count} words", count = project.buffer.split_whitespace().count()), p.muted));
                     }
                 });
             });

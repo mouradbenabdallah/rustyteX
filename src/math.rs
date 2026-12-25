@@ -255,12 +255,12 @@ fn loose_brace(formula: &str) -> Option<&'static str> {
         match c {
             '\\' => drop(letters.next()),
             '{' => open += 1,
-            '}' if open == 0 => return Some("There is one } too many."),
+            '}' if open == 0 => return Some(t!("There is one } too many")),
             '}' => open -= 1,
             _ => {}
         }
     }
-    (open > 0).then_some("A } is missing.")
+    (open > 0).then(|| t!("A } is missing"))
 }
 
 fn render_once(texbin: &Path, preamble: &str, list: &[&(String, bool)]) -> Vec<Outcome> {
@@ -331,15 +331,13 @@ fn render_once(texbin: &Path, preamble: &str, list: &[&(String, bool)]) -> Vec<O
         let last = i + 1 == parts.len() && !log.contains("FORMULA end\n");
         let [width, height, depth] = size[..] else {
             let known = !last || ended || timed_out;
-            out.push(
-                known.then(|| {
-                    Err(if timed_out && last { "This formula takes too long." } else { "This formula cannot be shown." }.to_owned())
-                }),
-            );
+            out.push(known.then(|| {
+                Err(if timed_out && last { t!("This formula takes too long.") } else { t!("This formula cannot be shown.") }.to_owned())
+            }));
             continue;
         };
         if width <= 0.0 {
-            out.push(Some(Err("This formula is empty.".into())));
+            out.push(Some(Err(t!("This formula is empty.").into())));
             continue;
         }
         if !complete {
@@ -479,10 +477,10 @@ mod tests {
     #[test]
     fn finds_formulas_and_skips_look_alikes() {
         let text = "é $x$ \\$5 % $né$\n\\[y\\] \\begin{align*}a&=b\\\\\\end{align*} $$z$$ \\(w\\) $open\n\nend";
-        let code = "\\verb|$no$| \\verb$no$ \\begin{lstlisting}\necho $PATH $HOME\n\\end{lstlisting} $v$";
-        assert_eq!(formulas(code).into_iter().map(|f| &code[f.body]).collect::<Vec<_>>(), ["v"]);
         let found: Vec<_> = formulas(text).into_iter().map(|f| (&text[f.body.clone()], f.display)).collect();
         assert_eq!(found, [("x", false), ("y", true), ("a&=b\\\\", true), ("z", true), ("w", false)]);
+        let code = "\\verb|$no$| \\verb$no$ \\begin{lstlisting}\necho $PATH $HOME\n\\end{lstlisting} $v$";
+        assert_eq!(formulas(code).into_iter().map(|f| &code[f.body]).collect::<Vec<_>>(), ["v"]);
     }
 
     #[test]
@@ -520,8 +518,8 @@ mod tests {
         assert!(fraction.height > 18.0 && fraction.depth > 5.0, "{} {}", fraction.height, fraction.depth);
         assert!(fraction.ink.iter().any(|a| *a > 200));
         assert_eq!(message(1), Some("Undefined control sequence."));
-        assert_eq!(message(2), Some("A } is missing."));
-        assert_eq!(message(3), Some("There is one } too many."));
+        assert_eq!(message(2), Some("A } is missing"));
+        assert_eq!(message(3), Some("There is one } too many"));
         assert_eq!(message(4), Some("Undefined control sequence."));
         assert!(result(5).unwrap().width > 8.0);
         // One that ends TeX does not take the others with it.

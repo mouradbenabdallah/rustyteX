@@ -29,6 +29,12 @@ Compression=lzma2
 LZMANumBlockThreads=4
 SolidCompression=yes
 WizardStyle=modern
+ShowLanguageDialog=auto
+
+; The one of the computer is used.
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

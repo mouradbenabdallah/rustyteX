@@ -120,7 +120,8 @@ fn run(program: &Path, args: &[&str], texbin: Option<&Path>) -> Result<(bool, St
         }
         command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stdout(out).stderr(err).spawn()
     };
-    let mut child = start().map_err(|e| format!("Could not start {}: {}.", program.display(), crate::store::reason(&e)))?;
+    let mut child =
+        start().map_err(|e| t!("Could not start {program}: {reason}.", program = program.display(), reason = crate::store::reason(&e)))?;
     let started = Instant::now();
     let success = loop {
         match child.try_wait() {
@@ -199,7 +200,7 @@ impl Tlmgr<'_> {
                 return Err(reason(&output));
             }
         }
-        Err("The package manager of TeX does not work.".to_owned())
+        Err(t!("The package manager of TeX does not work.").to_owned())
     }
 }
 
@@ -215,21 +216,27 @@ fn outdated(output: &str) -> Option<&str> {
     (year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())).then_some(year)
 }
 
-/// Installs system packages. Fedora asks for the password in a window of its own.
-pub fn dnf(names: &[&str]) -> Result<(), String> {
+/// Installs system packages. Returns false if there is no such package. Fedora asks for the
+/// password in a window of its own.
+fn dnf(names: &[&str]) -> Result<bool, String> {
     let root = quiet_command(Path::new("id")).arg("-u").output().is_ok_and(|o| o.stdout.trim_ascii() == b"0");
     let command = ["/usr/bin/dnf", "install", "-y"];
     let args: Vec<&str> = command.iter().chain(names).copied().collect();
     let (success, output) = if root { run(Path::new(args[0]), &args[1..], None)? } else { run(Path::new("pkexec"), &args, None)? };
     if success {
-        Ok(())
+        Ok(true)
     } else if output.contains("No match for argument") {
-        Err("Fedora has no package for it.".to_owned())
+        Ok(false)
     } else if output.contains("Not authorized") || output.contains("dismissed") {
-        Err("Nothing was installed, because the password was not entered.".to_owned())
+        Err(t!("Nothing was installed, because the password was not entered.").to_owned())
     } else {
         Err(reason(&output))
     }
+}
+
+/// Installs Git on Fedora.
+pub fn install_git() -> Result<(), String> {
+    dnf(&["git-core"])?.then_some(()).ok_or_else(|| t!("Fedora has no package for it.").to_owned())
 }
 
 /// Whether TeX finds the file.
@@ -241,13 +248,15 @@ fn finds(texbin: &Path, file: &str) -> bool {
 /// Installs the package that has the file. Blocks until it is done; needs the internet.
 pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
     if !is_package_file(file) {
-        return Err(format!("{file} does not belong to a package."));
+        return Err(t!("{file} does not belong to a package.", file));
     }
-    let unknown = || format!("No LaTeX package contains {file}. Check that its name is spelled correctly.");
+    let unknown = || t!("No LaTeX package contains {file}. Check that its name is spelled correctly.", file);
     match installer(texbin) {
         Some(Installer::Dnf) => {
             let name = if file == BIBER { "/usr/bin/biber".to_owned() } else { format!("tex({file})") };
-            dnf(&[&name]).map_err(|e| if e.starts_with("Fedora has no") { unknown() } else { e })?;
+            if !dnf(&[&name])? {
+                return Err(unknown());
+            }
         }
         Some(Installer::Tlmgr(program)) => {
             let mut tlmgr = Tlmgr { program: &program, texbin, options: Vec::new() };
@@ -271,10 +280,10 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
                 tlmgr.run(&["install", &package])?;
             }
         }
-        None => return Err("Install the package with the program you installed TeX with.".to_owned()),
+        None => return Err(t!("Install the package with the program you installed TeX with.").to_owned()),
     }
     if file != BIBER && !finds(texbin, file) {
-        return Err(format!("{file} was installed, but TeX does not find it."));
+        return Err(t!("{file} was installed, but TeX does not find it.", file));
     }
     Ok(())
 }

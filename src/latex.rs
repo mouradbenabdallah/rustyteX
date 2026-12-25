@@ -569,7 +569,7 @@ pub fn complete(text: &str, cursor: usize, files: &BTreeMap<String, FileInfo>, n
             });
             let own = files.values().flat_map(|f| &f.commands).map(|name| Suggestion {
                 label: format!("\\{name}"),
-                detail: "your command".into(),
+                detail: t!("your command").into(),
                 insert: format!("\\{name}"),
             });
             own.chain(known).collect()

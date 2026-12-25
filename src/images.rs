@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
+use crate::lang;
 use crate::store::{guarded, patiently, reason, write};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
@@ -14,7 +15,8 @@ use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
 /// The endings of files that are pictures, also of those that LaTeX cannot use.
 pub const ENDINGS: [&str; 13] = ["png", "jpg", "jpeg", "jfif", "pdf", "webp", "gif", "bmp", "svg", "heic", "heif", "avif", "tif"];
 
-const DAMAGED: &str = "The file is damaged. Copy or export the picture again.";
+/// The answer to a file that cannot be read as a picture.
+const DAMAGED: &str = later!("The file is damaged. Copy or export the picture again.");
 
 /// What a file really is, whatever its name says.
 pub fn kind(file: &[u8]) -> &'static str {
@@ -39,16 +41,16 @@ pub fn kind(file: &[u8]) -> &'static str {
 /// What to do with a file that LaTeX cannot use as a picture.
 pub fn advice(kind: &str) -> String {
     match kind {
-        "web page" => "It is not a picture but a web page. Download the picture itself again.".to_owned(),
-        "empty" => "The file is empty. Copy the picture again.".to_owned(),
-        "SVG" => "SVG pictures do not work in LaTeX. Save it as PDF, for example with Inkscape or your browser.".to_owned(),
-        "HEIC" => {
+        "web page" => t!("It is not a picture but a web page. Download the picture itself again.").to_owned(),
+        "empty" => t!("The file is empty. Copy the picture again.").to_owned(),
+        "SVG" => t!("SVG pictures do not work in LaTeX. Save it as PDF, for example with Inkscape or your browser.").to_owned(),
+        "HEIC" => t!(
             "It is a photo in the format of iPhones. Save it as JPEG, or choose Settings, Camera, Formats, Most Compatible on the phone."
-                .to_owned()
-        }
-        "AVIF" => "It is an AVIF picture. Save it as PNG, JPEG or PDF.".to_owned(),
-        "WebP" | "GIF" | "BMP" | "TIFF" => format!("It is a {kind} picture. Save it as PNG, JPEG or PDF."),
-        _ => DAMAGED.to_owned(),
+        )
+        .to_owned(),
+        "AVIF" => t!("It is an AVIF picture. Save it as PNG, JPEG or PDF.").to_owned(),
+        "WebP" | "GIF" | "BMP" | "TIFF" => t!("It is a {kind} picture. Save it as PNG, JPEG or PDF.", kind),
+        _ => lang::text(DAMAGED).to_owned(),
     }
 }
 
@@ -111,7 +113,7 @@ fn decode(file: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
         let space: &[u8] = if picture.color().has_color() { b"RGB " } else { b"GRAY" };
         Ok((picture, profile.filter(|p| p.get(16..20) == Some(space))))
     })
-    .map_err(|e| if e == DAMAGED { e } else { DAMAGED.to_owned() })
+    .map_err(|_| lang::text(DAMAGED).to_owned())
 }
 
 fn encode(picture: DynamicImage, profile: Option<Vec<u8>>, extension: &str) -> Option<Vec<u8>> {
@@ -140,7 +142,7 @@ fn usable(file: Vec<u8>) -> Result<(Vec<u8>, &'static str), String> {
     match kind {
         "PDF" => Ok((file, "pdf")),
         "PNG" => decode(&file).map(|_| (file, "png")),
-        "JPEG" if !has_end(&file) => Err("A part of the photo is missing. Copy or download it again.".to_owned()),
+        "JPEG" if !has_end(&file) => Err(t!("A part of the photo is missing. Copy or download it again.").to_owned()),
         "JPEG" if orientation(&file) == Orientation::NoTransforms => Ok((file, "jpg")),
         "JPEG" => {
             let turned = decode(&file).ok().and_then(|(picture, profile)| encode(picture, profile, "jpg"));
@@ -151,7 +153,7 @@ fn usable(file: Vec<u8>) -> Result<(Vec<u8>, &'static str), String> {
             // Photos from websites. As PNG, they would be many times larger.
             let photo = kind == "WebP" && !picture.color().has_alpha() && file[..file.len().min(1 << 16)].windows(4).any(|w| w == b"VP8 ");
             let extension = if photo { "jpg" } else { "png" };
-            Ok((encode(picture, profile, extension).ok_or(DAMAGED)?, extension))
+            Ok((encode(picture, profile, extension).ok_or_else(|| lang::text(DAMAGED))?, extension))
         }
         other => Err(advice(other)),
     }
@@ -160,8 +162,9 @@ fn usable(file: Vec<u8>) -> Result<(Vec<u8>, &'static str), String> {
 /// Copies a picture into this folder, so that LaTeX can use it. Returns its name there.
 pub fn add(from: &Path, folder: &Path) -> Result<String, String> {
     let shown = from.file_name().unwrap_or_default().to_string_lossy();
-    let failed = |e| format!("Could not copy the picture {shown}: {}.", reason(&e));
-    let (file, extension) = usable(patiently(|| fs::read(from)).map_err(failed)?).map_err(|e| format!("Could not add {shown}. {e}"))?;
+    let failed = |e| t!("Could not copy the picture {name}: {reason}.", name = shown, reason = reason(&e));
+    let (file, extension) = usable(patiently(|| fs::read(from)).map_err(failed)?)
+        .map_err(|e| t!("Could not add {name}. {reason}", name = shown, reason = e))?;
     let keep = |c: char| if c.is_alphanumeric() || "-_".contains(c) { c } else { '-' };
     let stem: String = from.file_stem().unwrap_or_default().to_string_lossy().chars().map(keep).collect();
     fs::create_dir_all(folder).map_err(failed)?;
@@ -182,10 +185,10 @@ pub fn add(from: &Path, folder: &Path) -> Result<String, String> {
 
 /// Makes a PNG or JPEG file from another picture, the right way up.
 pub fn convert(from: &Path, to: &Path) -> Result<(), String> {
-    let failed = |e| format!("Could not convert the picture: {}.", reason(&e));
+    let failed = |e| t!("Could not convert the picture: {reason}.", reason = reason(&e));
     let (picture, profile) = decode(&fs::read(from).map_err(failed)?)?;
     let extension = to.extension().unwrap_or_default().to_string_lossy();
-    write(to, &encode(picture, profile, &extension).ok_or(DAMAGED)?).map_err(failed)
+    write(to, &encode(picture, profile, &extension).ok_or_else(|| lang::text(DAMAGED))?).map_err(failed)
 }
 
 #[cfg(test)]

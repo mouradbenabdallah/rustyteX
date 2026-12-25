@@ -14,6 +14,53 @@ fn focus_mode_hides_the_panels() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// The places where a text is drawn.
+fn drawn(shape: &egui::Shape, text: &str) -> Vec<egui::Rect> {
+    match shape {
+        egui::Shape::Text(drawn) if drawn.galley.text() == text => vec![drawn.visual_bounding_rect()],
+        egui::Shape::Vec(shapes) => shapes.iter().flat_map(|shape| drawn(shape, text)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Texts in other languages are longer, and so are the names of some projects.
+#[test]
+fn buttons_have_space_in_every_language() {
+    let long = "Rapport de projet de fin d'études - Conception et réalisation d'une application web de gestion";
+    for (language, folder) in lang::ALL.iter().flat_map(|language| [(language, "space"), (language, long)]) {
+        lang::choose(language.code);
+        let (dir, mut ui) = open_app(folder);
+        ui.set_size(vec2(1000.0, 640.0));
+        let pages = vec![PageInfo { width: 595.0, height: 842.0 }; 128];
+        ui.state_mut().pdf = Some(PdfState::with_pages(Vec::new(), pages));
+        ui.run_steps(40);
+        // The bars above the files, the text and the PDF.
+        let mut bars: Vec<(String, egui::Rect)> = Vec::new();
+        for node in ui.root().children_recursive() {
+            let inside = node.accesskit_node();
+            let kind = inside.role();
+            let wanted = matches!(kind, Role::Button | Role::Label | Role::ComboBox) && inside.bounding_box().is_some();
+            let place = wanted.then(|| node.rect()).filter(|rect| rect.is_positive() && rect.top() < 110.0);
+            let name = format!("{kind:?} {:?}", inside.label().or_else(|| inside.value()));
+            bars.extend(place.map(|rect| (name, rect)));
+        }
+        assert!(bars.len() > 15, "{bars:?}");
+        let project = dir.file_name().unwrap().to_string_lossy();
+        let names: Vec<_> = ui.output().shapes.iter().flat_map(|shape| drawn(&shape.shape, &project)).collect();
+        assert!(names.len() == 1 && names[0].width() > 80.0, "{}: the name of the project is at {names:?}", language.code);
+        bars.push(("the name of the project".to_owned(), names[0]));
+        assert!(bars.iter().any(|(name, _)| name.contains("128")), "{}: no page number in {bars:?}", language.code);
+        for (i, (name, rect)) in bars.iter().enumerate() {
+            assert!(rect.left() >= 0.0 && rect.right() <= 1000.0, "{}: {name} is at {rect}", language.code);
+            for (other, place) in &bars[..i] {
+                let both = rect.intersect(*place);
+                assert!(both.width() < 1.0 || both.height() < 1.0, "{}: {name} is on {other}", language.code);
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 #[test]
 fn app_rests_when_nothing_happens() {
     let (dir, mut ui) = open_app("idle");

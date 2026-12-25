@@ -22,11 +22,11 @@ impl App {
                 ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(12.0);
                     let problems = match self.errors.len() {
-                        0 => "Problems".to_string(),
-                        n => format!("Problems ({n})"),
+                        0 => t!("Problems").to_string(),
+                        n => t!("Problems ({count})", count = n),
                     };
                     for (tab, label) in
-                        [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, "Log"), (BottomTab::Search, "Search results")]
+                        [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, t!("Log")), (BottomTab::Search, t!("Search results"))]
                     {
                         if tab == BottomTab::Search && !(self.find.open && self.find.project) {
                             continue;
@@ -47,8 +47,8 @@ impl App {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
-                        close = icon_button(ui, icon::CLOSE, "Close", true).clicked();
-                        if self.bottom_tab == BottomTab::Log && ui.button("Copy").clicked() {
+                        close = icon_button(ui, icon::CLOSE, t!("Close"), true).clicked();
+                        if self.bottom_tab == BottomTab::Log && ui.button(t!("Copy")).clicked() {
                             ui.ctx().copy_text(self.log.clone());
                         }
                     });
@@ -58,7 +58,7 @@ impl App {
                         BottomTab::Problems => {
                             install |= self.packages.show(ui, p, self.texbin.as_deref());
                             if self.errors.is_empty() && self.packages.missing.is_none() {
-                                ui.label(RichText::new("No problems").color(p.muted));
+                                ui.label(RichText::new(t!("No problems")).color(p.muted));
                             }
                             for entry in &self.errors {
                                 match problem_row(ui, p, entry) {
@@ -69,14 +69,14 @@ impl App {
                             }
                             if self.errors.iter().any(|e| !e.warning) {
                                 ui.add_space(4.0);
-                                report = ui.link(RichText::new("This does not help? Report a problem").size(12.0)).clicked();
+                                report = ui.link(RichText::new(t!("This does not help? Report a problem")).size(12.0)).clicked();
                             }
                         }
                         BottomTab::Search => {
                             let files = self.find.hits.iter().map(|h| &h.file).collect::<HashSet<_>>().len();
                             let text = match self.find.hits.len() {
-                                0 => "No results".into(),
-                                n => format!("{n} results in {files} files"),
+                                0 => t!("No results").into(),
+                                n => t!("{count} results in {files} files", count = n, files),
                             };
                             ui.label(RichText::new(text).size(12.0).color(p.muted));
                             ui.add_space(4.0);
@@ -102,7 +102,7 @@ impl App {
                             }
                         }
                         BottomTab::Log if self.log.trim().is_empty() => {
-                            ui.label(RichText::new("The log appears here after compiling").color(p.muted));
+                            ui.label(RichText::new(t!("The log appears here after compiling")).color(p.muted));
                         }
                         BottomTab::Log => {
                             ui.add(egui::Label::new(RichText::new(&self.log).monospace().size(12.0).color(p.muted)).wrap());
@@ -140,21 +140,22 @@ impl App {
             return;
         };
         let root = project.root.clone();
-        let failed = |what: &str, name: &str, e: std::io::Error| format!("Could not {what} {name}: {}.", store::reason(&e));
+        let not_read = |name: &str, e: std::io::Error| t!("Could not read {name}: {reason}.", name, reason = store::reason(&e));
+        let not_saved = |name: &str, e: std::io::Error| t!("Could not save {name}: {reason}.", name, reason = store::reason(&e));
         let result = (|| -> Result<(), String> {
             if fix.change == Change::Encoding {
                 for path in old_encodings(&root) {
                     let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
-                    let bytes = fs::read(&path).map_err(|e| failed("read", &rel, e))?;
-                    store::rescue(&root, &rel, "original", &bytes).ok_or("Could not keep a copy of the old file.")?;
-                    store::write(&path, decode(&bytes).0.as_bytes()).map_err(|e| failed("save", &rel, e))?;
+                    let bytes = fs::read(&path).map_err(|e| not_read(&rel, e))?;
+                    store::rescue(&root, &rel, "original", &bytes).ok_or(t!("Could not keep a copy of the old file."))?;
+                    store::write(&path, decode(&bytes).0.as_bytes()).map_err(|e| not_saved(&rel, e))?;
                 }
                 return Ok(());
             }
             if let Change::Turn(photo) = &fix.change {
                 let path = root.join(photo);
-                let bytes = fs::read(&path).map_err(|e| failed("read", photo, e))?;
-                store::rescue(&root, photo, "original", &bytes).ok_or("Could not keep a copy of the old photo.")?;
+                let bytes = fs::read(&path).map_err(|e| not_read(photo, e))?;
+                store::rescue(&root, photo, "original", &bytes).ok_or(t!("Could not keep a copy of the old photo."))?;
                 return crate::images::convert(&path, &path);
             }
             if let Change::Picture { from, to, .. } = &fix.change {
@@ -162,14 +163,14 @@ impl App {
             }
             let main = project.document().unwrap_or_default();
             let file = fix.change.file(&main).unwrap_or_default().to_owned();
-            let gone = "The text has changed. Recompile and try again.";
+            let gone = t!("The text has changed. Recompile and try again.");
             if project.active.as_ref() == Some(&file) {
                 project.buffer = fix.change.apply(&project.buffer).ok_or(gone)?;
             } else {
                 let path = root.join(&file);
-                let text = read_text(&path).map_err(|e| failed("read", &file, e))?;
+                let text = read_text(&path).map_err(|e| not_read(&file, e))?;
                 let new = fix.change.apply(&text).ok_or(gone)?;
-                store::write(&path, new.as_bytes()).map_err(|e| failed("save", &file, e))?;
+                store::write(&path, new.as_bytes()).map_err(|e| not_saved(&file, e))?;
             }
             Ok(())
         })();
@@ -177,7 +178,7 @@ impl App {
         self.text_changed();
         match result {
             Ok(()) => {
-                self.toast(format!("Done: {}", fix.label), false);
+                self.toast(t!("Done: {what}", what = fix.label), false);
                 self.recompile = true;
             }
             Err(message) => self.toast(message, true),
@@ -203,7 +204,7 @@ fn problem_row(ui: &mut egui::Ui, p: &Palette, problem: &crate::help::Problem) -
     let (title, small) = (FontId::new(13.0, egui::FontFamily::Name("semibold".into())), FontId::proportional(12.0));
     job.append(&problem.title, 0.0, TextFormat::simple(title.clone(), p.text));
     if let Some((file, line)) = &problem.place {
-        let place = format!("{file},\u{a0}line\u{a0}{line}");
+        let place = t!("{file},\u{a0}line\u{a0}{line}", file, line);
         // Behind the title if both fit into one line, and under it otherwise.
         let long = |text: &str, font: &FontId| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.text).size().x;
         if long(&problem.title, &title) + 12.0 + long(&place, &small) <= job.wrap.max_width {

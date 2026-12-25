@@ -60,31 +60,31 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let Some(pdf) = self.pdf.as_mut() else {
                             ui.add_space(6.0);
-                            ui.label(semibold("Preview"));
+                            ui.label(semibold(t!("Preview")));
                             return;
                         };
                         let last = pdf.pages.len() - 1;
-                        if icon_button(ui, icon::SIDEBAR, "Page thumbnails", true).clicked() {
+                        if icon_button(ui, icon::SIDEBAR, t!("Page thumbnails"), true).clicked() {
                             self.show_thumbs = !self.show_thumbs;
                         }
-                        if icon_button(ui, icon::UP, "Previous page", pdf.page > 0).clicked() {
+                        if icon_button(ui, icon::UP, t!("Previous page"), pdf.page > 0).clicked() {
                             pdf.go_to_page(pdf.page - 1);
                         }
-                        if icon_button(ui, icon::DOWN, "Next page", pdf.page < last).clicked() {
+                        if icon_button(ui, icon::DOWN, t!("Next page"), pdf.page < last).clicked() {
                             pdf.go_to_page(pdf.page + 1);
                         }
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} of {}", pdf.page + 1, last + 1)).color(p.muted));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            export = ui.button("Export PDF").clicked();
-                            present = icon_button(ui, icon::PRESENT, "Present (F5)", true).clicked();
+                            let text = if ui.available_width() < 345.0 { t!("Export") } else { t!("Export PDF") };
+                            export = ui.button(text).on_hover_text("Ctrl+E").clicked();
+                            present = icon_button(ui, icon::PRESENT, t!("Present (F5)"), true).clicked();
                             ui.add_space(4.0);
-                            if icon_button(ui, icon::PLUS, "Zoom in", pdf.target_scale() < MAX_ZOOM).clicked() {
+                            if icon_button(ui, icon::PLUS, t!("Zoom in"), pdf.target_scale() < MAX_ZOOM).clicked() {
                                 pdf.zoom_to(pdf.target_scale() * 1.2);
                             }
                             let label = format!("{:.0}%", pdf.last_scale * 100.0);
                             ui.menu_button(label, |ui| {
-                                if menu_item(ui, "Fit width", "") {
+                                if menu_item(ui, t!("Fit width"), "") {
                                     pdf.zoom = Zoom::Fit;
                                     pdf.zooming = true;
                                 }
@@ -94,8 +94,17 @@ impl App {
                                     }
                                 }
                             });
-                            if icon_button(ui, icon::MINUS, "Zoom out", pdf.target_scale() > MIN_ZOOM).clicked() {
+                            if icon_button(ui, icon::MINUS, t!("Zoom out"), pdf.target_scale() > MIN_ZOOM).clicked() {
                                 pdf.zoom_to(pdf.target_scale() / 1.2);
+                            }
+                            // The page number gets the space that is left.
+                            let (number, count) = (pdf.page + 1, last + 1);
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let shown = [t!("{number} of {count}", number, count), format!("{number}/{count}"), number.to_string()]
+                                .map(|text| ui.painter().layout_no_wrap(text, font.clone(), p.muted));
+                            let room = ui.available_width();
+                            if let Some(text) = shown.into_iter().find(|text| text.size().x <= room) {
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(text));
                             }
                         });
                     });
@@ -119,13 +128,13 @@ impl App {
                     return;
                 }
                 let (title, text) = if self.texbin.is_none() {
-                    ("TeX is not installed", NO_TEX_HELP)
+                    (t!("TeX is not installed"), no_tex_help())
                 } else if self.compile_rx.is_some() {
-                    ("Compiling…", "")
+                    (t!("Compiling…"), "")
                 } else if !self.errors.is_empty() {
-                    ("The document did not compile", "Fix the problems listed under the editor, then recompile.")
+                    (t!("The document did not compile"), t!("Fix the problems listed under the editor, then recompile."))
                 } else {
-                    ("No preview yet", "Recompile to see the PDF here.")
+                    (t!("No preview yet"), t!("Recompile to see the PDF here."))
                 };
                 ui.add_space(ui.available_height() * 0.38);
                 ui.vertical_centered(|ui| {
@@ -154,7 +163,7 @@ impl App {
             .and_then(|s| s.source_at(page, x, y))
             .and_then(|(file, line)| Some((latex::joined(&self.sync_folder, file)?, line)));
         let Some((file, line)) = found else {
-            self.toast("This place has no matching source line.", false);
+            self.toast(t!("This place has no matching source line."), false);
             return;
         };
         if self.select_file(&file) {
@@ -174,14 +183,14 @@ impl App {
                 self.show_pdf = true;
                 pdf.reveal(page, area);
             }
-            _ if explain => self.toast("This line is not in the PDF yet. Recompile first.", false),
+            _ if explain => self.toast(t!("This line is not in the PDF yet. Recompile first."), false),
             _ => {}
         }
     }
 
     pub fn start_presentation(&mut self, ctx: &egui::Context) {
         let Some(pdf) = self.pdf.as_ref() else {
-            self.toast("Compile first to produce a PDF.", true);
+            self.toast(t!("Compile first to produce a PDF."), true);
             return;
         };
         let now = Instant::now();
@@ -216,7 +225,7 @@ impl App {
         egui::CentralPanel::default().frame(Frame::new().fill(Color32::BLACK)).show(ui, |ui| {
             let screen = ui.max_rect();
             let response = ui.interact(screen, Id::unique("presentation"), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Presentation"));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t!("Presentation")));
             if response.clicked() {
                 target += 1;
             }
@@ -316,7 +325,7 @@ fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Vec<RenderK
             let height = THUMB_WIDTH * info.height / info.width;
             let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), height + 28.0), Sense::click());
             let rect = Rect::from_min_size(pos2(left, slot.top() + 4.0), vec2(THUMB_WIDTH, height));
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Go to page {}", i + 1)));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Go to page {number}", number = i + 1)));
             if i == pdf.page {
                 // Follow the reading position, but only when it changes.
                 if pdf.thumb_page != Some(i) {
@@ -474,7 +483,7 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
                 }
                 ui.painter().image(texture.id(), rect, uv, Color32::WHITE.gamma_multiply(shown));
             } else if let Some((_, error)) = pdf.errors.get(&i) {
-                let text = format!("Page {} cannot be shown: {error}", i + 1);
+                let text = t!("Page {number} cannot be shown: {reason}", number = i + 1, reason = error);
                 ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette(false).error);
             }
             ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, p.border), StrokeKind::Outside);
@@ -494,7 +503,7 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
                 debug_assert_eq!(page, i);
             }
             let response = ui.interact(rect, Id::unique(("pdf_page", i)), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Page {}", i + 1)));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t!("Page {number}", number = i + 1)));
             if let (true, Some(at)) = (response.double_clicked(), response.interact_pointer_pos()) {
                 let at = (at - rect.min) / scale;
                 source = Some((i, at.x, at.y));

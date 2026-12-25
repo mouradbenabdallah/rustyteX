@@ -51,14 +51,14 @@ impl Document {
 
     fn read(bytes: Vec<u8>) -> Result<Self, String> {
         let bytes = Arc::new(bytes);
-        let pdf = Pdf::new(bytes.clone()).map_err(|_| "The PDF is damaged.")?;
+        let pdf = Pdf::new(bytes.clone()).map_err(|_| t!("The PDF is damaged."))?;
         let size = |p: &Page| {
             let (w, h) = p.render_dimensions();
             PageInfo { width: w.max(1.0), height: h.max(1.0) }
         };
         let pages: Vec<PageInfo> = pdf.pages().iter().map(size).collect();
         if pages.is_empty() {
-            return Err("The PDF has no pages.".into());
+            return Err(t!("The PDF has no pages.").into());
         }
         let mut known = HashMap::new();
         let looks = pdf.pages().iter().map(|p| look(p, &mut known)).collect();
@@ -258,13 +258,13 @@ impl Painter {
                     }
                     // A page that hayro cannot handle must not stop the others.
                     let image = catch_unwind(AssertUnwindSafe(|| {
-                        let (file, page) = *places.get(key.0).ok_or("Page out of range.")?;
-                        let page = pdfs[file].pages().get(page).ok_or("Page out of range.")?;
+                        let (file, page) = *places.get(key.0).ok_or(t!("Page out of range."))?;
+                        let page = pdfs[file].pages().get(page).ok_or(t!("Page out of range."))?;
                         picture(&draw(page, &caches[file], key.1))
                     }))
                     .unwrap_or_else(|_| {
                         caches = empty();
-                        Err("The drawing failed.".into())
+                        Err(t!("The drawing failed.").into())
                     });
                     if send.send((key, image)).is_err() {
                         return;
@@ -317,13 +317,13 @@ pub fn render_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) ->
 }
 
 fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Result<RenderedPage, String> {
-    let pdf = Pdf::new(bytes).map_err(|_| "The PDF is damaged.")?;
+    let pdf = Pdf::new(bytes).map_err(|_| t!("The PDF is damaged."))?;
     let pages = pdf.pages();
-    let page = pages.get(page_index).ok_or_else(|| "Page out of range.".to_string())?;
+    let page = pages.get(page_index).ok_or_else(|| t!("Page out of range.").to_string())?;
     let pixmap = draw(page, &RenderCache::new(), target_width);
     let size = [pixmap.width() as usize, pixmap.height() as usize];
     if size[0] == 0 || size[1] == 0 {
-        return Err("Rendered page is empty.".into());
+        return Err(t!("Rendered page is empty.").into());
     }
     Ok(RenderedPage { size, rgba: pixmap.data_as_u8_slice().to_vec() })
 }
@@ -331,7 +331,7 @@ fn draw_page(bytes: Arc<Vec<u8>>, page_index: usize, target_width: u32) -> Resul
 fn picture(pixmap: &Pixmap) -> Result<egui::ColorImage, String> {
     let size = [pixmap.width() as usize, pixmap.height() as usize];
     if size[0] == 0 || size[1] == 0 {
-        return Err("Rendered page is empty.".into());
+        return Err(t!("Rendered page is empty.").into());
     }
     // Nothing is transparent, because pages are drawn on white.
     Ok(egui::ColorImage::from_rgba_premultiplied(size, pixmap.data_as_u8_slice()))

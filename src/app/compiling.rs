@@ -2,11 +2,14 @@
 
 use super::*;
 
-pub const NO_TEX_HELP: &str = if cfg!(windows) {
-    "Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live."
-} else {
-    "Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended"
-};
+/// How to get TeX.
+pub fn no_tex_help() -> &'static str {
+    if cfg!(windows) {
+        t!("Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live.")
+    } else {
+        t!("Install it with: sudo dnf install texlive-xetex texlive-collection-latexrecommended")
+    }
+}
 
 /// What a compilation produced, what the user should know about it, and its PDF opened for the preview.
 pub type Compiled = (CompileResult, Vec<help::Problem>, Option<Result<Document, String>>);
@@ -69,7 +72,7 @@ impl App {
         }
         let part = |name: &String| latex::documents(&project.index).is_empty() && project.index.contains_key(name);
         let problem = match &document {
-            None => Some("No .tex file found in this project. Create main.tex first.".into()),
+            None => Some(t!("No .tex file found in this project. Create main.tex first.").into()),
             Some(name) if part(name) => {
                 let text = if project.active.as_ref() == Some(name) {
                     project.buffer.clone()
@@ -86,7 +89,7 @@ impl App {
             self.errors = problem.into_iter().collect();
             self.show_log = true;
             self.bottom_tab = BottomTab::Problems;
-            self.compile_msg = "Nothing to compile".into();
+            self.compile_msg = t!("Nothing to compile").into();
             return;
         };
         // TeX works in the folder of the document, because the names in it start there.
@@ -99,19 +102,19 @@ impl App {
             self.tex_version = ask_tex_version(self.texbin.clone());
         }
         let Some(texbin) = self.texbin.clone() else {
-            let msg = format!("No TeX engine found. {NO_TEX_HELP}");
+            let msg = t!("No TeX engine found. {help}", help = no_tex_help());
             self.errors = vec![msg.clone().into()];
             self.log = msg;
             self.show_log = true;
             self.bottom_tab = BottomTab::Problems;
-            self.compile_msg = "No TeX engine".into();
+            self.compile_msg = t!("No TeX engine").into();
             return;
         };
 
         // Keep the old problems while compiling in the background, so nothing flickers.
         if !self.quiet {
             self.errors.clear();
-            self.compile_msg = "Compiling…".into();
+            self.compile_msg = t!("Compiling…").into();
         }
         self.stopped = self.compile_rx.is_some() && self.drafted.is_none();
         self.drafted = None;
@@ -180,14 +183,14 @@ impl App {
                 self.show_pdf(document, sync, ctx);
                 self.drafted = took;
                 if let Some(took) = took {
-                    self.compile_msg = format!("Compiled in {:.1} s", took.as_secs_f32());
+                    self.compile_msg = t!("Compiled in {seconds} s", seconds = lang::decimal(took.as_secs_f64(), 1));
                 }
                 ctx.request_repaint();
                 return;
             }
             // The thread failed. Without an answer, the button would stay disabled for good.
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                let log = "rustyteX could not finish the compilation. Try again.".to_owned();
+                let log = t!("rustyteX could not finish the compilation. Try again.").to_owned();
                 (
                     CompileResult { ok: false, status: -1, passes: 0, log: log.clone(), pdf: None, sync: None, elapsed_ms: 0 },
                     vec![log.into()],
@@ -213,39 +216,44 @@ impl App {
             } else if had_errors && self.bottom_tab == BottomTab::Problems && self.packages.missing.is_none() {
                 self.show_log = false;
             }
-            let seconds = res.elapsed_ms as f32 / 1000.0;
+            let seconds = lang::decimal(f64::from(res.elapsed_ms as u32) / 1000.0, 1);
             // Says which one, if there are several documents.
             let several = self.project.as_ref().filter(|p| latex::documents(&p.index).len() > 1).and_then(|p| p.last.as_ref());
             let name = several.map_or(String::new(), |name| format!(" {name}"));
             self.compile_msg = match drafted {
-                Some(chapter) => format!("Compiled{name} in {:.1} s (all pages: {seconds:.1} s)", chapter.as_secs_f32()),
-                None => format!("Compiled{name} in {seconds:.1} s"),
+                Some(chapter) => t!(
+                    "Compiled{name} in {chapter} s (all pages: {seconds} s)",
+                    name,
+                    chapter = lang::decimal(chapter.as_secs_f64(), 1),
+                    seconds
+                ),
+                None => t!("Compiled{name} in {seconds} s", name, seconds),
             };
             self.completed = Instant::now();
             let shown =
-                document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
+                document.unwrap_or(Err(t!("LaTeX finished, but there is no PDF.").to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
             if let Err(e) = shown {
                 self.errors = vec![help::Problem {
-                    advice: format!("{e} Recompile to make a new one."),
-                    ..help::Problem::from("rustyteX cannot show the PDF")
+                    advice: t!("{reason} Recompile to make a new one.", reason = e),
+                    ..help::Problem::from(t!("rustyteX cannot show the PDF"))
                 }];
                 self.show_log = true;
                 self.bottom_tab = BottomTab::Problems;
-                self.compile_msg = "PDF preview failed".into();
+                self.compile_msg = t!("PDF preview failed").into();
             }
         } else {
             let mut errs = found;
             if errs.iter().all(|p| p.warning) {
                 self.log.push_str(&format!("\nLaTeX ended with exit status {}.\n", res.status));
-                let advice = "Undo your last change, or look at the end of the log.".to_owned();
-                errs.push(help::Problem { advice, ..help::Problem::from("LaTeX stopped without saying why") });
+                let advice = t!("Undo your last change, or look at the end of the log.").to_owned();
+                errs.push(help::Problem { advice, ..help::Problem::from(t!("LaTeX stopped without saying why")) });
             }
             self.errors = errs;
             if !self.quiet || self.packages.missing.is_some() {
                 self.show_log = true;
                 self.bottom_tab = BottomTab::Problems;
             }
-            self.compile_msg = "Compilation failed".into();
+            self.compile_msg = t!("Compilation failed").into();
             // The pages that worked. If they cannot be shown, the mistakes still are.
             if let Some(Ok(document)) = document {
                 self.show_pdf(document, res.sync, ctx);

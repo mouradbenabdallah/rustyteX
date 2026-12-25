@@ -112,7 +112,7 @@ fn write_pdf(
         }
     }
     // Something is wrong with the document, or with our pictures: do it the usual way.
-    let (success, mut text, crash) = run(&options, &pages)?;
+    let (success, mut text, crashed) = run(&options, &pages)?;
     if success {
         return Ok(flaws);
     }
@@ -125,11 +125,11 @@ fn write_pdf(
     // It does not say which picture is damaged, and on Linux it crashes then.
     text.push_str(&flaws);
     if no_memory(&text) {
-        text.push_str(NO_MEMORY);
+        text.push_str(&needs_memory());
     }
     if !text.contains("\n! ") {
         let last = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("nothing");
-        text = if crash { text + CRASH } else { format!("{text}\n! The PDF could not be made: {last}\n") };
+        text = if crashed { text + &crash() } else { format!("{text}\n! The PDF could not be made: {last}\n") };
     }
     Err(text)
 }
@@ -220,22 +220,21 @@ fn compile_once(
     let fail =
         |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
     let Ok(root_rel) = root.strip_prefix(project) else {
-        return fail(-2, "Root file is not inside the project folder.".into(), 0);
+        return fail(-2, t!("Root file is not inside the project folder.").into(), 0);
     };
     if !project.is_dir() {
-        let log = format!("{OWN}The project folder is not there any more. It was moved or renamed, or its drive is not connected.\n");
+        let log =
+            own_line("LaTeX", t!("The project folder is not there any more. It was moved or renamed, or its drive is not connected."));
         return fail(-2, log, 0);
     }
     if let Some(name) = program_in(project) {
-        let log = format!(
-            "! The project folder contains the program {name}, which LaTeX could start by mistake.\n\
-             If you do not know where it comes from, delete it. Otherwise move it into a subfolder, then recompile.\n"
-        );
+        let message = t!("The project folder contains the program {name}, which LaTeX could start by mistake. If you do not know where it comes from, delete it. Otherwise move it into a subfolder, then recompile.", name);
+        let log = own_line("LaTeX", &message);
         return fail(-2, log, 0);
     }
     let root_rel = PathBuf::from(root_rel.to_string_lossy().replace('\\', "/"));
     if let Err(e) = fs::create_dir_all(out_dir) {
-        return fail(-1, format!("{OWN}LaTeX could not save its files, because {}.\n", reason(&e)), 0);
+        return fail(-1, cannot_save(&e), 0);
     }
     // Mirror the project folder structure in the output directory so \include and
     // \includegraphics subfolders can write their auxiliary files.
@@ -270,7 +269,7 @@ fn compile_once(
         if bib_input.as_ref() != Some(&input) {
             bib_input = Some(input);
             if let Some(log) = run_bibliography(texbin, project, out_dir, &job, stop) {
-                if log.contains(OWN) {
+                if log.lines().any(|line| own_message(line).is_some()) {
                     // It did not run, so it has to next time.
                     bib_input = None;
                 }
@@ -332,11 +331,11 @@ fn compile_once(
         let (pdf, sync) = pages.map_or((None, None), |(pdf, sync)| (Some(pdf), sync));
         return CompileResult { pdf, sync, ..fail(last_status, last_log, passes) };
     }
-    folder.notes = before.into_keys().collect();
     folder.bibliography = bib_input;
+    folder.notes = before.into_keys().collect();
     match result_files(out_dir, &job, project) {
         Some((pdf, sync)) => CompileResult { ok: true, status: 0, passes, log: last_log, pdf: Some(pdf), sync, elapsed_ms: 0 },
-        None => fail(-1, format!("{last_log}\n{OWN}The PDF is not complete. Try again.\n"), passes),
+        None => fail(-1, last_log + &own_line("", t!("The PDF is not complete. Try again.")), passes),
     }
 }
 

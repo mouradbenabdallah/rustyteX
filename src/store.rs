@@ -5,20 +5,22 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::lang;
+
 /// Why something did not work, in simple words that continue a sentence.
 pub fn reason(e: &io::Error) -> String {
-    const IN_USE: &str = "another program is using it. Close it there, then try again";
-    const FULL: &str = "the disk is full. Make some room, then try again";
-    const FORBIDDEN: &str = "the system does not allow it. The file or its folder may be write-protected";
-    const PROTECTED: &str = "the disk is write-protected";
-    const BAD_NAME: &str = "the name has a character that is not allowed there";
-    const TOO_LONG: &str = "its path is too long. Move the project to a folder with a shorter one";
-    const GONE: &str = "it is not there any more";
-    const AWAY: &str = "the drive or the network folder is not connected";
-    const CLOUD: &str = "it is still in the cloud. Go online and start OneDrive, then try again";
-    const DEFECT: &str = "the disk has an error in this place. Copy your work to another disk soon";
-    const BLOCKED: &str = "Windows or the virus scanner blocks it";
-    const NO_MEMORY: &str = "there is not enough memory. Close other programs, then try again";
+    const IN_USE: &str = later!("another program is using it. Close it there, then try again");
+    const FULL: &str = later!("the disk is full. Make some room, then try again");
+    const FORBIDDEN: &str = later!("the system does not allow it. The file or its folder may be write-protected");
+    const PROTECTED: &str = later!("the disk is write-protected");
+    const BAD_NAME: &str = later!("the name has a character that is not allowed there");
+    const TOO_LONG: &str = later!("its path is too long. Move the project to a folder with a shorter one");
+    const GONE: &str = later!("it is not there any more");
+    const AWAY: &str = later!("the drive or the network folder is not connected");
+    const CLOUD: &str = later!("it is still in the cloud. Go online and start OneDrive, then try again");
+    const DEFECT: &str = later!("the disk has an error in this place. Copy your work to another disk soon");
+    const BLOCKED: &str = later!("Windows or the virus scanner blocks it");
+    const NO_MEMORY: &str = later!("there is not enough memory. Close other programs, then try again");
     let known = match e.raw_os_error().filter(|_| cfg!(windows)) {
         Some(32 | 33) => IN_USE,
         Some(39 | 112) => FULL,
@@ -38,14 +40,14 @@ pub fn reason(e: &io::Error) -> String {
             ErrorKind::InvalidFilename => TOO_LONG,
             ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => IN_USE,
             ErrorKind::OutOfMemory => NO_MEMORY,
-            ErrorKind::ConnectionRefused => "nobody answers there",
-            ErrorKind::TimedOut => "it took too long",
-            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => "there is no connection",
-            ErrorKind::AddrInUse => "another program already uses this port",
+            ErrorKind::ConnectionRefused => later!("nobody answers there"),
+            ErrorKind::TimedOut => later!("it took too long"),
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => later!("there is no connection"),
+            ErrorKind::AddrInUse => later!("another program already uses this port"),
             _ => return e.to_string(),
         },
     };
-    known.to_owned()
+    lang::text(known).to_owned()
 }
 
 /// Whether another program has the file open.
@@ -151,7 +153,7 @@ pub fn note_crashes() {
 /// Runs code of a library that may fail on damaged files. A failure becomes an error message.
 pub fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-    result.unwrap_or_else(|_| Err("This file is damaged.".into()))
+    result.unwrap_or_else(|_| Err(t!("This file is damaged.").into()))
 }
 
 /// Opens a folder in the file manager of the computer.
@@ -161,7 +163,8 @@ pub fn show_folder(folder: &Path) -> Result<(), String> {
         _ => PathBuf::from("xdg-open"),
     };
     let started = crate::compile::quiet_command(&program).arg(folder).spawn();
-    let mut child = started.map_err(|e| format!("Could not open the folder {}: {}.", folder.display(), reason(&e)))?;
+    let mut child =
+        started.map_err(|e| t!("Could not open the folder {folder}: {reason}.", folder = folder.display(), reason = reason(&e)))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

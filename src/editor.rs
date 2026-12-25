@@ -104,7 +104,9 @@ fn to_chars(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
 
 /// The parts of the screen covered by a range of characters.
 fn range_rects(galley: &Galley, origin: Pos2, range: &Range<usize>) -> Vec<Rect> {
-    let start = galley.pos_from_cursor(CCursor::new(range.start)).translate(origin.to_vec2());
+    // A word at the start of a row is not at the end of the row before.
+    let start = CCursor { prefer_next_row: true, ..CCursor::new(range.start) };
+    let start = galley.pos_from_cursor(start).translate(origin.to_vec2());
     let end = galley.pos_from_cursor(CCursor::new(range.end)).translate(origin.to_vec2());
     if start.top() == end.top() {
         return vec![Rect::from_min_max(start.left_top(), end.right_bottom())];
@@ -290,7 +292,7 @@ impl App {
 
             // While the tab grows, the button would be where people click to open it.
             let closing = ui.interact(button, id.with("close"), if opened < 1.0 { Sense::hover() } else { Sense::click() });
-            closing.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {}", labels[i])));
+            closing.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Close {name}", name = labels[i])));
             let hovered = response.hovered() || closing.hovered();
             if active && self.picture.is_none() && project.dirty() && !hovered {
                 painter.circle_filled(button.center(), 3.5, p.muted);
@@ -450,7 +452,7 @@ impl App {
             project.buffer = text;
             self.text_changed();
         }
-        self.toast(format!("Replaced {count} {}", if count == 1 { "match" } else { "matches" }), false);
+        self.toast(tn!("Replaced {count} match", "Replaced {count} matches", count), false);
     }
 
     /// Replaces in every file of the project. The user has confirmed this.
@@ -470,7 +472,7 @@ impl App {
                 continue;
             }
             if let Err(e) = store::write(&project.root.join(&rel), new.as_bytes()) {
-                failed = Some(format!("Could not save {rel}: {}.", store::reason(&e)));
+                failed = Some(t!("Could not save {name}: {reason}.", name = rel, reason = store::reason(&e)));
                 continue;
             }
             total += count;
@@ -484,7 +486,7 @@ impl App {
         self.recompile = true;
         match failed {
             Some(message) => self.toast(message, true),
-            None => self.toast(format!("Replaced {total} matches"), false),
+            None => self.toast(tn!("Replaced {count} match", "Replaced {count} matches", total), false),
         }
     }
 
@@ -500,9 +502,9 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             let field = (ui.available_width() - 290.0).clamp(90.0, 320.0);
             ui.horizontal(|ui| {
-                let edit = egui::TextEdit::singleline(&mut self.find.query).hint_text("Find").desired_width(field);
+                let edit = egui::TextEdit::singleline(&mut self.find.query).hint_text(t!("Find")).desired_width(field);
                 let response = ui.add(edit);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find"));
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t!("Find")));
                 if std::mem::take(&mut self.find.focus) {
                     response.request_focus();
                     let mut state = TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
@@ -517,40 +519,40 @@ impl App {
                 let count = self.find.matches.len();
                 let text = match count {
                     _ if self.find.query.is_empty() => String::new(),
-                    0 => "No results".into(),
-                    _ => format!("{} of {count}", self.find.current + 1),
+                    0 => t!("No results").into(),
+                    _ => t!("{number} of {count}", number = self.find.current + 1, count),
                 };
                 let size = vec2(68.0, 20.0);
                 ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_size(size);
                     ui.label(RichText::new(text).size(12.0).color(p.muted));
                 });
-                if icon_button(ui, icon::UP, "Previous match", count > 0).clicked() {
+                if icon_button(ui, icon::UP, t!("Previous match"), count > 0).clicked() {
                     step = Some(false);
                 }
-                if icon_button(ui, icon::DOWN, "Next match", count > 0).clicked() {
+                if icon_button(ui, icon::DOWN, t!("Next match"), count > 0).clicked() {
                     step = Some(true);
                 }
                 ui.scope(|ui| {
                     let selection = &mut ui.visuals_mut().selection;
                     selection.bg_fill = p.selected;
                     selection.stroke.color = p.text;
-                    ui.toggle_value(&mut self.find.match_case, "Aa").on_hover_text("Match case");
-                    ui.toggle_value(&mut self.find.project, "Project").on_hover_text("Search all files (Ctrl+Shift+F)");
+                    ui.toggle_value(&mut self.find.match_case, "Aa").on_hover_text(t!("Match case"));
+                    ui.toggle_value(&mut self.find.project, t!("Project")).on_hover_text(t!("Search all files (Ctrl+Shift+F)"));
                 });
-                close = icon_button(ui, icon::CLOSE, "Close search", true).clicked();
+                close = icon_button(ui, icon::CLOSE, t!("Close search"), true).clicked();
             });
             if self.find.replacing {
                 ui.horizontal(|ui| {
-                    let edit = egui::TextEdit::singleline(&mut self.find.with).hint_text("Replace with").desired_width(field);
+                    let edit = egui::TextEdit::singleline(&mut self.find.with).hint_text(t!("Replace with")).desired_width(field);
                     let response = ui.add(edit);
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Replace with"));
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t!("Replace with")));
                     let some = !self.find.matches.is_empty();
-                    if ui.add_enabled(some, egui::Button::new("Replace")).clicked() {
+                    if ui.add_enabled(some, egui::Button::new(t!("Replace"))).clicked() {
                         replace = Some(false);
                     }
                     let any = if self.find.project { !self.find.hits.is_empty() } else { some };
-                    if ui.add_enabled(any, egui::Button::new("Replace all")).clicked() {
+                    if ui.add_enabled(any, egui::Button::new(t!("Replace all"))).clicked() {
                         replace = Some(true);
                     }
                 });
@@ -718,8 +720,8 @@ impl App {
                 ui.add_space(ui.available_height() * 0.4);
                 ui.vertical_centered(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(semibold("No file open").size(14.0));
-                    ui.label(RichText::new("Choose a file on the left, or create one.").color(p.muted));
+                    ui.label(semibold(t!("No file open")).size(14.0));
+                    ui.label(RichText::new(t!("Choose a file on the left, or create one.")).color(p.muted));
                 });
                 return;
             };
@@ -757,12 +759,12 @@ impl App {
                 ui.label(semibold(&rel));
                 if let crate::math::Shown::Ready { size, .. } = &shown {
                     if !rel.to_ascii_lowercase().ends_with(".pdf") {
-                        ui.label(RichText::new(format!("{} × {} pixels", size.x, size.y)).color(p.muted));
+                        ui.label(RichText::new(t!("{width} × {height} pixels", width = size.x, height = size.y)).color(p.muted));
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.can_format() {
-                        add = ui.button("Add to document").clicked();
+                        add = ui.button(t!("Add to document")).clicked();
                     }
                 });
             });
@@ -824,7 +826,7 @@ impl App {
                     for one in near {
                         let (rect, response) = ui.allocate_exact_size(CELL, Sense::click());
                         let name = one.rsplit('/').next().unwrap_or(one);
-                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Show {name}")));
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Show {name}", name)));
                         let current = one == rel;
                         let on = ui.ctx().animate_bool_responsive(response.id.with("on"), current);
                         if current && {
@@ -917,7 +919,9 @@ impl App {
         let mut learn = None;
         let mut command = None;
 
-        egui::ScrollArea::vertical().id_salt(("editor", name)).auto_shrink([false, false]).show(ui, |ui| {
+        // With many panels open, there may be little space left.
+        let scroll = egui::ScrollArea::vertical().id_salt(("editor", name)).auto_shrink([false, false]).min_scrolled_height(0.0);
+        scroll.show(ui, |ui| {
             let area = ui.max_rect().shrink2(vec2(side, 0.0));
             let current_line = ui.painter().add(Shape::Noop);
             let marks = ui.painter().add(Shape::Noop);
@@ -1091,24 +1095,24 @@ impl App {
                         }
                     }
                     if suggestions.is_empty() {
-                        ui.label(RichText::new("No suggestions").color(p.muted));
+                        ui.label(RichText::new(t!("No suggestions")).color(p.muted));
                     }
-                    if menu_item(ui, &format!("Add \"{word}\" to dictionary"), "") {
+                    if menu_item(ui, &t!("Add \"{word}\" to dictionary", word), "") {
                         learn = Some(word.clone());
                     }
                     ui.separator();
                 }
                 for (label, key, request) in [
-                    ("Cut", "Ctrl+X", egui::ViewportCommand::RequestCut),
-                    ("Copy", "Ctrl+C", egui::ViewportCommand::RequestCopy),
-                    ("Paste", "Ctrl+V", egui::ViewportCommand::RequestPaste),
+                    (t!("Cut"), "Ctrl+X", egui::ViewportCommand::RequestCut),
+                    (t!("Copy"), "Ctrl+C", egui::ViewportCommand::RequestCopy),
+                    (t!("Paste"), "Ctrl+V", egui::ViewportCommand::RequestPaste),
                 ] {
                     if menu_item(ui, label, key) {
                         command = Some(request);
                     }
                 }
                 ui.separator();
-                if menu_item(ui, "Show in PDF", "Ctrl+J") {
+                if menu_item(ui, t!("Show in PDF"), "Ctrl+J") {
                     show_in_pdf = true;
                 }
             });

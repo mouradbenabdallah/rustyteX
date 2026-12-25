@@ -43,18 +43,21 @@ pub enum Tool {
 
 /// Name, shortcut and icon of the tools, in groups.
 pub const TOOLS: [&[(&str, &str, &str, Tool)]; 5] = [
-    &[("Bold", "Ctrl+B", icon::BOLD, Tool::Style("textbf")), ("Italic", "Ctrl+I", icon::ITALIC, Tool::Style("emph"))],
-    &[("Bulleted list", "", icon::LIST, Tool::List("itemize")), ("Numbered list", "", icon::NUMBERS, Tool::List("enumerate"))],
+    &[(later!("Bold"), "Ctrl+B", icon::BOLD, Tool::Style("textbf")), (later!("Italic"), "Ctrl+I", icon::ITALIC, Tool::Style("emph"))],
     &[
-        ("Formula in text", "Ctrl+M", icon::RADICAL, Tool::Formula { display: false }),
-        ("Formula on its own line", "Ctrl+Shift+M", icon::FUNCTION, Tool::Formula { display: true }),
-        ("Symbols", "", icon::SIGMA, Tool::Symbols),
+        (later!("Bulleted list"), "", icon::LIST, Tool::List("itemize")),
+        (later!("Numbered list"), "", icon::NUMBERS, Tool::List("enumerate")),
     ],
-    &[("Image", "", icon::IMAGE, Tool::Image), ("Table", "", icon::TABLE, Tool::Table)],
     &[
-        ("Link", "", icon::LINK, Tool::Link),
-        ("Citation", "", icon::QUOTE, Tool::Pick("cite")),
-        ("Reference", "", icon::TAG, Tool::Pick("ref")),
+        (later!("Formula in text"), "Ctrl+M", icon::RADICAL, Tool::Formula { display: false }),
+        (later!("Formula on its own line"), "Ctrl+Shift+M", icon::FUNCTION, Tool::Formula { display: true }),
+        (later!("Symbols"), "", icon::SIGMA, Tool::Symbols),
+    ],
+    &[(later!("Image"), "", icon::IMAGE, Tool::Image), (later!("Table"), "", icon::TABLE, Tool::Table)],
+    &[
+        (later!("Link"), "", icon::LINK, Tool::Link),
+        (later!("Citation"), "", icon::QUOTE, Tool::Pick("cite")),
+        (later!("Reference"), "", icon::TAG, Tool::Pick("ref")),
     ],
 ];
 
@@ -202,8 +205,11 @@ impl App {
         if let Some(edit) = format::need_package(&text, package) {
             text.replace_range(edit.range, &edit.insert);
             match store::write(&path, text.as_bytes()) {
-                Ok(()) => self.toast(format!("Added the {package} package to {document}"), false),
-                Err(e) => self.toast(format!("Could not add the {package} package to {document}: {}.", store::reason(&e)), true),
+                Ok(()) => self.toast(t!("Added the {package} package to {document}", package, document), false),
+                Err(e) => self.toast(
+                    t!("Could not add the {package} package to {document}: {reason}.", package, document, reason = store::reason(&e)),
+                    true,
+                ),
             }
         }
         0
@@ -215,7 +221,7 @@ impl App {
             return;
         }
         if !self.can_format() {
-            self.toast("Open a .tex file to use this", false);
+            self.toast(t!("Open a .tex file to use this"), false);
             return;
         }
         let at = self.insertion_point();
@@ -249,8 +255,8 @@ impl App {
             Tool::Image => {
                 let start = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
                 let files = rfd::FileDialog::new()
-                    .set_title("Insert pictures")
-                    .add_filter("Pictures", &images::ENDINGS)
+                    .set_title(t!("Insert pictures"))
+                    .add_filter(t!("Pictures"), &images::ENDINGS)
                     .set_directory(start)
                     .pick_files();
                 if let Some(files) = files {
@@ -263,7 +269,7 @@ impl App {
                 self.dialog = match existing {
                     Some((table, range)) => Dialog::Table(TableEditor::new(table, Some(range), text)),
                     None if inside => {
-                        self.toast("This table uses features that only the source editor can change", false);
+                        self.toast(t!("This table uses features that only the source editor can change"), false);
                         return;
                     }
                     None => Dialog::Table(TableEditor::new(Table::new(3, 3), None, text)),
@@ -302,7 +308,7 @@ impl App {
     /// Saves a copied picture in the project and inserts it as a figure.
     pub fn paste_image(&mut self, image: &egui::ColorImage) {
         let Some(folder) = self.document_folder().filter(|_| self.can_format()) else {
-            self.toast("Open a .tex file to paste an image", false);
+            self.toast(t!("Open a .tex file to paste an image"), false);
             return;
         };
         let images = folder.join("images");
@@ -314,12 +320,12 @@ impl App {
         if image::write_buffer_with_format(&mut png, &pixels, width, height, image::ExtendedColorType::Rgba8, image::ImageFormat::Png)
             .is_err()
         {
-            self.toast("This picture is empty. Copy it again.", true);
+            self.toast(t!("This picture is empty. Copy it again."), true);
             return;
         }
         match fs::create_dir_all(&images).and_then(|_| store::write(&path, png.get_ref())) {
             Ok(()) => self.insert_figure(&format!("images/{name}")),
-            Err(e) => self.toast(format!("Could not save the picture: {}.", store::reason(&e)), true),
+            Err(e) => self.toast(t!("Could not save the picture: {reason}.", reason = store::reason(&e)), true),
         }
     }
 
@@ -327,10 +333,10 @@ impl App {
     /// LaTeX can use.
     pub fn insert_pictures(&mut self, files: Vec<PathBuf>, ctx: &egui::Context) {
         let Some(folder) = self.document_folder().filter(|_| self.can_format()) else {
-            self.toast("Open a .tex file to insert a picture", false);
+            self.toast(t!("Open a .tex file to insert a picture"), false);
             return;
         };
-        let text = if files.len() == 1 { "Adding the picture…" } else { "Adding the pictures…" };
+        let text = if files.len() == 1 { t!("Adding the picture…") } else { t!("Adding the pictures…") };
         let add = move |path: PathBuf| {
             let inside = path.strip_prefix(&folder).map(|p| p.to_string_lossy().replace('\\', "/")).ok();
             match inside.filter(|name| is_picture(name) && !name.contains(['%', '#', '{', '}', '~', '$'])) {
@@ -368,7 +374,7 @@ impl App {
         if let Some(project) = self.project.as_mut() {
             project.refresh();
         }
-        self.toast(format!("Inserted {path}"), false);
+        self.toast(t!("Inserted {path}", path), false);
     }
 
     /// Pictures pasted into the window or dropped on it. Returns whether the files were pictures.
@@ -405,7 +411,7 @@ impl App {
             ui.horizontal_centered(|ui| {
                 let text = self.project.as_ref().map_or("", |p| p.buffer.as_str());
                 let current = format::heading_at(text, byte_at(text, self.caret));
-                let name = format::HEADINGS.iter().find(|(_, c)| *c == current).map_or("", |(name, _)| name);
+                let name = format::HEADINGS.iter().find(|(_, c)| *c == current).map_or("", |(name, _)| lang::text(name));
                 ui.scope(|ui| {
                     let w = &mut ui.visuals_mut().widgets;
                     w.inactive.bg_stroke = Stroke::NONE;
@@ -414,12 +420,12 @@ impl App {
                     let response = combo.show_ui(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (name, command) in format::HEADINGS {
-                            if ui.selectable_label(command == current, name).clicked() {
+                            if ui.selectable_label(command == current, lang::text(name)).clicked() {
                                 run = Some(Tool::Heading(command));
                             }
                         }
                     });
-                    response.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Text style"));
+                    response.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, t!("Text style")));
                 });
                 // Tools that do not fit move into a menu.
                 let needed: f32 = TOOLS.iter().map(|group| GROUP_GAP + group.len() as f32 * BUTTON).sum();
@@ -443,7 +449,8 @@ impl App {
                     ui.painter().vline(x, y - 8.0..=y + 8.0, Stroke::new(1.0, p.border));
                     ui.add_space(4.0);
                     for (name, shortcut, glyph, tool) in group {
-                        let label = if shortcut.is_empty() { name.to_string() } else { format!("{name} ({shortcut})") };
+                        let name = lang::text(name);
+                        let label = if shortcut.is_empty() { name.to_owned() } else { format!("{name} ({shortcut})") };
                         let response = icon_button(ui, glyph, &label, true);
                         if *tool == Tool::Symbols {
                             let on = ui.ctx().animate_bool_responsive(response.id.with("on"), self.tools.symbols_open);
@@ -457,14 +464,14 @@ impl App {
                 }
                 if !hidden.is_empty() {
                     ui.add_space(6.0);
-                    ui.menu_button("More", |ui| {
+                    ui.menu_button(t!("More"), |ui| {
                         ui.set_min_width(230.0);
                         for (i, group) in hidden.iter().enumerate() {
                             if i > 0 {
                                 ui.separator();
                             }
                             for (name, shortcut, _, tool) in *group {
-                                if menu_item(ui, name, shortcut) {
+                                if menu_item(ui, lang::text(name), shortcut) {
                                     run = Some(*tool);
                                 }
                             }
@@ -496,24 +503,45 @@ impl App {
             categories.dedup();
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 40.0).min(220.0);
-                let edit = egui::TextEdit::singleline(&mut tools.query).hint_text("Search symbols").desired_width(width);
+                let edit = egui::TextEdit::singleline(&mut tools.query).hint_text(t!("Search symbols")).desired_width(width);
                 let response = ui.add(edit);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search symbols"));
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t!("Search symbols")));
                 if response.changed() {
                     tools.strokes.clear();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = icon_button(ui, icon::CLOSE, "Close symbols", true).clicked();
+                    close = icon_button(ui, icon::CLOSE, t!("Close symbols"), true).clicked();
                 });
             });
             ui.add_space(2.0);
+            let drawn = !tools.strokes.is_empty();
+            let searching = !tools.query.trim().is_empty();
+            ui.horizontal(|ui| {
+                ui.set_height(24.0);
+                ui.spacing_mut().item_spacing.x = 14.0;
+                if drawn || searching {
+                    let text = if drawn { t!("Best matches for your drawing") } else { t!("Results") };
+                    ui.label(RichText::new(text).size(12.0).color(p.muted));
+                    return;
+                }
+                for (i, category) in categories.iter().enumerate() {
+                    let color = if i == tools.category { p.text } else { p.muted };
+                    let text = RichText::new(lang::name(category)).size(12.0).color(color);
+                    let label = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click()));
+                    let on = ui.ctx().animate_bool_responsive(label.id.with("on"), i == tools.category);
+                    let line = Rect::from_center_size(label.rect.center_bottom() + vec2(0.0, 3.0), vec2(label.rect.width() * on, 2.0));
+                    ui.painter().rect_filled(line, 1.0, ACCENT);
+                    if label.clicked() {
+                        tools.category = i;
+                    }
+                }
+            });
+            ui.add_space(4.0);
             ui.horizontal_top(|ui| {
                 let height = ui.available_height();
                 let pad = if ui.available_width() > 330.0 { 150.0 } else { 0.0 };
                 let width = ui.available_width() - pad - if pad > 0.0 { 12.0 } else { 0.0 };
                 ui.allocate_ui_with_layout(vec2(width, height), Layout::top_down(Align::Min), |ui| {
-                    let drawn = !tools.strokes.is_empty();
-                    let searching = !tools.query.trim().is_empty();
                     let list: Vec<&'static Symbol> = if drawn {
                         tools.recognized.clone()
                     } else if searching {
@@ -522,30 +550,8 @@ impl App {
                         let category = categories.get(tools.category).copied().unwrap_or("");
                         symbols::all().iter().filter(|s| s.category == category).collect()
                     };
-                    ui.horizontal(|ui| {
-                        ui.set_height(24.0);
-                        ui.spacing_mut().item_spacing.x = 14.0;
-                        if drawn || searching {
-                            let text = if drawn { "Best matches for your drawing" } else { "Results" };
-                            ui.label(RichText::new(text).size(12.0).color(p.muted));
-                            return;
-                        }
-                        for (i, category) in categories.iter().enumerate() {
-                            let color = if i == tools.category { p.text } else { p.muted };
-                            let text = RichText::new(*category).size(12.0).color(color);
-                            let label = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click()));
-                            let on = ui.ctx().animate_bool_responsive(label.id.with("on"), i == tools.category);
-                            let line =
-                                Rect::from_center_size(label.rect.center_bottom() + vec2(0.0, 3.0), vec2(label.rect.width() * on, 2.0));
-                            ui.painter().rect_filled(line, 1.0, ACCENT);
-                            if label.clicked() {
-                                tools.category = i;
-                            }
-                        }
-                    });
-                    ui.add_space(4.0);
                     if list.is_empty() {
-                        ui.label(RichText::new("No symbols found").color(p.muted));
+                        ui.label(RichText::new(t!("No symbols found")).color(p.muted));
                     }
                     let columns = (ui.available_width() / SYMBOL_CELL).floor().max(1.0) as usize;
                     egui::ScrollArea::vertical().id_salt("symbols").auto_shrink(false).show(ui, |ui| {
@@ -697,35 +703,35 @@ impl App {
         if let Some(text) = copied {
             editor.table.paste(&text, editor.current.0, editor.current.1);
         }
-        let title = if editor.replace.is_some() { "Edit table" } else { "Insert table" };
+        let title = if editor.replace.is_some() { t!("Edit table") } else { t!("Insert table") };
         theme::dialog(ctx, "Table").show(ctx, |ui| {
             theme::dialog_title(ui, title, 640.0_f32.min(ctx.content_rect().width() - 80.0));
-            ui.label(RichText::new("Paste cells from Excel or another spreadsheet with Ctrl+V.").color(p.muted));
+            ui.label(RichText::new(t!("Paste cells from Excel or another spreadsheet with Ctrl+V.")).color(p.muted));
             ui.add_space(8.0);
             editor.grid(ui);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Add row").clicked() {
+                if ui.button(t!("Add row")).clicked() {
                     editor.table.add_row();
                     editor.focus = Some((editor.table.rows.len() - 1, 0));
                 }
-                if ui.button("Add column").clicked() {
+                if ui.button(t!("Add column")).clicked() {
                     editor.table.add_column();
                     editor.focus = Some((0, editor.table.columns.len() - 1));
                 }
                 ui.add_space(8.0);
-                ui.checkbox(&mut editor.table.header, "Line under the first row");
+                ui.checkbox(&mut editor.table.header, t!("Line under the first row"));
             });
             if editor.replace.is_none() {
                 ui.add_space(8.0);
-                let edit = egui::TextEdit::singleline(&mut editor.table.caption).hint_text("Caption (optional)");
+                let edit = egui::TextEdit::singleline(&mut editor.table.caption).hint_text(t!("Caption (optional)"));
                 let response = ui.add(edit.desired_width(f32::INFINITY));
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Caption"));
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t!("Caption")));
             }
             ui.add_space(14.0);
             theme::dialog_buttons(ui, |ui| {
-                insert = primary_button(ui, true, if editor.replace.is_some() { "Save" } else { "Add to document" }).clicked();
-                cancel = ui.button("Cancel").clicked();
+                insert = primary_button(ui, true, if editor.replace.is_some() { t!("Save") } else { t!("Add to document") }).clicked();
+                cancel = ui.button(t!("Cancel")).clicked();
             });
         });
         if insert {
@@ -733,7 +739,7 @@ impl App {
             if let Some(range) = editor.replace.clone().filter(|r| text.get(r.clone()) != Some(&editor.source)) {
                 // Someone else wrote in the file meanwhile.
                 let Some(start) = text.match_indices(&editor.source).map(|(at, _)| at).min_by_key(|at| at.abs_diff(range.start)) else {
-                    self.toast("The table was changed or deleted in the meantime. Copy your cells and open it again.", true);
+                    self.toast(t!("The table was changed or deleted in the meantime. Copy your cells and open it again."), true);
                     return true;
                 };
                 editor.replace = Some(start..start + editor.source.len());
@@ -770,15 +776,16 @@ impl TableEditor {
                 for (c, align) in self.table.columns.iter_mut().enumerate() {
                     ui.allocate_ui_with_layout(vec2(width, 26.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.set_min_width(width);
-                        let (glyph, name) = match align {
-                            table::Align::Left => (icon::ALIGN_LEFT, "left"),
-                            table::Align::Center => (icon::ALIGN_CENTER, "center"),
-                            table::Align::Right => (icon::ALIGN_RIGHT, "right"),
+                        let number = c + 1;
+                        let (glyph, hint) = match align {
+                            table::Align::Left => (icon::ALIGN_LEFT, t!("Column {number} is aligned left", number)),
+                            table::Align::Center => (icon::ALIGN_CENTER, t!("Column {number} is centered", number)),
+                            table::Align::Right => (icon::ALIGN_RIGHT, t!("Column {number} is aligned right", number)),
                         };
-                        if icon_button(ui, glyph, &format!("Column {} is aligned {name}", c + 1), true).clicked() {
+                        if icon_button(ui, glyph, &hint, true).clicked() {
                             *align = align.next();
                         }
-                        if columns > 1 && icon_button(ui, icon::TRASH, &format!("Delete column {}", c + 1), true).clicked() {
+                        if columns > 1 && icon_button(ui, icon::TRASH, &t!("Delete column {number}", number = c + 1), true).clicked() {
                             remove_column = Some(c);
                         }
                     });
@@ -805,7 +812,11 @@ impl TableEditor {
                         }
                         let response = ui.add_sized(vec2(width, 28.0), edit);
                         response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Row {}, column {}", r + 1, c + 1))
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                t!("Row {row}, column {column}", row = r + 1, column = c + 1),
+                            )
                         });
                         if self.focus.take_if(|f| *f == (r, c)).is_some() {
                             response.request_focus();
@@ -818,7 +829,7 @@ impl TableEditor {
                             next = Some((r + 1, c));
                         }
                     }
-                    if count > 1 && icon_button(ui, icon::TRASH, &format!("Delete row {}", r + 1), true).clicked() {
+                    if count > 1 && icon_button(ui, icon::TRASH, &t!("Delete row {number}", number = r + 1), true).clicked() {
                         remove_row = Some(r);
                     }
                 });
@@ -844,7 +855,7 @@ impl TableEditor {
 /// Switches between the code and the visual editor. Returns whether it was clicked.
 fn view_switch(ui: &mut egui::Ui, p: &Palette, area: Rect, visual: bool) -> bool {
     let response = ui.interact(area, Id::unique("visual_switch"), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, visual, "Visual editor"));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, visual, t!("Visual editor")));
     let on = ui.ctx().animate_bool_with_time_and_easing(response.id, visual, 0.22, egui::emath::easing::cubic_out);
     let painter = ui.painter();
     painter.rect_filled(area, CornerRadius::same(6), p.hover);
@@ -853,19 +864,19 @@ fn view_switch(ui: &mut egui::Ui, p: &Palette, area: Rect, visual: bool) -> bool
     let right = left.translate(vec2(half.x, 0.0));
     let thumb = left.translate(vec2(half.x * on, 0.0)).shrink(2.0);
     painter.rect(thumb, CornerRadius::same(5), p.raised, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    for (place, name, glyph, strength) in [(left, "Code", icon::CODE, 1.0 - on), (right, "Visual", icon::EYE, on)] {
+    for (place, name, glyph, strength) in [(left, t!("Code"), icon::CODE, 1.0 - on), (right, t!("Visual"), icon::EYE, on)] {
         let color = p.muted.lerp_to_gamma(p.text, strength);
         let (text, font) = if area.width() > 90.0 { (name, FontId::proportional(12.0)) } else { (glyph, icon_font(14.0)) };
         painter.text(place.center(), Align2::CENTER_CENTER, text, font, color);
     }
-    let hint = if visual { "Show the source code" } else { "Show the visual editor" };
+    let hint = if visual { t!("Show the source code") } else { t!("Show the visual editor") };
     response.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// An area to draw a symbol in with the mouse.
 fn draw_pad(ui: &mut egui::Ui, p: &Palette, tools: &mut Tools, size: egui::Vec2) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Draw a symbol"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t!("Draw a symbol")));
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect(rect, CornerRadius::same(6), p.editor, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     if response.drag_started() {
@@ -889,12 +900,12 @@ fn draw_pad(ui: &mut egui::Ui, p: &Palette, tools: &mut Tools, size: egui::Vec2)
     }
     if tools.strokes.is_empty() {
         painter.text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, icon::DRAW, icon_font(20.0), p.faint);
-        painter.text(rect.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Draw a symbol", FontId::proportional(12.0), p.muted);
+        painter.text(rect.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, t!("Draw a symbol"), FontId::proportional(12.0), p.muted);
         return;
     }
     let corner = Rect::from_min_size(rect.right_top() + vec2(-30.0, 4.0), egui::Vec2::splat(26.0));
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(corner));
-    if icon_button(&mut inner, icon::CLOSE, "Clear drawing", true).clicked() {
+    if icon_button(&mut inner, icon::CLOSE, t!("Clear drawing"), true).clicked() {
         tools.strokes.clear();
         tools.recognized.clear();
     }
@@ -937,25 +948,25 @@ impl Packages {
         egui::Frame::new().fill(p.raised).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(theme::semibold(format!("This document needs {name}")));
+                ui.label(theme::semibold(t!("This document needs {name}", name)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.working.is_some() {
-                        ui.label(RichText::new("Installing…").color(p.muted));
+                        ui.label(RichText::new(t!("Installing…")).color(p.muted));
                         ui.add(egui::Spinner::new().size(14.0));
                     } else if installer.is_some() {
-                        let label = if self.error.is_some() { "Try again" } else { "Install" };
+                        let label = if self.error.is_some() { t!("Try again") } else { t!("Install") };
                         agreed = theme::primary_button(ui, true, label).clicked();
                     }
                 });
             });
             let note = match installer {
                 Some(crate::packages::Installer::Tlmgr(_)) => {
-                    "It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs."
+                    t!("It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs.")
                 }
                 Some(crate::packages::Installer::Dnf) => {
-                    "It is not installed yet. Fedora can download it, with anything else this document needs. It may ask for your password and take a few minutes."
+                    t!("It is not installed yet. Fedora can download it, with anything else this document needs. It may ask for your password and take a few minutes.")
                 }
-                None => "It is not installed yet. Install it with the program you installed TeX with.",
+                None => t!("It is not installed yet. Install it with the program you installed TeX with."),
             };
             ui.label(RichText::new(note).color(p.muted));
             if let Some(error) = &self.error {
@@ -996,7 +1007,7 @@ impl App {
         };
         if self.packages.tried.contains(&file) {
             self.packages.agreed = false;
-            self.packages.error = Some(format!("{file} was installed, but TeX still does not find it."));
+            self.packages.error = Some(t!("{file} was installed, but TeX still does not find it.", file));
             return;
         }
         self.packages.tried.push(file.clone());

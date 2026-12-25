@@ -40,49 +40,52 @@ impl App {
             out.push(Command { icon: icon::RIGHT, title: title.to_owned(), detail: detail.to_owned(), action });
         };
         let open = self.project.is_some();
-        let on_off = |on: bool, name: &str| format!("{} {name}", if on { "Hide" } else { "Show" });
+        let on_off = |on: bool, hide: &'static str, show: &'static str| if on { hide } else { show };
         if open {
-            add("Recompile", "Ctrl+Enter", TopAction::Compile);
-            add("Find", "Ctrl+F", TopAction::Find);
-            add("Find and replace", "Ctrl+H", TopAction::Replace);
-            add("Find in project", "Ctrl+Shift+F", TopAction::FindInProject);
-            add("Show cursor position in PDF", "Ctrl+J", TopAction::ShowInPdf);
-            add("Present PDF", "F5", TopAction::Present);
-            add(if self.focus { "Leave focus mode" } else { "Focus mode" }, "F11", TopAction::Focus);
-            add(&on_off(self.show_files, "files"), "Ctrl+Shift+E", TopAction::ToggleFiles);
-            add(&on_off(self.show_outline, "outline"), "", TopAction::ToggleOutline);
-            add(&on_off(self.show_pdf, "preview"), "", TopAction::TogglePdf);
-            add(&on_off(self.show_thumbs, "page thumbnails"), "", TopAction::ToggleThumbs);
-            add(&on_off(self.show_log, "log"), "Ctrl+L", TopAction::ToggleLog);
+            add(t!("Recompile"), "Ctrl+Enter", TopAction::Compile);
+            add(t!("Find"), "Ctrl+F", TopAction::Find);
+            add(t!("Find and replace"), "Ctrl+H", TopAction::Replace);
+            add(t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject);
+            add(t!("Show cursor position in PDF"), "Ctrl+J", TopAction::ShowInPdf);
+            add(t!("Present PDF"), "F5", TopAction::Present);
+            add(if self.focus { t!("Leave focus mode") } else { t!("Focus mode") }, "F11", TopAction::Focus);
+            add(on_off(self.show_files, t!("Hide files"), t!("Show files")), "Ctrl+Shift+E", TopAction::ToggleFiles);
+            add(on_off(self.show_outline, t!("Hide outline"), t!("Show outline")), "", TopAction::ToggleOutline);
+            add(on_off(self.show_pdf, t!("Hide preview"), t!("Show preview")), "", TopAction::TogglePdf);
+            add(on_off(self.show_thumbs, t!("Hide page thumbnails"), t!("Show page thumbnails")), "", TopAction::ToggleThumbs);
+            add(on_off(self.show_log, t!("Hide log"), t!("Show log")), "Ctrl+L", TopAction::ToggleLog);
             for (name, shortcut, _, tool) in tools::TOOLS.iter().copied().flatten() {
-                let verb = if matches!(tool, Tool::Style(_) | Tool::Symbols) { "" } else { "Insert " };
-                let name = if verb.is_empty() { name.to_string() } else { name.to_lowercase() };
-                add(&format!("{verb}{name}"), shortcut, TopAction::Tool(*tool));
+                let name = lang::text(name);
+                let title = match tool {
+                    Tool::Style(_) | Tool::Symbols => name.to_owned(),
+                    _ => t!("Insert {name}", name = name.to_lowercase()),
+                };
+                add(&title, shortcut, TopAction::Tool(*tool));
             }
-            add(if self.cfg.visual { "Use code editor" } else { "Use visual editor" }, "", TopAction::ToggleVisual);
-            add("Export PDF", "Ctrl+E", TopAction::ExportPdf);
-            add("Export project as ZIP", "", TopAction::ExportZip);
-            add("Work together", "", TopAction::Share);
-            add("Sync with GitHub", "", TopAction::Git);
-            add("New file", "Ctrl+N", TopAction::NewFile);
-            add("Save", "Ctrl+S", TopAction::Save);
-            add("Close tab", "Ctrl+W", TopAction::CloseTab);
-            add("Close project", "", TopAction::CloseProject);
+            add(if self.cfg.visual { t!("Use code editor") } else { t!("Use visual editor") }, "", TopAction::ToggleVisual);
+            add(t!("Export PDF"), "Ctrl+E", TopAction::ExportPdf);
+            add(t!("Export project as ZIP"), "", TopAction::ExportZip);
+            add(t!("Work together"), "", TopAction::Share);
+            add(t!("Sync with GitHub"), "", TopAction::Git);
+            add(t!("New file"), "Ctrl+N", TopAction::NewFile);
+            add(t!("Save"), "Ctrl+S", TopAction::Save);
+            add(t!("Close tab"), "Ctrl+W", TopAction::CloseTab);
+            add(t!("Close project"), "", TopAction::CloseProject);
         }
-        add(if self.cfg.live_preview { "Turn live preview off" } else { "Turn live preview on" }, "", TopAction::ToggleLive);
-        add(if self.cfg.dark { "Use light theme" } else { "Use dark theme" }, "", TopAction::SwitchTheme);
+        add(if self.cfg.live_preview { t!("Turn live preview off") } else { t!("Turn live preview on") }, "", TopAction::ToggleLive);
+        add(if self.cfg.dark { t!("Use light theme") } else { t!("Use dark theme") }, "", TopAction::SwitchTheme);
         for language in Language::ALL {
-            let current = if self.cfg.spelling == language { "current" } else { "" };
-            add(&format!("Spelling: {}", language.label()), current, TopAction::Spelling(language));
+            let current = if self.cfg.spelling == language { t!("current") } else { "" };
+            add(&t!("Spelling: {language}", language = language.label()), current, TopAction::Spelling(language));
         }
-        add("Larger editor text", "", TopAction::FontSize(1.0));
-        add("Smaller editor text", "", TopAction::FontSize(-1.0));
-        add("New project", "", TopAction::NewProject);
-        add("Open folder", "Ctrl+O", TopAction::OpenFolder);
-        add("Import ZIP", "", TopAction::ImportZip);
-        add("Clone from GitHub", "", TopAction::Clone);
-        add("Report a problem", "", TopAction::Report);
-        add("About rustyteX", "", TopAction::About);
+        add(t!("Larger editor text"), "", TopAction::FontSize(1.0));
+        add(t!("Smaller editor text"), "", TopAction::FontSize(-1.0));
+        add(t!("New project"), "", TopAction::NewProject);
+        add(t!("Open folder"), "Ctrl+O", TopAction::OpenFolder);
+        add(t!("Import ZIP"), "", TopAction::ImportZip);
+        add(t!("Clone from GitHub"), "", TopAction::Clone);
+        add(t!("Report a problem"), "", TopAction::Report);
+        add(t!("About rustyteX"), "", TopAction::About);
         if let Some(project) = &self.project {
             for item in project.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)) {
                 let folder = item.rel.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
@@ -151,12 +154,12 @@ impl App {
                 ui.set_opacity(shown);
                 ui.set_width(width);
                 let edit = egui::TextEdit::singleline(&mut state.query)
-                    .hint_text("Search commands, files, headings and projects")
+                    .hint_text(t!("Search commands, files, headings and projects"))
                     .font(FontId::proportional(15.0))
                     .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
                     .desired_width(f32::INFINITY);
                 let response = ui.add(edit);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search commands"));
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t!("Search commands")));
                 response.request_focus();
                 if response.changed() {
                     state.selected = 0;
@@ -170,7 +173,7 @@ impl App {
                 let painter = ui.painter().with_clip_rect(list);
                 if count == 0 {
                     let at = pos2(list.left() + 8.0, list.top() + ROW / 2.0);
-                    painter.text(at, Align2::LEFT_CENTER, "Nothing found", FontId::proportional(13.0), p.muted);
+                    painter.text(at, Align2::LEFT_CENTER, t!("Nothing found"), FontId::proportional(13.0), p.muted);
                     return;
                 }
                 let row = |i: usize| {

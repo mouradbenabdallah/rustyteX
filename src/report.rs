@@ -43,7 +43,7 @@ fn address(text: &str) -> String {
 
 impl App {
     pub fn open_report(&mut self) {
-        let mut text = String::from("What did you do, and what happened?\n\n\n\n---\n");
+        let mut text = format!("{}\n\n\n\n---\n", t!("What did you do, and what happened?"));
         text.push_str(&format!("rustyteX {} on {} ({})\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH));
         text.push_str(self.tex_version.get().map_or("TeX: unknown", String::as_str));
         text.push('\n');
@@ -65,23 +65,23 @@ impl App {
     pub fn report_dialog(&mut self, ctx: &egui::Context, text: &mut String) -> bool {
         let mut keep = true;
         let response = theme::dialog(ctx, "Report").show(ctx, |ui| {
-            theme::dialog_title(ui, "Report a problem", 520.0);
-            ui.label("This opens a public page on GitHub, where you can read the report again and send it. Remove everything that others should not see.");
+            theme::dialog_title(ui, t!("Report a problem"), 520.0);
+            ui.label(t!("This opens a public page on GitHub, where you can read the report again and send it. Remove everything that others should not see."));
             ui.add_space(8.0);
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(text).desired_rows(12).desired_width(f32::INFINITY));
             });
             ui.add_space(14.0);
             theme::dialog_buttons(ui, |ui| {
-                if theme::primary_button(ui, true, "Continue on GitHub").clicked() {
+                if theme::primary_button(ui, true, t!("Continue on GitHub")).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(address(text)));
                     keep = false;
                 }
-                if ui.button("Copy").clicked() {
+                if ui.button(t!("Copy")).clicked() {
                     ui.ctx().copy_text(text.clone());
-                    self.toast("Copied the report", false);
+                    self.toast(t!("Copied the report"), false);
                 }
-                keep &= !ui.button("Cancel").clicked();
+                keep &= !ui.button(t!("Cancel")).clicked();
             });
         });
         keep && !response.should_close()

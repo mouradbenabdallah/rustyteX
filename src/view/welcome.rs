@@ -28,10 +28,10 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.label(semibold("rustyteX").size(28.0));
                         ui.add_space(4.0);
-                        ui.label(RichText::new("Write LaTeX and read the PDF, offline.").size(14.0).color(p.muted));
+                        ui.label(RichText::new(t!("Write LaTeX and read the PDF, offline.")).size(14.0).color(p.muted));
                         if self.texbin.is_none() {
                             ui.add_space(12.0);
-                            ui.label(RichText::new(NO_TEX_HELP).color(p.error));
+                            ui.label(RichText::new(no_tex_help()).color(p.error));
                         }
                         ui.add_space(32.0);
                         if side_by_side {
@@ -78,11 +78,11 @@ impl App {
         let frame = Frame::new().fill(p.raised).inner_margin(Margin::symmetric(14, 0));
         egui::Panel::top("update_banner").exact_size(40.0).frame(frame).show_collapsible(ui, &mut open, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(semibold(format!("rustyteX {version} is available")));
-                ui.label(RichText::new(format!("You have {}", env!("CARGO_PKG_VERSION"))).color(p.muted));
+                ui.label(semibold(t!("rustyteX {version} is available", version)));
+                ui.label(RichText::new(t!("You have {version}", version = env!("CARGO_PKG_VERSION"))).color(p.muted));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    later = ui.button("Later").clicked();
-                    if ui.button("Download").clicked() {
+                    later = ui.button(t!("Later")).clicked();
+                    if ui.button(t!("Download")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(update::RELEASES_URL));
                     }
                 });
@@ -141,7 +141,9 @@ impl Gallery {
                             continue;
                         };
                         let selected = self.chosen == template.id;
-                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &template.name));
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, lang::name(&template.name))
+                        });
                         if response.clicked() {
                             self.chosen.clone_from(&template.id);
                         }
@@ -166,7 +168,7 @@ impl Gallery {
                         let border = v.widgets.noninteractive.bg_stroke.color.lerp_to_gamma(ACCENT, on);
                         ui.painter().rect_stroke(card, CornerRadius::same(6), Stroke::new(1.0 + on, border), egui::StrokeKind::Inside);
                         let color = if selected { v.text_color() } else { v.weak_text_color() };
-                        name_below(ui, rect, &template.name, color);
+                        name_below(ui, rect, lang::name(&template.name), color);
                     }
                 });
             }
@@ -192,8 +194,8 @@ fn load_picture(ui: &egui::Ui, template: &Template) -> Option<egui::TextureHandl
 
 /// The empty card at the end, which opens the folder for the user's own templates.
 fn add_card(ui: &egui::Ui, rect: Rect, picture: egui::Vec2, response: &egui::Response) -> bool {
-    const NAME: &str = "Add your own";
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, NAME));
+    let name = t!("Add your own");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if ui.is_rect_visible(rect) {
         let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered() || response.has_focus());
         let v = ui.visuals();
@@ -201,38 +203,38 @@ fn add_card(ui: &egui::Ui, rect: Rect, picture: egui::Vec2, response: &egui::Res
         let card = Rect::from_min_size(rect.min, picture);
         ui.painter().rect_stroke(card, CornerRadius::same(6), v.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
         ui.painter().text(card.center(), Align2::CENTER_CENTER, icon::PLUS, icon_font(20.0), color);
-        name_below(ui, rect, NAME, color);
+        name_below(ui, rect, name, color);
     }
     response.clicked()
 }
 
 fn welcome_start(ui: &mut egui::Ui, p: &Palette, action: &mut Option<TopAction>) {
-    ui.label(semibold("Start"));
+    ui.label(semibold(t!("Start")));
     ui.add_space(8.0);
-    if welcome_row(ui, p, icon::NEW_FILE, "New project", None).clicked() {
+    if welcome_row(ui, p, icon::NEW_FILE, t!("New project"), None).clicked() {
         *action = Some(TopAction::NewProject);
     }
-    if welcome_row(ui, p, icon::FOLDER_OPEN, "Open folder", None).clicked() {
+    if welcome_row(ui, p, icon::FOLDER_OPEN, t!("Open folder"), None).clicked() {
         *action = Some(TopAction::OpenFolder);
     }
-    if welcome_row(ui, p, icon::ZIP, "Import ZIP", None).clicked() {
+    if welcome_row(ui, p, icon::ZIP, t!("Import ZIP"), None).clicked() {
         *action = Some(TopAction::ImportZip);
     }
-    if welcome_row(ui, p, icon::PEOPLE, "Join a shared project", None).clicked() {
+    if welcome_row(ui, p, icon::PEOPLE, t!("Join a shared project"), None).clicked() {
         *action = Some(TopAction::Share);
     }
-    if welcome_row(ui, p, icon::BRANCH, "Clone from GitHub", None).clicked() {
+    if welcome_row(ui, p, icon::BRANCH, t!("Clone from GitHub"), None).clicked() {
         *action = Some(TopAction::Clone);
     }
 }
 
 fn welcome_recent(ui: &mut egui::Ui, p: &Palette, recent: &[PathBuf], action: &mut Option<TopAction>) {
-    ui.label(semibold("Recent projects"));
+    ui.label(semibold(t!("Recent projects")));
     ui.add_space(8.0);
     if recent.is_empty() {
-        ui.label(RichText::new("Projects you open will be listed here.").color(p.muted));
+        ui.label(RichText::new(t!("Projects you open will be listed here.")).color(p.muted));
         ui.add_space(8.0);
-        if welcome_row(ui, p, icon::TEXT_FILE, "Open the example project", None).clicked() {
+        if welcome_row(ui, p, icon::TEXT_FILE, t!("Open the example project"), None).clicked() {
             *action = Some(TopAction::OpenExample);
         }
         return;

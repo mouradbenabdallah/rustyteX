@@ -402,15 +402,15 @@ impl<'a> Parser<'a> {
                     return self.drawing(i..at, Drawing::Title { title, author });
                 }
             }
-            ("tableofcontents", _) => return self.drawing(i..at, Drawing::Label("Table of contents".into())),
-            ("listoffigures", _) => return self.drawing(i..at, Drawing::Label("List of figures".into())),
-            ("listoftables", _) => return self.drawing(i..at, Drawing::Label("List of tables".into())),
+            ("tableofcontents", _) => return self.drawing(i..at, Drawing::Label(t!("Table of contents").into())),
+            ("listoffigures", _) => return self.drawing(i..at, Drawing::Label(t!("List of figures").into())),
+            ("listoftables", _) => return self.drawing(i..at, Drawing::Label(t!("List of tables").into())),
             ("bibliography" | "printbibliography", _) => {
-                return self.drawing(whole, Drawing::Label("Bibliography".into()));
+                return self.drawing(whole, Drawing::Label(t!("Bibliography").into()));
             }
             ("input" | "include", Some(end)) => {
                 let file = &text[open + 1..end - 1];
-                return self.drawing(whole, Drawing::Label(format!("Contents of {file}")));
+                return self.drawing(whole, Drawing::Label(t!("Contents of {file}", file)));
             }
             ("includegraphics", Some(end)) => {
                 let path = text[open + 1..end - 1].trim().to_owned();
@@ -481,7 +481,7 @@ impl<'a> Parser<'a> {
                 if name == "frame" && text[end..].starts_with('{') {
                     let title = end;
                     end = group_end(text, end).unwrap_or(end);
-                    label = format!("Slide: {}", plain(&text[title..end]));
+                    label = t!("Slide: {title}", title = plain(&text[title..end]));
                 }
                 return self.drawing(i..end.min(limit), Drawing::Label(label));
             }
@@ -512,7 +512,7 @@ fn parse(text: &str, reveal: Option<Range<usize>>) -> Vec<Piece> {
         if parser.touched(&(0..start)) {
             parser.push(0..start, Kind::Code);
         } else {
-            parser.push(0..start, Kind::Drawing(Drawing::Label("Document settings".into())));
+            parser.push(0..start, Kind::Drawing(Drawing::Label(t!("Document settings").into())));
         }
     }
     parser.run(start..text.len(), Style::default());
@@ -562,7 +562,7 @@ impl Images {
             self.found.insert(name.to_owned(), find(folders, name));
         }
         let Some(path) = self.found.get(name).cloned().flatten() else {
-            return Shown::Failed("Image not found".to_owned());
+            return Shown::Failed(t!("Image not found").to_owned());
         };
         if let Some(shown) = self.done.get(&path) {
             return shown.clone();
@@ -640,7 +640,7 @@ fn state(path: &Path) -> Option<(SystemTime, u64)> {
 }
 
 fn load(path: &Path, largest: u32) -> Result<egui::ColorImage, String> {
-    let bytes = std::fs::read(path).map_err(|_| "Image not found".to_owned())?;
+    let bytes = std::fs::read(path).map_err(|_| t!("Image not found").to_owned())?;
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         let page = pdf::render_page(bytes.into(), 0, largest)?;
         return Ok(egui::ColorImage::from_rgba_unmultiplied(page.size, &page.rgba));
@@ -649,7 +649,7 @@ fn load(path: &Path, largest: u32) -> Result<egui::ColorImage, String> {
 }
 
 pub fn decode(bytes: &[u8], largest: u32) -> Result<egui::ColorImage, String> {
-    let mut image = image::load_from_memory(bytes).map_err(|_| "This image cannot be shown".to_owned())?;
+    let mut image = image::load_from_memory(bytes).map_err(|_| t!("This image cannot be shown").to_owned())?;
     if image.width() > largest || image.height() > largest {
         image = image.thumbnail(largest, largest);
     }

@@ -3,6 +3,10 @@
 // Do not open a console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// First, because the macros for texts are in there.
+#[macro_use]
+mod lang;
+
 mod app;
 mod archive;
 mod chapters;
@@ -70,9 +74,11 @@ fn no_window(error: Option<&eframe::Error>) -> String {
         Some(e) => {
             // A list of technical settings can follow.
             let short = e.split(" {").next().unwrap_or(&e);
-            format!("rustyteX cannot open its window. Update the driver of your graphics card, restart the computer, then try again.\n\n({short})")
+            let advice =
+                t!("rustyteX cannot open its window. Update the driver of your graphics card, restart the computer, then try again.");
+            format!("{advice}\n\n({short})")
         }
-        None => "rustyteX cannot start because of a mistake in the program. Install the newest version.".into(),
+        None => t!("rustyteX cannot start because of a mistake in the program. Install the newest version.").into(),
     }
 }
 
@@ -100,6 +106,8 @@ fn main() {
         return;
     }
     store::note_crashes();
+    let cfg = load_config();
+    lang::choose(&cfg.language);
     let open = std::env::args_os().nth(1).and_then(|a| std::path::absolute(a).ok());
     // Opening a file starts the app in the file's folder, where Windows would also look for programs
     // and libraries.
@@ -123,7 +131,7 @@ fn main() {
     let started = std::sync::atomic::AtomicBool::new(false);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let start = |cc: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
-            let app = App::new(&cc.egui_ctx, load_config(), open);
+            let app = App::new(&cc.egui_ctx, cfg, open);
             started.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(Box::new(app))
         };

@@ -133,9 +133,7 @@ fn check_settings(folder: &Path) -> Result<(), String> {
         // The other scopes belong to the user and the computer.
         if (scope == "local" || scope == "worktree") && !harmless(setting) {
             let shown: String = setting.chars().filter(|c| !c.is_control()).take(60).collect();
-            return Err(format!(
-                "Git is off for this project, because its setting {shown} could start a program. If you downloaded the project, delete the folder .git in it. Otherwise remove the setting from .git/config."
-            ));
+            return Err(t!("Git is off for this project, because its setting {setting} could start a program. If you downloaded the project, delete the folder .git in it. Otherwise remove the setting from .git/config.", setting = shown));
         }
     }
     Ok(())
@@ -160,7 +158,7 @@ fn raw(folder: &Path, args: &[&str]) -> Result<String, String> {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not start Git: {}.", reason(&e)))?;
+        .map_err(|e| t!("Could not start Git: {reason}.", reason = reason(&e)))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -214,18 +212,18 @@ fn parse_status(text: &str) -> Status {
         }
         let field = |n: usize| line.splitn(n + 1, ' ').nth(n).unwrap_or("").to_owned();
         let kind = |code: String| match code {
-            c if c.contains('A') => "New",
-            c if c.contains('D') => "Deleted",
-            _ => "Changed",
+            c if c.contains('A') => later!("New"),
+            c if c.contains('D') => later!("Deleted"),
+            _ => later!("Changed"),
         };
         let change = match line.split(' ').next() {
             Some("1") => Change { kind: kind(field(1)), path: field(8) },
             Some("2") => {
                 lines.next(); // the old name
-                Change { kind: "Renamed", path: field(9) }
+                Change { kind: later!("Renamed"), path: field(9) }
             }
-            Some("u") => Change { kind: "Conflict", path: field(10) },
-            Some("?") => Change { kind: "New", path: field(1) },
+            Some("u") => Change { kind: later!("Conflict"), path: field(10) },
+            Some("?") => Change { kind: later!("New"), path: field(1) },
             _ => continue,
         };
         // Untracked names may contain spaces and have no other fields.
@@ -239,7 +237,7 @@ fn parse_status(text: &str) -> Status {
 pub fn check_address(address: &str) -> Result<String, String> {
     let address = address.trim();
     let address = if address.starts_with("github.com/") { format!("https://{address}") } else { address.to_owned() };
-    let example = "Enter an address such as https://github.com/name/project";
+    let example = t!("Enter an address such as https://github.com/name/project");
     // The last part becomes the name of a folder, so it must not lead to another place.
     let name = name_of(&address);
     let strange = |c: char| c.is_whitespace() || c.is_control() || "\\\"<>|*".contains(c);
@@ -249,7 +247,7 @@ pub fn check_address(address: &str) -> Result<String, String> {
     if let Some(rest) = address.strip_prefix("https://") {
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
         if host.contains('@') {
-            return Err("Remove the user name and password from the address. Git asks you to sign in.".into());
+            return Err(t!("Remove the user name and password from the address. Git asks you to sign in.").into());
         }
         if host.contains('.') && !path.trim_matches('/').is_empty() {
             return Ok(address.trim_end_matches('/').to_owned());
@@ -295,13 +293,13 @@ pub fn commit(folder: &Path, message: &str) -> Result<(), String> {
         // Leaves out changes staged elsewhere when the project is part of a larger repository.
         args.extend(["--", "."]);
     }
-    run(folder, &args).map(drop).map_err(|e| if e.contains("nothing to commit") { "There are no changes to commit.".into() } else { e })
+    run(folder, &args).map(drop).map_err(|e| if e.contains("nothing to commit") { t!("There are no changes to commit.").into() } else { e })
 }
 
 pub fn push(folder: &Path) -> Result<(), String> {
     run(folder, &["push", "--no-recurse-submodules", "-u", "origin", "HEAD"]).map(drop).map_err(|e| {
         if e.contains("[rejected]") {
-            "The project on the server has newer changes. Pull them first, then push again.".into()
+            t!("The project on the server has newer changes. Pull them first, then push again.").into()
         } else {
             e
         }
@@ -311,9 +309,9 @@ pub fn push(folder: &Path) -> Result<(), String> {
 pub fn pull(folder: &Path) -> Result<(), String> {
     run(folder, &["pull", "--no-recurse-submodules", "--no-rebase", "--no-edit", "origin", "HEAD"]).map(drop).map_err(|e| {
         if e.contains("CONFLICT") {
-            "You and someone else changed the same lines. Fix the marked places, then commit.".into()
+            t!("You and someone else changed the same lines. Fix the marked places, then commit.").into()
         } else if e.contains("would be overwritten") {
-            "The new changes affect files that you also changed. Commit your changes first, then pull.".into()
+            t!("The new changes affect files that you also changed. Commit your changes first, then pull.").into()
         } else {
             e
         }
@@ -331,8 +329,9 @@ pub fn fetch(folder: &Path) -> Result<(), String> {
 }
 
 pub fn clone(address: &str, folder: &Path) -> Result<(), String> {
-    let parent = folder.parent().ok_or("Choose a folder.")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("Could not create the folder {}: {}.", parent.display(), reason(&e)))?;
+    let parent = folder.parent().ok_or(t!("Choose a folder."))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| t!("Could not create the folder {parent}: {reason}.", parent = parent.display(), reason = reason(&e)))?;
     raw(parent, &["clone", "--", address, &folder.to_string_lossy()]).map(drop)
 }
 

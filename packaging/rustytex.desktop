@@ -2,7 +2,9 @@
 Type=Application
 Name=rustyteX
 GenericName=LaTeX Editor
+GenericName[fr]=Éditeur LaTeX
 Comment=Read, edit and compile LaTeX documents offline
+Comment[fr]=Lire, modifier et compiler des documents LaTeX hors ligne
 Exec=rustytex %f
 Icon=rustytex
 Terminal=false
