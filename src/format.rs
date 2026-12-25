@@ -87,9 +87,8 @@ fn balanced(text: &str) -> bool {
 /// Splits a line such as `\section*{Title}\label{x}` into command, title and rest.
 fn heading(line: &str) -> Option<(&'static str, &str, &str)> {
     let after = line.trim_start().strip_prefix('\\')?;
-    let (_, command) = HEADINGS[1..].iter().find(|(_, command)| {
-        after.strip_prefix(command).is_some_and(|rest| rest.starts_with(['{', '*', '[']))
-    })?;
+    let (_, command) =
+        HEADINGS[1..].iter().find(|(_, command)| after.strip_prefix(command).is_some_and(|rest| rest.starts_with(['{', '*', '['])))?;
     let rest = &after[after.find('{')? + 1..];
     let mut open = 1;
     let end = rest.char_indices().find(|(_, c)| {
@@ -131,11 +130,7 @@ fn block(text: &str, selection: Range<usize>, content: &str) -> Edit {
 
 pub fn list(text: &str, selection: Range<usize>, environment: &str) -> Edit {
     // Whole lines become items.
-    let selection = if selection.is_empty() {
-        selection
-    } else {
-        line_at(text, selection.start).start..line_at(text, selection.end).end
-    };
+    let selection = if selection.is_empty() { selection } else { line_at(text, selection.start).start..line_at(text, selection.end).end };
     let lines: Vec<&str> = text[selection.clone()].lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let mut items: String = lines.iter().map(|l| format!("  \\item {l}\n")).collect();
     if lines.is_empty() {
@@ -162,7 +157,13 @@ pub fn next_item(text: &str, at: usize) -> Option<Edit> {
     let end = after.trim_start().strip_prefix("\\end{")?;
     let close = text.len() - end.len() + end.find('}')? + 1;
     let environment = text[line.end..close].trim();
-    Some(Edit::marked(line.start..close, &format!("{environment_indent}{environment}\n\u{1}", environment_indent = indent.char_indices().rev().nth(1).map_or("", |(i, _)| &indent[..i]))))
+    Some(Edit::marked(
+        line.start..close,
+        &format!(
+            "{environment_indent}{environment}\n\u{1}",
+            environment_indent = indent.char_indices().rev().nth(1).map_or("", |(i, _)| &indent[..i])
+        ),
+    ))
 }
 
 /// Inserts text such as `\cite{}` with the cursor at the mark `\u{1}`.

@@ -55,9 +55,7 @@ pub fn xelatex_name() -> &'static str {
 }
 
 fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
 /// Prepares a command that does not flash a console window on Windows.
@@ -109,10 +107,7 @@ pub fn find_texbin() -> Option<PathBuf> {
     }
     // Installers often change PATH only for new sessions, so look in the usual places too.
     if cfg!(windows) {
-        for (var, sub) in [
-            ("LOCALAPPDATA", "Programs/MiKTeX/miktex/bin/x64"),
-            ("ProgramFiles", "MiKTeX/miktex/bin/x64"),
-        ] {
+        for (var, sub) in [("LOCALAPPDATA", "Programs/MiKTeX/miktex/bin/x64"), ("ProgramFiles", "MiKTeX/miktex/bin/x64")] {
             if let Some(base) = std::env::var_os(var) {
                 candidates.push(PathBuf::from(base).join(sub));
             }
@@ -128,9 +123,7 @@ pub fn find_texbin() -> Option<PathBuf> {
 
 /// `<base>/<year>/bin/<platform>` for every installed TeX Live year, newest first.
 fn texlive_bins(base: &Path, platform: &str) -> Vec<PathBuf> {
-    let mut years: Vec<PathBuf> = fs::read_dir(base)
-        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
-        .unwrap_or_default();
+    let mut years: Vec<PathBuf> = fs::read_dir(base).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
     years.sort();
     years.into_iter().rev().map(|y| y.join("bin").join(platform)).collect()
 }
@@ -172,7 +165,9 @@ pub fn personal_tree() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
     } else {
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?
     };
     Some(base.join("rustyteX").join("texmf"))
 }
@@ -218,7 +213,14 @@ pub fn program_in(folder: &Path) -> Option<String> {
 /// Turns the pages of the last run into the PDF, which takes longer than a run of XeTeX if there
 /// are pictures. Leaves out the first `from` pages. Returns what is wrong with the pictures, or with
 /// everything, as lines for the log.
-fn write_pdf(texbin: &Path, project: &Path, out_dir: &Path, job: &str, pictures: Option<&mut Pictures>, from: usize) -> Result<String, String> {
+fn write_pdf(
+    texbin: &Path,
+    project: &Path,
+    out_dir: &Path,
+    job: &str,
+    pictures: Option<&mut Pictures>,
+    from: usize,
+) -> Result<String, String> {
     let pages = out_dir.join(format!("{job}.xdv"));
     let report = out_dir.join("__pdf.log");
     // Whether it worked, what it wrote, and whether it crashed.
@@ -549,7 +551,13 @@ pub struct How<'a> {
 }
 
 pub fn run_xelatex(
-    texbin: &Path, project: &Path, out_dir: &Path, root_rel: &Path, log_path: &Path, how: &How, stop: &Stop,
+    texbin: &Path,
+    project: &Path,
+    out_dir: &Path,
+    root_rel: &Path,
+    log_path: &Path,
+    how: &How,
+    stop: &Stop,
 ) -> (Option<i32>, String, bool) {
     let mut command = tex_command(&texbin.join(xelatex_name()), texbin);
     command.args([
@@ -653,7 +661,24 @@ impl BuildFolder {
         let name = format!("rustytex-build-{}-{count}-{stamp}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let pictures = crate::pictures::Pictures::new(path.with_extension("pictures"));
-        Self { path, document: None, made_for: None, bibliography: None, pictures, plain_pictures: false, shared: false, partial: false, preamble: None, base: None, drafting: None, no_drafts: false, failed_drafts: (false, 0), home: None, place: None, early: None }
+        Self {
+            path,
+            document: None,
+            made_for: None,
+            bibliography: None,
+            pictures,
+            plain_pictures: false,
+            shared: false,
+            partial: false,
+            preamble: None,
+            base: None,
+            drafting: None,
+            no_drafts: false,
+            failed_drafts: (false, 0),
+            home: None,
+            place: None,
+            early: None,
+        }
     }
 
     /// Keeps the results for the next start of the program.
@@ -808,7 +833,13 @@ impl BuildFolder {
     /// None if that is not possible, or not worth it. The complete document can be compiled at the
     /// same time. `files` are those of the project as they are now.
     pub fn begin_draft(
-        &mut self, project: &Path, root: &Path, files: &chapters::Files, texbin: &Path, stop: &Stop, show: impl FnOnce(Document, SyncTex) + Send + 'static,
+        &mut self,
+        project: &Path,
+        root: &Path,
+        files: &chapters::Files,
+        texbin: &Path,
+        stop: &Stop,
+        show: impl FnOnce(Document, SyncTex) + Send + 'static,
     ) -> Option<()> {
         const FAST: u128 = 500;
         if self.no_drafts || self.made_for.as_ref() != Some(&(project.to_owned(), root.to_owned())) || program_in(project).is_some() {
@@ -839,7 +870,8 @@ impl BuildFolder {
             let record = fs::read_to_string(folder.join(chapters::RECORD)).map_err(|_| DraftEnd::Stopped)?;
             let skipped = plan.skipped(&record).ok_or(DraftEnd::Unusable)?;
             let made = write_pdf(&texbin, &project, &folder, &job, (!plain).then_some(pictures), skipped).ok();
-            let pages = made.and_then(|_| result_files(&folder, &job, &project)).and_then(|(pdf, sync)| Some((Document::open(pdf).ok()?, sync)));
+            let pages =
+                made.and_then(|_| result_files(&folder, &job, &project)).and_then(|(pdf, sync)| Some((Document::open(pdf).ok()?, sync)));
             let (pages, sync) = pages.ok_or(DraftEnd::Stopped)?;
             Ok(base.with(&plan, pages, sync, skipped))
         };
@@ -1005,11 +1037,18 @@ pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin:
 
 /// `known` means that the folder has the notes of a successful compilation.
 fn compile_once(
-    folder: &mut BuildFolder, known: bool, project: &Path, root: &Path, texbin: &Path, format: Option<&Path>, stop: &Stop,
+    folder: &mut BuildFolder,
+    known: bool,
+    project: &Path,
+    root: &Path,
+    texbin: &Path,
+    format: Option<&Path>,
+    stop: &Stop,
 ) -> CompileResult {
     let out_dir = folder.path.clone();
     let out_dir = out_dir.as_path();
-    let fail = |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
+    let fail =
+        |status: i32, log: String, passes: u32| CompileResult { ok: false, status, passes, log, pdf: None, sync: None, elapsed_ms: 0 };
     let Ok(root_rel) = root.strip_prefix(project) else {
         return fail(-2, "Root file is not inside the project folder.".into(), 0);
     };
@@ -1104,7 +1143,9 @@ fn compile_once(
     }
     // Pages that exist although something is wrong. They do not have the final references.
     let partial = !success && folder.partial && !stop.requested() && last_log.contains("Output written on");
-    let pages = (partial && write_pdf(texbin, project, out_dir, &job, (!folder.plain_pictures).then_some(&mut folder.pictures), 0).is_ok()).then(|| result_files(out_dir, &job, project)).flatten();
+    let pages = (partial && write_pdf(texbin, project, out_dir, &job, (!folder.plain_pictures).then_some(&mut folder.pictures), 0).is_ok())
+        .then(|| result_files(out_dir, &job, project))
+        .flatten();
     if let Some(bib) = bib_log {
         last_log.push_str(&bib);
     }
@@ -1311,7 +1352,9 @@ mod tests {
             let text = format!("\\documentclass{{article}}\\begin{{document}}\\tableofcontents {body} \\bibliographystyle{{plain}}\\bibliography{{refs}}\\end{{document}}");
             fs::write(&main, text).unwrap();
         };
-        let bib = |title: &str| fs::write(dir.join("refs.bib"), format!("@book{{k, title={{{title}}}, author={{A B}}, year=2000, publisher={{P}}}}")).unwrap();
+        let bib = |title: &str| {
+            fs::write(dir.join("refs.bib"), format!("@book{{k, title={{{title}}}, author={{A B}}, year=2000, publisher={{P}}}}")).unwrap()
+        };
         let mut folder = BuildFolder::new();
         let mut compile = || compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
         bib("First");
@@ -1369,11 +1412,7 @@ mod tests {
 ",
         )
         .unwrap();
-        fs::write(
-            dir.join("chapitre/part.tex"),
-            r"\chapter{Part}\section*{Section}Hello \label{x} Part \ref{x}.",
-        )
-        .unwrap();
+        fs::write(dir.join("chapitre/part.tex"), r"\chapter{Part}\section*{Section}Hello \label{x} Part \ref{x}.").unwrap();
         let root = dir.join("main.tex");
         let res = compile_project(&dir, &root, &texbin);
         let _ = fs::remove_dir_all(&dir);
@@ -1405,7 +1444,8 @@ mod tests {
             let result = compile_in(&mut folder, &dir, &main, &texbin, &Stop::default());
             let found = crate::help::problems(&result.log, &dir, "Rapport final é.tex");
             if !result.ok || !found.is_empty() || folder.pictures.ready() != 1 {
-                let log: Vec<&str> = result.log.lines().filter(|l| l.contains("rror") || l.contains("arning") || l.starts_with('!')).take(4).collect();
+                let log: Vec<&str> =
+                    result.log.lines().filter(|l| l.contains("rror") || l.contains("arning") || l.starts_with('!')).take(4).collect();
                 failed.lock().unwrap().push(format!("{name}: ok {}, {} pictures, {found:?}\n{log:#?}", result.ok, folder.pictures.ready()));
             }
         });
@@ -1421,7 +1461,11 @@ mod tests {
             let result = compile_in(&mut BuildFolder::new(), &dir, &main, &texbin, &Stop::default());
             let found = crate::help::problems(&result.log, &dir, "Thèse.tex");
             if !(result.log.contains("biblatex.sty' not found") || result.ok && found.is_empty() && result.log.contains("--- biber ---")) {
-                failed.push(format!("{name} with Biber: ok {}, {found:?}\n{}", result.ok, result.log.split("--- bib").last().unwrap_or_default()));
+                failed.push(format!(
+                    "{name} with Biber: ok {}, {found:?}\n{}",
+                    result.ok,
+                    result.log.split("--- bib").last().unwrap_or_default()
+                ));
             }
         }
         let _ = fs::remove_dir_all(base);
@@ -1436,7 +1480,9 @@ mod tests {
         let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-partial");
         fs::create_dir_all(&dir).unwrap();
         let main = dir.join("main.tex");
-        let text = |line: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\\label{{a}}\n{line}\nSee \\ref{{a}}.\n\\end{{document}}\n");
+        let text = |line: &str| {
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\\label{{a}}\n{line}\nSee \\ref{{a}}.\n\\end{{document}}\n")
+        };
         let mut folder = BuildFolder::new();
         fs::write(&main, text("Good")).unwrap();
         assert!(compile_in(&mut folder, &dir, &main, &texbin, &Stop::default()).ok);
@@ -1465,9 +1511,16 @@ mod tests {
         let writes = "\\documentclass{article}\n\\newwrite\\o\\immediate\\openout\\o=\\jobname.own\n\\begin{document}\nHi\\immediate\\write\\o{x}\n\\end{document}\n";
         let native = "\\documentclass{article}\n\\usepackage{fontspec}\\setmainfont{lmroman10-regular.otf}\n\\sbox0{x}\n\\begin{document}\nHi\n\\end{document}\n";
         type Document = (String, Vec<(String, String)>, Option<bool>);
-        let mut documents: Vec<Document> = crate::project::Template::ALL.into_iter().map(|t| (t.label().to_owned(), t.files("Title"), None)).collect();
-        for (name, text, used) in [("rapport é", report, true), ("color", color, true), ("writes", writes, false), ("native", native, false)] {
-            documents.push((name.to_owned(), vec![("main.tex".to_owned(), text.to_owned()), ("own.tex".to_owned(), own.to_owned())], Some(used)));
+        let mut documents: Vec<Document> =
+            crate::project::Template::ALL.into_iter().map(|t| (t.label().to_owned(), t.files("Title"), None)).collect();
+        for (name, text, used) in
+            [("rapport é", report, true), ("color", color, true), ("writes", writes, false), ("native", native, false)]
+        {
+            documents.push((
+                name.to_owned(),
+                vec![("main.tex".to_owned(), text.to_owned()), ("own.tex".to_owned(), own.to_owned())],
+                Some(used),
+            ));
         }
         four_at_a_time(&documents, |(name, files, expected)| {
             let dir = std::env::temp_dir().join(format!("rustytex preamble {name} {}", std::process::id()));
@@ -1491,7 +1544,10 @@ mod tests {
             let reason = &reason[reason.floor_char_boundary(reason.len().saturating_sub(900))..];
             assert!(expected.is_none_or(|e| e == saved), "{name}: {saved} {reason}");
             let again = compile_in(&mut folder, &dir, &main, &texbin, &stop);
-            println!("{name}: saved {saved}, first {} ms, preparing {prepared} ms, again {} ms {reason}", normal.elapsed_ms, again.elapsed_ms);
+            println!(
+                "{name}: saved {saved}, first {} ms, preparing {prepared} ms, again {} ms {reason}",
+                normal.elapsed_ms, again.elapsed_ms
+            );
             assert!(again.ok && again.passes == 1 && used(&folder) == saved, "{name}: {}", again.log);
             // Mistakes are reported in the right line, and what the preamble reads is noticed.
             if name.starts_with("rapport") {
@@ -1605,7 +1661,15 @@ mod tests {
         folder.prepare(&dir, &main, &texbin, &stop);
         assert!(folder.draft(&dir, &main, &texbin, &stop).is_none(), "nothing changed");
         for name in ["front.tex", "c1.tex", "c3.tex", "part 3/deep.tex", "c5.tex", "c6.tex", "end.tex"] {
-            let old = if name.starts_with('c') { "Some words" } else if name == "end.tex" { "Last" } else if name == "front.tex" { "all" } else { "nested" };
+            let old = if name.starts_with('c') {
+                "Some words"
+            } else if name == "end.tex" {
+                "Last"
+            } else if name == "front.tex" {
+                "all"
+            } else {
+                "nested"
+            };
             edit(name, old, "Changed");
             let (draft, sync) = folder.draft(&dir, &main, &texbin, &stop).unwrap_or_else(|| panic!("no draft of {name}"));
             let document = complete(&mut folder, &dir, &texbin);
@@ -1687,10 +1751,14 @@ mod tests {
         let [width, height] = drawn.size;
         let scale = width as f32 / points;
         let ink = |i: &usize| drawn.rgba[*i * 4] < 128;
-        let dark: Vec<(f32, f32)> = (0..width * height).filter(ink).map(|i| ((i % width) as f32 / scale, (i / width) as f32 / scale)).collect();
+        let dark: Vec<(f32, f32)> =
+            (0..width * height).filter(ink).map(|i| ((i % width) as f32 / scale, (i / width) as f32 / scale)).collect();
         let left = dark.iter().map(|p| p.0).fold(f32::MAX, f32::min);
         let (top, bottom) = (dark.iter().map(|p| p.1).fold(f32::MAX, f32::min), dark.iter().map(|p| p.1).fold(0.0, f32::max));
-        assert!((left - area.left).abs() < 2.0 && (top - area.top).abs() < 2.0 && (bottom - area.bottom).abs() < 2.0, "{left} {top} {bottom} {area:?}");
+        assert!(
+            (left - area.left).abs() < 2.0 && (top - area.top).abs() < 2.0 && (bottom - area.bottom).abs() < 2.0,
+            "{left} {top} {bottom} {area:?}"
+        );
         assert_eq!(sync.source_at(page, left + 40.0, (top + bottom) / 2.0), Some(("main.tex", 6)));
     }
 
@@ -1850,7 +1918,9 @@ mod tests {
                 }
                 1 => text += "\\begin{equation}\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt\\pi}{2}\\end{equation}\n",
                 _ => {
-                    let rows: String = (0..5).map(|row| format!("Row {row} & {} & {}\\\\\n", row * 3 + block, words[(row * 7 + block) % words.len()])).collect();
+                    let rows: String = (0..5)
+                        .map(|row| format!("Row {row} & {} & {}\\\\\n", row * 3 + block, words[(row * 7 + block) % words.len()]))
+                        .collect();
                     text += &format!("\\begin{{table}}[htbp]\\centering\\begin{{tabular}}{{lrl}}\\toprule Name & Number & Word\\\\\\midrule {rows}\\bottomrule\\end{{tabular}}\\caption{{{}}}\\end{{table}}\n", sentence(4));
                 }
             }
@@ -1860,7 +1930,11 @@ mod tests {
         for (i, text) in chapters.iter().enumerate() {
             fs::write(dir.join(format!("chapters/{:02}.tex", i + 1)), text).unwrap();
         }
-        let sources: String = (0..20).map(|i| format!("@book{{source{i}, author={{Name, First{i}}}, title={{Book {i}}}, publisher={{House}}, year={{{}}}}}\n", 2000 + i)).collect();
+        let sources: String = (0..20)
+            .map(|i| {
+                format!("@book{{source{i}, author={{Name, First{i}}}, title={{Book {i}}}, publisher={{House}}, year={{{}}}}}\n", 2000 + i)
+            })
+            .collect();
         fs::write(dir.join("sources.bib"), sources).unwrap();
         let main = format!(
             "\\documentclass[12pt,a4paper]{{report}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage{{graphicx,amsmath,booktabs,xcolor,fancyhdr,caption}}\n\
@@ -1878,15 +1952,24 @@ mod tests {
         let name = if number.is_multiple_of(3) { format!("photo{number:03}.jpg") } else { format!("screen{number:03}.png") };
         let picture = if number.is_multiple_of(3) {
             image::RgbImage::from_fn(1600, 1000, |x, y| {
-                let wave = |k: u32| ((f64::from(x * k + seed % 700) / 210.0).sin() * 50.0 + (f64::from(y * k) / 160.0).cos() * 50.0 + 110.0) as u32;
+                let wave = |k: u32| {
+                    ((f64::from(x * k + seed % 700) / 210.0).sin() * 50.0 + (f64::from(y * k) / 160.0).cos() * 50.0 + 110.0) as u32
+                };
                 image::Rgb([1, 2, 3].map(|k| (wave(k) + noise(x, y) / 9).min(255) as u8))
             })
         } else {
             image::RgbImage::from_fn(1366, 768, |x, y| {
                 let (column, row) = (x / 171, y / 24);
-                let letters = y % 24 > 8 && y % 24 < 19 && x % 171 > 12 && x % 171 < 40 + noise(column, row) / 2 && noise(x / 2, y / 2) > 110;
+                let letters =
+                    y % 24 > 8 && y % 24 < 19 && x % 171 > 12 && x % 171 < 40 + noise(column, row) / 2 && noise(x / 2, y / 2) > 110;
                 let shade = noise(column / 2, row / 8) / 12;
-                if letters { image::Rgb([40, 44, 52]) } else if y < 40 { image::Rgb([200, 90, 30]) } else { image::Rgb([(250 - shade) as u8, (248 - shade / 2) as u8, 246]) }
+                if letters {
+                    image::Rgb([40, 44, 52])
+                } else if y < 40 {
+                    image::Rgb([200, 90, 30])
+                } else {
+                    image::Rgb([(250 - shade) as u8, (248 - shade / 2) as u8, 246])
+                }
             })
         };
         picture.save(dir.join("images").join(&name)).unwrap();
@@ -1952,7 +2035,11 @@ mod tests {
                     fs::create_dir_all(own.join("chapters")).unwrap();
                     crate::preamble::copy_notes(&own, &folder.path).unwrap();
                     let mut command = tex_command(&texbin.join(xelatex_name()), &texbin);
-                    command.args(["-interaction=nonstopmode", "-synctex=1"]).arg(format!("-output-directory={}", own.display())).arg("main.tex").current_dir(&dir);
+                    command
+                        .args(["-interaction=nonstopmode", "-synctex=1"])
+                        .arg(format!("-output-directory={}", own.display()))
+                        .arg("main.tex")
+                        .current_dir(&dir);
                     let began = Instant::now();
                     let (code, log, _) = run_tex(command, &own.join("run.log"), &stop);
                     assert!(code == Some(0), "{log}");
@@ -1963,7 +2050,14 @@ mod tests {
                 times.sort();
                 times.get(times.len() / 2).copied().unwrap_or_default()
             };
-            println!("  after a change: chapter {:.2?} ({} of 8), all {:.2?}, of it keeping {:.2?}; XeLaTeX alone {:.2?}", median(&mut firsts), firsts.len(), median(&mut alls), median(&mut keeping), median(&mut alone));
+            println!(
+                "  after a change: chapter {:.2?} ({} of 8), all {:.2?}, of it keeping {:.2?}; XeLaTeX alone {:.2?}",
+                median(&mut firsts),
+                firsts.len(),
+                median(&mut alls),
+                median(&mut keeping),
+                median(&mut alone)
+            );
             println!("    chapter {firsts:.2?}\n    all {alls:.2?}\n    alone {alone:.2?}");
         }
         let _ = fs::remove_dir_all(base);

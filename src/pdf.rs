@@ -16,7 +16,7 @@ use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::Pixmap;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
 use crate::store::guarded;
 
@@ -114,8 +114,8 @@ fn add_dict(dict: &Dict, page: &Page, known: &mut HashMap<ObjectIdentifier, u64>
         match name.as_ref() {
             // The embedded part of a font grows with every new letter in the document. That does
             // not change the letters that were there before, so the name of the font is enough.
-            b"FontFile" | b"FontFile2" | b"FontFile3" | b"CIDSet" | b"CharSet" | b"CIDToGIDMap" | b"ToUnicode" | b"W"
-            | b"Widths" | b"FirstChar" | b"LastChar" => continue,
+            b"FontFile" | b"FontFile2" | b"FontFile3" | b"CIDSet" | b"CharSet" | b"CIDToGIDMap" | b"ToUnicode" | b"W" | b"Widths"
+            | b"FirstChar" | b"LastChar" => continue,
             b"Parent" | b"P" | b"StructParent" | b"StructParents" => continue,
             b"BaseFont" | b"FontName" => {
                 if let MaybeRef::NotRef(Object::Name(font)) = &value {
@@ -345,11 +345,7 @@ fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, target_width: u32) -> P
     let scale = (target_width as f32 / w).min(6.0).min(MAX_HEIGHT_PX / h).min(MAX_WIDTH_PX / w);
     let settings = RenderSettings::default();
     let interp = InterpreterSettings::default();
-    let pixmap_settings = PixmapSettings {
-        x_scale: scale,
-        y_scale: scale,
-        bg_color: WHITE,
-    };
+    let pixmap_settings = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
     render(page, cache, &interp, &settings, &pixmap_settings)
 }
 

@@ -1,0 +1,3 @@
+# "cargo fmt" and most editors use this. GitHub checks it for every change.
+max_width = 140
+use_small_heuristics = "Max"

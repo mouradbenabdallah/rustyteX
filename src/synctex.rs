@@ -25,12 +25,7 @@ impl Area {
     }
 
     fn union(self, o: Self) -> Self {
-        Self {
-            left: self.left.min(o.left),
-            top: self.top.min(o.top),
-            right: self.right.max(o.right),
-            bottom: self.bottom.max(o.bottom),
-        }
+        Self { left: self.left.min(o.left), top: self.top.min(o.top), right: self.right.max(o.right), bottom: self.bottom.max(o.bottom) }
     }
 }
 
@@ -166,9 +161,7 @@ impl SyncTex {
     /// The source file and line for a point on a page.
     pub fn source_at(&self, page: usize, x: f32, y: f32) -> Option<(&str, usize)> {
         let on_page = || self.rows.iter().filter(|r| r.page == page);
-        let inside = on_page()
-            .filter(|r| r.area.contains(x, y))
-            .min_by(|a, b| a.area.size().total_cmp(&b.area.size()));
+        let inside = on_page().filter(|r| r.area.contains(x, y)).min_by(|a, b| a.area.size().total_cmp(&b.area.size()));
         // Between two lines of text, use the closest one.
         let row = inside.or_else(|| {
             let distance = |r: &Row| (r.area.top - y).max(y - r.area.bottom).max(0.0);
@@ -182,10 +175,7 @@ impl SyncTex {
     pub fn place_of(&self, file: &str, line: usize) -> Option<(usize, Area)> {
         let number = |n: &u32| self.files.get(n).is_some_and(|f| f == file);
         let pieces = || self.rows.iter().flat_map(|r| r.pieces.iter().map(move |piece| (r, piece)));
-        let nearest = pieces()
-            .filter(|(_, (n, _, _))| number(n))
-            .map(|(_, (_, l, _))| *l)
-            .min_by_key(|l| (l.abs_diff(line), *l < line))?;
+        let nearest = pieces().filter(|(_, (n, _, _))| number(n)).map(|(_, (_, l, _))| *l).min_by_key(|l| (l.abs_diff(line), *l < line))?;
         let mut found: Option<(usize, Area)> = None;
         for (row, _) in pieces().filter(|(_, (n, l, _))| number(n) && *l == nearest) {
             found = match found {

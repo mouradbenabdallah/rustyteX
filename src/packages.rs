@@ -220,11 +220,7 @@ pub fn dnf(names: &[&str]) -> Result<(), String> {
     let root = quiet_command(Path::new("id")).arg("-u").output().is_ok_and(|o| o.stdout.trim_ascii() == b"0");
     let command = ["/usr/bin/dnf", "install", "-y"];
     let args: Vec<&str> = command.iter().chain(names).copied().collect();
-    let (success, output) = if root {
-        run(Path::new(args[0]), &args[1..], None)?
-    } else {
-        run(Path::new("pkexec"), &args, None)?
-    };
+    let (success, output) = if root { run(Path::new(args[0]), &args[1..], None)? } else { run(Path::new("pkexec"), &args, None)? };
     if success {
         Ok(())
     } else if output.contains("No match for argument") {

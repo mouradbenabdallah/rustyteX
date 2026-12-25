@@ -162,8 +162,20 @@ pub fn normalized(text: &str, formula: &Formula) -> String {
 pub fn preamble(document: &str) -> String {
     // The last ones are for tables.
     const PACKAGES: [&str; 14] = [
-        "mathtools", "physics", "bm", "siunitx", "mathrsfs", "cancel", "braket", "xcolor", "amsthm", "nicefrac", "booktabs",
-        "multirow", "array", "colortbl",
+        "mathtools",
+        "physics",
+        "bm",
+        "siunitx",
+        "mathrsfs",
+        "cancel",
+        "braket",
+        "xcolor",
+        "amsthm",
+        "nicefrac",
+        "booktabs",
+        "multirow",
+        "array",
+        "colortbl",
     ];
     let head = document.split("\\begin{document}").next().unwrap_or("");
     let mut out = String::new();
@@ -285,7 +297,10 @@ fn render_once(texbin: &Path, preamble: &str, list: &[&(String, bool)]) -> Vec<O
     // Without this, TeX was ended by the system, for example because there is no memory left.
     let ended = log.contains("\nOutput written on ") || log.contains("\nNo pages of output");
     let complete = bytes.trim_ascii_end().ends_with(b"%%EOF");
-    let parts: Vec<&str> = (0..list.len()).map_while(|i| log.split(&format!("FORMULA {i}\n")).nth(1)).map(|p| p.split("\nFORMULA ").next().unwrap_or(p)).collect();
+    let parts: Vec<&str> = (0..list.len())
+        .map_while(|i| log.split(&format!("FORMULA {i}\n")).nth(1))
+        .map(|p| p.split("\nFORMULA ").next().unwrap_or(p))
+        .collect();
     let mistake = |part: &str| part.lines().find_map(|l| l.strip_prefix("! ")).map(str::to_owned);
     if parts.is_empty() {
         // The commands that the document defines have a mistake.
@@ -311,7 +326,11 @@ fn render_once(texbin: &Path, preamble: &str, list: &[&(String, bool)]) -> Vec<O
         let last = i + 1 == parts.len() && !log.contains("FORMULA end\n");
         let [width, height, depth] = size[..] else {
             let known = !last || ended || timed_out;
-            out.push(known.then(|| Err(if timed_out && last { "This formula takes too long." } else { "This formula cannot be shown." }.to_owned())));
+            out.push(
+                known.then(|| {
+                    Err(if timed_out && last { "This formula takes too long." } else { "This formula cannot be shown." }.to_owned())
+                }),
+            );
             continue;
         };
         if width <= 0.0 {
@@ -477,7 +496,14 @@ mod tests {
         // The third and the fourth would end TeX or take what follows, and the fifth has more than
         // 100 mistakes.
         let many = "\\nothing".repeat(120);
-        let list = formulas(&[("\\frac{a}{b}", true), ("\\undefinedthing", false), ("\\frac{a}{b", false), ("a}\\csname @@end\\endcsname", false), (&many, false), ("\\R^2", false)]);
+        let list = formulas(&[
+            ("\\frac{a}{b}", true),
+            ("\\undefinedthing", false),
+            ("\\frac{a}{b", false),
+            ("a}\\csname @@end\\endcsname", false),
+            (&many, false),
+            ("\\R^2", false),
+        ]);
         let start = std::time::Instant::now();
         let out = render(&texbin, "\\newcommand{\\R}{\\mathbb{R}}\n", &list);
         println!("rendered in {:?}", start.elapsed());
@@ -492,7 +518,8 @@ mod tests {
         assert_eq!(message(4), Some("Undefined control sequence."));
         assert!(result(5).unwrap().width > 8.0);
         // One that ends TeX does not take the others with it.
-        let list = formulas(&[("x", false), ("\\csname @@end\\endcsname", false), ("y", false), ("\\input{no-such-file}", false), ("z", false)]);
+        let list =
+            formulas(&[("x", false), ("\\csname @@end\\endcsname", false), ("y", false), ("\\input{no-such-file}", false), ("z", false)]);
         let works: Vec<bool> = render(&texbin, "", &list).into_iter().map(|o| o.expect("not reached").is_ok()).collect();
         assert_eq!(works, [true, false, true, false, true]);
         // A mistake in what the document defines is not the fault of a formula, but trying again does not help.

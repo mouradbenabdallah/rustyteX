@@ -23,7 +23,9 @@ fn anonymous(text: &str, private: &[String]) -> String {
 }
 
 fn for_address(text: &str) -> String {
-    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 /// The page that opens in the browser. GitHub does not accept long addresses.

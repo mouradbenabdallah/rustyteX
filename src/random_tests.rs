@@ -7,13 +7,91 @@ use std::time::{Duration, Instant};
 use crate::{format, highlight, latex, math, packages, project, search, spell, synctex, table, visual};
 
 const PIECES: &[&str] = &[
-    "\\begin{itemize}\n", "  \\item ", "\\end{itemize}", "\\begin{tabular}{l|r}", "a & b \\\\\n", "\\hline", "\\end{tabular}", "\\section{",
-    "\\section*", "\\textbf{", "\\emph{", "}", "{", "[", "]", "$", "$$", "\\(", "\\)", "\\[", "\\]", "%", "\n\n", "\r\n", "\r\n\r\n", "\n", "\\",
-    "\\\\", "\\cite{", "\\ref{", "\\label{", "\\input{", "\\begin{", "\\end{", "\\begin{document}", "\\end{document}", "\\begin{align*}",
-    "\\end{align*}", "\\includegraphics[width=3cm]{", "\\begin{figure}", "\\end{figure}", "\\caption{", "\\begin{frame}{", "\\href{", "\\maketitle",
-    "\\title{", "\\usepackage[french]{babel}", "\\documentclass{", "\\newcommand{\\", "@book{", "title = {", ",", "=", "~", "*", " ", "\t", "word",
-    "été", "l’œuvre", "I\u{307}", "e\u{301}\u{302}", "العربية", "👩‍👩‍👧", "\u{a0}", "\u{202f}", "\u{feff}", "\0", "ß", "İ", "ﬀ", "日本",
-    "Input:1:", "./main.tex:", "12:", "! ", "(1,3:5,6:7,8,9\n", "g1,3:4,5\n", ")\n", "{1\n", "LaTeX Error: File `", "' not found", "Font \\x=", "nan", "99999999999999999999",
+    "\\begin{itemize}\n",
+    "  \\item ",
+    "\\end{itemize}",
+    "\\begin{tabular}{l|r}",
+    "a & b \\\\\n",
+    "\\hline",
+    "\\end{tabular}",
+    "\\section{",
+    "\\section*",
+    "\\textbf{",
+    "\\emph{",
+    "}",
+    "{",
+    "[",
+    "]",
+    "$",
+    "$$",
+    "\\(",
+    "\\)",
+    "\\[",
+    "\\]",
+    "%",
+    "\n\n",
+    "\r\n",
+    "\r\n\r\n",
+    "\n",
+    "\\",
+    "\\\\",
+    "\\cite{",
+    "\\ref{",
+    "\\label{",
+    "\\input{",
+    "\\begin{",
+    "\\end{",
+    "\\begin{document}",
+    "\\end{document}",
+    "\\begin{align*}",
+    "\\end{align*}",
+    "\\includegraphics[width=3cm]{",
+    "\\begin{figure}",
+    "\\end{figure}",
+    "\\caption{",
+    "\\begin{frame}{",
+    "\\href{",
+    "\\maketitle",
+    "\\title{",
+    "\\usepackage[french]{babel}",
+    "\\documentclass{",
+    "\\newcommand{\\",
+    "@book{",
+    "title = {",
+    ",",
+    "=",
+    "~",
+    "*",
+    " ",
+    "\t",
+    "word",
+    "été",
+    "l’œuvre",
+    "I\u{307}",
+    "e\u{301}\u{302}",
+    "العربية",
+    "👩‍👩‍👧",
+    "\u{a0}",
+    "\u{202f}",
+    "\u{feff}",
+    "\0",
+    "ß",
+    "İ",
+    "ﬀ",
+    "日本",
+    "Input:1:",
+    "./main.tex:",
+    "12:",
+    "! ",
+    "(1,3:5,6:7,8,9\n",
+    "g1,3:4,5\n",
+    ")\n",
+    "{1\n",
+    "LaTeX Error: File `",
+    "' not found",
+    "Font \\x=",
+    "nan",
+    "99999999999999999999",
 ];
 
 /// A small generator of numbers that are the same in every run.
@@ -99,7 +177,11 @@ fn read_all(text: &str, random: &mut Random) -> (Duration, &'static str) {
             table.to_latex(true);
             table.remove_column(0);
         }
-        table::Table::new(2, 2).paste(&text[..text.len().min(300) - (0..4).find(|n| text.is_char_boundary(text.len().min(300) - n)).unwrap()], 1, 1);
+        table::Table::new(2, 2).paste(
+            &text[..text.len().min(300) - (0..4).find(|n| text.is_char_boundary(text.len().min(300) - n)).unwrap()],
+            1,
+            1,
+        );
     });
     timed("search", &mut || {
         for query in ["é", "i\u{307}", "\\", "ss"] {
@@ -146,7 +228,25 @@ fn deep_and_long_text_is_read_quickly() {
     let mut slow = Vec::new();
     // Every one of these once took time that grew with the square of the length, or filled the stack.
     let size = if std::env::var_os("RUSTYTEX_FUZZ_SECONDS").is_some() { 1 << 20 } else { 30_000 };
-    for piece in ["\\emph{", "\\section{a ", "\\begin{itemize}", "\\begin{x}", "\\(", "\\a{", "$x$ é ", "{", "[", "word été ", "\\item[", "\\begin{align}", "%", "\\\\", "\r\n", "\\maketitle ", "\\input{a}"] {
+    for piece in [
+        "\\emph{",
+        "\\section{a ",
+        "\\begin{itemize}",
+        "\\begin{x}",
+        "\\(",
+        "\\a{",
+        "$x$ é ",
+        "{",
+        "[",
+        "word été ",
+        "\\item[",
+        "\\begin{align}",
+        "%",
+        "\\\\",
+        "\r\n",
+        "\\maketitle ",
+        "\\input{a}",
+    ] {
         let text = piece.repeat(size / piece.len());
         let start = Instant::now();
         let (time, name) = read_all(&text, &mut random);
@@ -184,7 +284,10 @@ fn damaged_pdfs_and_pictures_are_refused() {
     for (w, h) in [("16000", "20"), ("1e6", "1e6"), ("0", "0"), ("-5", "9"), ("99999999999", "1"), ("1", "99999999999"), ("nan", "x")] {
         let _ = draw(pdf(w, h, "1 0 0 rg 0 0 50 50 re f"), 64_000);
     }
-    let mut files = vec![("pdf".to_owned(), pdf("200", "100", "q 1 0 0 rg 10 10 50 50 re f Q BT (x) Tj ET")), ("png".into(), project::Template::Cv.preview().to_vec())];
+    let mut files = vec![
+        ("pdf".to_owned(), pdf("200", "100", "q 1 0 0 rg 10 10 50 50 re f Q BT (x) Tj ET")),
+        ("png".into(), project::Template::Cv.preview().to_vec()),
+    ];
     // Own files can be tested too: RUSTYTEX_FILES is a folder.
     for entry in std::env::var_os("RUSTYTEX_FILES").into_iter().flat_map(|d| std::fs::read_dir(d).unwrap()).flatten() {
         let kind = entry.path().extension().unwrap().to_string_lossy().into_owned();

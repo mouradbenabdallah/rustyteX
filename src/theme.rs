@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText, Sense, Stroke,
-    TextStyle, Vec2,
+    self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText, Sense, Stroke, TextStyle, Vec2,
 };
 
 pub struct Palette {
@@ -200,7 +199,8 @@ pub fn apply(ctx: &egui::Context, darkness: f32) {
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(6);
     v.menu_corner_radius = CornerRadius::same(6);
-    let shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
+    let shadow =
+        egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
     v.window_shadow = shadow;
     v.popup_shadow = shadow;
     v.extreme_bg_color = p.editor;
@@ -298,10 +298,20 @@ fn sky(width: usize, height: usize, night: f32, held: f32) -> egui::ColorImage {
     let day = mix([46.0, 128.0, 240.0], [24.0, 30.0, 52.0], night);
     let halo = mix([120.0, 180.0, 255.0], [74.0, 82.0, 116.0], night);
     // Clouds as (x, y, radius), in units of the height.
-    const BACK: [(f32, f32, f32); 6] = [(0.62, 1.06, 0.22), (0.92, 0.98, 0.24), (1.24, 0.98, 0.22), (1.55, 0.84, 0.27), (1.85, 0.58, 0.32), (2.08, 0.26, 0.34)];
-    const FRONT: [(f32, f32, f32); 6] = [(0.78, 1.16, 0.22), (1.08, 1.12, 0.24), (1.40, 1.10, 0.24), (1.70, 1.00, 0.30), (1.98, 0.78, 0.34), (2.16, 0.46, 0.30)];
-    const STARS: [(f32, f32, f32); 8] =
-        [(0.32, 0.30, 0.045), (0.52, 0.66, 0.030), (0.70, 0.24, 0.028), (0.84, 0.52, 0.045), (1.00, 0.78, 0.030), (0.36, 0.76, 0.028), (1.10, 0.26, 0.036), (0.62, 0.44, 0.020)];
+    const BACK: [(f32, f32, f32); 6] =
+        [(0.62, 1.06, 0.22), (0.92, 0.98, 0.24), (1.24, 0.98, 0.22), (1.55, 0.84, 0.27), (1.85, 0.58, 0.32), (2.08, 0.26, 0.34)];
+    const FRONT: [(f32, f32, f32); 6] =
+        [(0.78, 1.16, 0.22), (1.08, 1.12, 0.24), (1.40, 1.10, 0.24), (1.70, 1.00, 0.30), (1.98, 0.78, 0.34), (2.16, 0.46, 0.30)];
+    const STARS: [(f32, f32, f32); 8] = [
+        (0.32, 0.30, 0.045),
+        (0.52, 0.66, 0.030),
+        (0.70, 0.24, 0.028),
+        (0.84, 0.52, 0.045),
+        (1.00, 0.78, 0.030),
+        (0.36, 0.76, 0.028),
+        (1.10, 0.26, 0.036),
+        (0.62, 0.44, 0.020),
+    ];
     const CRATERS: [(f32, f32, f32); 3] = [(-0.34, 0.12, 0.27), (0.24, -0.38, 0.17), (0.30, 0.38, 0.20)];
     let sink = smooth(night * 1.4) * h * 1.1;
     let stars = smooth(night * 1.8 - 0.8);
@@ -339,7 +349,8 @@ fn sky(width: usize, height: usize, night: f32, held: f32) -> egui::ColorImage {
             if ball > 0.0 {
                 // Light comes from the upper left.
                 let light = ((knob_x - x) + (round - y)) / (radius * 2.0);
-                let shade = |base: [f32; 3]| if light > 0.0 { mix(base, [255.0; 3], light * 0.45) } else { mix(base, [0.0; 3], -light * 0.28) };
+                let shade =
+                    |base: [f32; 3]| if light > 0.0 { mix(base, [255.0; 3], light * 0.45) } else { mix(base, [0.0; 3], -light * 0.28) };
                 let mut face = shade([242.0, 199.0, 48.0]);
                 let mut ground = shade([203.0, 208.0, 218.0]);
                 for (cx, cy, r) in CRATERS {

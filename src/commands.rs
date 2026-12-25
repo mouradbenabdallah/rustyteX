@@ -2,9 +2,7 @@
 
 use std::time::Instant;
 
-use eframe::egui::{
-    self, pos2, vec2, Align2, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, Rect, Sense,
-};
+use eframe::egui::{self, pos2, vec2, Align2, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, Rect, Sense};
 
 use super::*;
 use crate::search::fuzzy;
@@ -88,7 +86,12 @@ impl App {
         if let Some(project) = &self.project {
             for item in project.items.iter().filter(|i| !i.is_dir && is_text(&i.rel)) {
                 let folder = item.rel.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
-                out.push(Command { icon: icon::TEXT_FILE, title: item.name.clone(), detail: folder, action: TopAction::OpenFile(item.rel.clone()) });
+                out.push(Command {
+                    icon: icon::TEXT_FILE,
+                    title: item.name.clone(),
+                    detail: folder,
+                    action: TopAction::OpenFile(item.rel.clone()),
+                });
             }
             for heading in &project.outline {
                 let action = TopAction::GoTo(heading.file.clone(), heading.line);
@@ -138,8 +141,8 @@ impl App {
         let screen = ctx.content_rect();
         let width = (screen.width() - 40.0).min(580.0);
         let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(8));
-        let area = egui::Modal::default_area(Id::unique("command_palette"))
-            .anchor(Align2::CENTER_TOP, vec2(0.0, 70.0 - 8.0 * (1.0 - shown)));
+        let area =
+            egui::Modal::default_area(Id::unique("command_palette")).anchor(Align2::CENTER_TOP, vec2(0.0, 70.0 - 8.0 * (1.0 - shown)));
         let modal = egui::Modal::new(Id::unique("command_palette"))
             .area(area)
             .frame(frame)
@@ -189,7 +192,13 @@ impl App {
                     }
                     let center = rect.center().y;
                     painter.text(pos2(rect.left() + 10.0, center), Align2::LEFT_CENTER, command.icon, icon_font(14.0), p.muted);
-                    let detail = painter.text(pos2(rect.right() - 10.0, center), Align2::RIGHT_CENTER, &command.detail, FontId::proportional(12.0), p.muted);
+                    let detail = painter.text(
+                        pos2(rect.right() - 10.0, center),
+                        Align2::RIGHT_CENTER,
+                        &command.detail,
+                        FontId::proportional(12.0),
+                        p.muted,
+                    );
                     let mut job = egui::text::LayoutJob::simple_singleline(command.title.clone(), FontId::proportional(13.5), p.text);
                     job.wrap = egui::text::TextWrapping::truncate_at_width((detail.left() - rect.left() - 46.0).max(20.0));
                     let galley = painter.layout_job(job);

@@ -118,8 +118,13 @@ fn parts(record: &str) -> Option<Vec<Part>> {
                 } else {
                     let pages = pages.parse().ok()?;
                     let part = Part {
-                        files: HashSet::from([name.clone()]), name, pages, filled: place != "0", overfull: overfull(place),
-                        counters: counters.to_owned(), look: look.to_owned(),
+                        files: HashSet::from([name.clone()]),
+                        name,
+                        pages,
+                        filled: place != "0",
+                        overfull: overfull(place),
+                        counters: counters.to_owned(),
+                        look: look.to_owned(),
                     };
                     open = Some((part, (pages, place.to_owned())));
                 }
@@ -204,11 +209,7 @@ impl Base {
         if let Some(part) = parts.get(next) {
             rule(part, "rustytex@stop");
         }
-        let mut enter = if start.filled {
-            "\\ifdim\\pagegoal=\\maxdimen\\null\\fi".to_owned()
-        } else {
-            "\\clearpage".to_owned()
-        };
+        let mut enter = if start.filled { "\\ifdim\\pagegoal=\\maxdimen\\null\\fi".to_owned() } else { "\\clearpage".to_owned() };
         for (counter, value) in start.counters.split(';').filter_map(|c| c.split_once('=')) {
             enter += &format!("\\@ifundefined{{c@{counter}}}{{}}{{\\setcounter{{{counter}}}{{{value}}}}}");
         }

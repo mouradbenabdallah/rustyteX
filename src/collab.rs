@@ -46,20 +46,47 @@ const VERSION: u64 = 2;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     /// First message of a guest.
-    Hello { version: u64, name: String },
+    Hello {
+        version: u64,
+        name: String,
+    },
     /// Answer of the host, followed by all files.
-    Welcome { id: u64, project: String, files: u64 },
+    Welcome {
+        id: u64,
+        project: String,
+        files: u64,
+    },
     /// A new file, or a new version of a picture.
-    File { path: String, bytes: Vec<u8>, revision: u64 },
+    File {
+        path: String,
+        bytes: Vec<u8>,
+        revision: u64,
+    },
     /// A change of a text, made to the given revision.
-    Edit { path: String, revision: u64, op: OperationSeq },
+    Edit {
+        path: String,
+        revision: u64,
+        op: OperationSeq,
+    },
     /// The server accepted the oldest unanswered change of the receiver.
-    Accepted { path: String },
+    Accepted {
+        path: String,
+    },
     /// Where someone is. The path is empty when they are not in a file.
-    Cursor { id: u64, name: String, path: String, from: u64, to: u64 },
-    Left { id: u64 },
+    Cursor {
+        id: u64,
+        name: String,
+        path: String,
+        from: u64,
+        to: u64,
+    },
+    Left {
+        id: u64,
+    },
     /// The host does not let the guest in.
-    Refused { reason: String },
+    Refused {
+        reason: String,
+    },
     /// Sent while nothing else happens.
     Pulse,
 }
@@ -212,7 +239,9 @@ fn tidy(name: &str, longest: usize) -> String {
 pub fn safe_path(path: &str) -> bool {
     let reserved = |part: &str| {
         let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
-        let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || ["¹", "²", "³"].contains(&n));
+        let port = |p: &str| {
+            stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || ["¹", "²", "³"].contains(&n))
+        };
         ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || port("COM") || port("LPT")
     };
     let part_ok = |part: &str| {
@@ -422,7 +451,9 @@ impl Room {
         let others = files().filter(|(p, _)| *p != path);
         let total: u64 = others.clone().map(|(_, size)| size as u64).sum();
         let lower = path.to_lowercase();
-        others.clone().count() < MOST_FILES && total + size as u64 <= LARGEST_PROJECT && !others.into_iter().any(|(p, _)| p.to_lowercase() == lower)
+        others.clone().count() < MOST_FILES
+            && total + size as u64 <= LARGEST_PROJECT
+            && !others.into_iter().any(|(p, _)| p.to_lowercase() == lower)
     }
 
     /// Returns false if the sender broke the rules and has to go.
@@ -435,11 +466,7 @@ impl Room {
                 if is_text(&path) {
                     if let Some(text) = self.texts.get(&path) {
                         // Two people made the same file: the first one stays.
-                        let file = Message::File {
-                            path,
-                            bytes: text.text.clone().into_bytes(),
-                            revision: text.history.len() as u64,
-                        };
+                        let file = Message::File { path, bytes: text.text.clone().into_bytes(), revision: text.history.len() as u64 };
                         if let Some(person) = self.people.get(&id) {
                             let _ = person.to.send(file);
                         }
@@ -464,7 +491,8 @@ impl Room {
                 let Some(text) = self.texts.get_mut(&path) else {
                     return false;
                 };
-                let Some(missed) = usize::try_from(revision).ok().and_then(|r| text.history.get(r..)).filter(|m| m.len() <= MOST_PARTS) else {
+                let Some(missed) = usize::try_from(revision).ok().and_then(|r| text.history.get(r..)).filter(|m| m.len() <= MOST_PARTS)
+                else {
                     return false;
                 };
                 for other in missed {
@@ -943,7 +971,8 @@ pub fn join(invitation: Invitation, name: &str, wake: Wake) -> Result<Session, S
     let (to, outbox) = channel::<Message>();
     let (inbox, from) = channel::<Message>();
     let mut input = stream.try_clone().map_err(closed)?;
-    let streams: Streams = Arc::new(Mutex::new(HashMap::from([(0, Connection { stream: stream.try_clone().map_err(closed)?, known: true })])));
+    let streams: Streams =
+        Arc::new(Mutex::new(HashMap::from([(0, Connection { stream: stream.try_clone().map_err(closed)?, known: true })])));
     let reader = secure.clone();
     std::thread::spawn(move || {
         let mut nonce = 0;
@@ -1279,8 +1308,23 @@ mod tests {
             assert!(safe_path(good), "{good}");
         }
         for bad in [
-            "../main.tex", "/etc/a.tex", "C:/a.tex", "a\\b.tex", ".git/config", ".git/a.tex", "run.exe", "a.bat", "", "a//b.tex",
-            "con.tex", "x/COM1.tex", "a.tex ", "a.tex:stream.tex", "a./b.tex", "COM¹.tex", "conin$.tex",
+            "../main.tex",
+            "/etc/a.tex",
+            "C:/a.tex",
+            "a\\b.tex",
+            ".git/config",
+            ".git/a.tex",
+            "run.exe",
+            "a.bat",
+            "",
+            "a//b.tex",
+            "con.tex",
+            "x/COM1.tex",
+            "a.tex ",
+            "a.tex:stream.tex",
+            "a./b.tex",
+            "COM¹.tex",
+            "conin$.tex",
         ] {
             assert!(!safe_path(bad), "{bad}");
         }

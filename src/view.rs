@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
-    Sense, Stroke,
+    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText, Sense, Stroke,
 };
 
 use super::*;
@@ -73,7 +72,11 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, item: &TreeItem, collapsed: bool, se
     }
     let lower = item.name.to_ascii_lowercase();
     let glyph = if item.is_dir {
-        if collapsed { icon::FOLDER } else { icon::FOLDER_OPEN }
+        if collapsed {
+            icon::FOLDER
+        } else {
+            icon::FOLDER_OPEN
+        }
     } else if is_text(&item.name) {
         icon::TEXT_FILE
     } else if [".png", ".jpg", ".jpeg", ".svg", ".eps"].iter().any(|e| lower.ends_with(e)) {
@@ -160,154 +163,154 @@ impl App {
                     ui.add(egui::Spinner::new().size(14.0).color(p.muted));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button("File", |ui| {
-                        ui.set_min_width(250.0);
-                        let open = self.project.is_some();
-                        if menu_item(ui, "New project…", "") {
-                            action = Some(TopAction::NewProject);
-                        }
-                        if open && menu_item(ui, "New file…", "Ctrl+N") {
-                            action = Some(TopAction::NewFile);
-                        }
-                        ui.separator();
-                        if menu_item(ui, "Open folder…", "Ctrl+O") {
-                            action = Some(TopAction::OpenFolder);
-                        }
-                        if !self.cfg.recent.is_empty() {
-                            ui.menu_button("Open recent", |ui| {
-                                ui.set_min_width(240.0);
-                                for path in &self.cfg.recent {
-                                    let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                                    if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
-                                        action = Some(TopAction::OpenRecent(path.clone()));
-                                        ui.close();
+                    egui::MenuBar::new().ui(ui, |ui| {
+                        ui.menu_button("File", |ui| {
+                            ui.set_min_width(250.0);
+                            let open = self.project.is_some();
+                            if menu_item(ui, "New project…", "") {
+                                action = Some(TopAction::NewProject);
+                            }
+                            if open && menu_item(ui, "New file…", "Ctrl+N") {
+                                action = Some(TopAction::NewFile);
+                            }
+                            ui.separator();
+                            if menu_item(ui, "Open folder…", "Ctrl+O") {
+                                action = Some(TopAction::OpenFolder);
+                            }
+                            if !self.cfg.recent.is_empty() {
+                                ui.menu_button("Open recent", |ui| {
+                                    ui.set_min_width(240.0);
+                                    for path in &self.cfg.recent {
+                                        let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                                        if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
+                                            action = Some(TopAction::OpenRecent(path.clone()));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if menu_item(ui, "Import ZIP…", "") {
+                                action = Some(TopAction::ImportZip);
+                            }
+                            if menu_item(ui, "Clone from GitHub…", "") {
+                                action = Some(TopAction::Clone);
+                            }
+                            ui.separator();
+                            if open && menu_item(ui, "Save", "Ctrl+S") {
+                                action = Some(TopAction::Save);
+                            }
+                            if open && menu_item(ui, "Export PDF…", "Ctrl+E") {
+                                action = Some(TopAction::ExportPdf);
+                            }
+                            if open && menu_item(ui, "Work together…", "") {
+                                action = Some(TopAction::Share);
+                            }
+                            if open && menu_item(ui, "Sync with GitHub…", "") {
+                                action = Some(TopAction::Git);
+                            }
+                            if open && menu_item(ui, "Export project as ZIP…", "") {
+                                action = Some(TopAction::ExportZip);
+                            }
+                            if open {
+                                ui.separator();
+                            }
+                            if open && menu_item(ui, "Close project", "") {
+                                action = Some(TopAction::CloseProject);
+                            }
+                            if menu_item(ui, "Quit", "") {
+                                action = Some(TopAction::Quit);
+                            }
+                        });
+                        if self.project.is_some() {
+                            ui.menu_button("Edit", |ui| {
+                                ui.set_min_width(230.0);
+                                for (label, key, run) in [
+                                    ("Find", "Ctrl+F", TopAction::Find),
+                                    ("Find and replace", "Ctrl+H", TopAction::Replace),
+                                    ("Find in project", "Ctrl+Shift+F", TopAction::FindInProject),
+                                    ("Show in PDF", "Ctrl+J", TopAction::ShowInPdf),
+                                ] {
+                                    if menu_item(ui, label, key) {
+                                        action = Some(run);
                                     }
                                 }
                             });
                         }
-                        if menu_item(ui, "Import ZIP…", "") {
-                            action = Some(TopAction::ImportZip);
-                        }
-                        if menu_item(ui, "Clone from GitHub…", "") {
-                            action = Some(TopAction::Clone);
-                        }
-                        ui.separator();
-                        if open && menu_item(ui, "Save", "Ctrl+S") {
-                            action = Some(TopAction::Save);
-                        }
-                        if open && menu_item(ui, "Export PDF…", "Ctrl+E") {
-                            action = Some(TopAction::ExportPdf);
-                        }
-                        if open && menu_item(ui, "Work together…", "") {
-                            action = Some(TopAction::Share);
-                        }
-                        if open && menu_item(ui, "Sync with GitHub…", "") {
-                            action = Some(TopAction::Git);
-                        }
-                        if open && menu_item(ui, "Export project as ZIP…", "") {
-                            action = Some(TopAction::ExportZip);
-                        }
-                        if open {
-                            ui.separator();
-                        }
-                        if open && menu_item(ui, "Close project", "") {
-                            action = Some(TopAction::CloseProject);
-                        }
-                        if menu_item(ui, "Quit", "") {
-                            action = Some(TopAction::Quit);
-                        }
-                    });
-                    if self.project.is_some() {
-                        ui.menu_button("Edit", |ui| {
-                            ui.set_min_width(230.0);
-                            for (label, key, run) in [
-                                ("Find", "Ctrl+F", TopAction::Find),
-                                ("Find and replace", "Ctrl+H", TopAction::Replace),
-                                ("Find in project", "Ctrl+Shift+F", TopAction::FindInProject),
-                                ("Show in PDF", "Ctrl+J", TopAction::ShowInPdf),
-                            ] {
-                                if menu_item(ui, label, key) {
-                                    action = Some(run);
-                                }
-                            }
-                        });
-                    }
-                    if self.project.is_some() {
-                        ui.menu_button("Insert", |ui| {
-                            ui.set_min_width(240.0);
-                            for (i, group) in tools::TOOLS.iter().enumerate() {
-                                if i > 0 {
-                                    ui.separator();
-                                }
-                                for (name, shortcut, _, tool) in *group {
-                                    if menu_item(ui, name, shortcut) {
-                                        action = Some(TopAction::Tool(*tool));
+                        if self.project.is_some() {
+                            ui.menu_button("Insert", |ui| {
+                                ui.set_min_width(240.0);
+                                for (i, group) in tools::TOOLS.iter().enumerate() {
+                                    if i > 0 {
+                                        ui.separator();
+                                    }
+                                    for (name, shortcut, _, tool) in *group {
+                                        if menu_item(ui, name, shortcut) {
+                                            action = Some(TopAction::Tool(*tool));
+                                        }
                                     }
                                 }
-                            }
-                        });
-                    }
-                    ui.menu_button("View", |ui| {
-                        ui.set_min_width(210.0);
-                        let open = self.project.is_some();
-                        if menu_item(ui, "Command palette…", "Ctrl+Shift+P") {
-                            action = Some(TopAction::Palette);
+                            });
                         }
-                        ui.separator();
-                        if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+Shift+E") {
-                            self.show_files = !self.show_files;
-                        }
-                        if open && menu_item(ui, if self.show_log { "Hide log" } else { "Show log" }, "Ctrl+L") {
-                            self.toggle_log();
-                        }
-                        if open {
-                            for (label, key, on, run) in [
-                                ("Hide outline", "", self.show_outline, TopAction::ToggleOutline),
-                                ("Hide preview", "", self.show_pdf, TopAction::TogglePdf),
-                                ("Focus mode", "F11", true, TopAction::Focus),
-                                ("Present PDF", "F5", true, TopAction::Present),
-                            ] {
-                                if menu_item(ui, &if on { label.to_owned() } else { label.replace("Hide", "Show") }, key) {
-                                    action = Some(run);
-                                }
+                        ui.menu_button("View", |ui| {
+                            ui.set_min_width(210.0);
+                            let open = self.project.is_some();
+                            if menu_item(ui, "Command palette…", "Ctrl+Shift+P") {
+                                action = Some(TopAction::Palette);
                             }
                             ui.separator();
-                        }
-                        let mut live = self.cfg.live_preview;
-                        if ui.checkbox(&mut live, "Live preview").on_hover_text("Compile by itself after typing").changed() {
-                            action = Some(TopAction::ToggleLive);
-                        }
-                        ui.menu_button("Spelling", |ui| {
-                            for language in Language::ALL {
-                                if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
-                                    action = Some(TopAction::Spelling(language));
-                                    ui.close();
+                            if open && menu_item(ui, if self.show_files { "Hide files" } else { "Show files" }, "Ctrl+Shift+E") {
+                                self.show_files = !self.show_files;
+                            }
+                            if open && menu_item(ui, if self.show_log { "Hide log" } else { "Show log" }, "Ctrl+L") {
+                                self.toggle_log();
+                            }
+                            if open {
+                                for (label, key, on, run) in [
+                                    ("Hide outline", "", self.show_outline, TopAction::ToggleOutline),
+                                    ("Hide preview", "", self.show_pdf, TopAction::TogglePdf),
+                                    ("Focus mode", "F11", true, TopAction::Focus),
+                                    ("Present PDF", "F5", true, TopAction::Present),
+                                ] {
+                                    if menu_item(ui, &if on { label.to_owned() } else { label.replace("Hide", "Show") }, key) {
+                                        action = Some(run);
+                                    }
                                 }
+                                ui.separator();
+                            }
+                            let mut live = self.cfg.live_preview;
+                            if ui.checkbox(&mut live, "Live preview").on_hover_text("Compile by itself after typing").changed() {
+                                action = Some(TopAction::ToggleLive);
+                            }
+                            ui.menu_button("Spelling", |ui| {
+                                for language in Language::ALL {
+                                    if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
+                                        action = Some(TopAction::Spelling(language));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.separator();
+                            if menu_item(ui, "Larger editor text", "") {
+                                self.change_font_size(1.0);
+                            }
+                            if menu_item(ui, "Smaller editor text", "") {
+                                self.change_font_size(-1.0);
+                            }
+                            ui.separator();
+                            if menu_item(ui, if self.cfg.dark { "Use light theme" } else { "Use dark theme" }, "") {
+                                self.switch_theme();
                             }
                         });
-                        ui.separator();
-                        if menu_item(ui, "Larger editor text", "") {
-                            self.change_font_size(1.0);
-                        }
-                        if menu_item(ui, "Smaller editor text", "") {
-                            self.change_font_size(-1.0);
-                        }
-                        ui.separator();
-                        if menu_item(ui, if self.cfg.dark { "Use light theme" } else { "Use dark theme" }, "") {
-                            self.switch_theme();
-                        }
+                        ui.menu_button("Help", |ui| {
+                            ui.set_min_width(170.0);
+                            if menu_item(ui, "Report a problem…", "") {
+                                action = Some(TopAction::Report);
+                            }
+                            if menu_item(ui, "About rustyteX", "") {
+                                action = Some(TopAction::About);
+                            }
+                        });
                     });
-                    ui.menu_button("Help", |ui| {
-                        ui.set_min_width(170.0);
-                        if menu_item(ui, "Report a problem…", "") {
-                            action = Some(TopAction::Report);
-                        }
-                        if menu_item(ui, "About rustyteX", "") {
-                            action = Some(TopAction::About);
-                        }
-                    });
-                });
                 });
             });
         });
@@ -495,7 +498,11 @@ impl App {
                         around.truncate(item.depth);
                         let openness = around.last().copied().unwrap_or(1.0);
                         if item.is_dir {
-                            let own = if openness > 0.01 { ctx.animate_bool_responsive(Id::unique(("folder", &item.rel)), !project.collapsed.contains(&item.rel)) } else { 0.0 };
+                            let own = if openness > 0.01 {
+                                ctx.animate_bool_responsive(Id::unique(("folder", &item.rel)), !project.collapsed.contains(&item.rel))
+                            } else {
+                                0.0
+                            };
                             around.push(openness.min(own));
                         }
                         let selected = self.picture.as_ref().or(project.active.as_ref()) == Some(&item.rel);
@@ -523,7 +530,12 @@ impl App {
                         if !item.is_dir && project::is_picture(&item.rel) {
                             row.inner.on_hover_ui(|ui| {
                                 self.small_pictures.update(ui.ctx());
-                                picture_in(ui, p, self.small_pictures.get(ui.ctx(), std::slice::from_ref(&project.root), &item.rel), vec2(220.0, 180.0));
+                                picture_in(
+                                    ui,
+                                    p,
+                                    self.small_pictures.get(ui.ctx(), std::slice::from_ref(&project.root), &item.rel),
+                                    vec2(220.0, 180.0),
+                                );
                             });
                         }
                     }
@@ -585,7 +597,9 @@ impl App {
                         0 => "Problems".to_string(),
                         n => format!("Problems ({n})"),
                     };
-                    for (tab, label) in [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, "Log"), (BottomTab::Search, "Search results")] {
+                    for (tab, label) in
+                        [(BottomTab::Problems, problems.as_str()), (BottomTab::Log, "Log"), (BottomTab::Search, "Search results")]
+                    {
                         if tab == BottomTab::Search && !(self.find.open && self.find.project) {
                             continue;
                         }
@@ -721,12 +735,7 @@ impl App {
 }
 
 /// Pictures of all templates to choose from.
-pub fn template_gallery(
-    ui: &mut egui::Ui,
-    images: &mut HashMap<Template, egui::TextureHandle>,
-    chosen: &mut Template,
-    height: f32,
-) {
+pub fn template_gallery(ui: &mut egui::Ui, images: &mut HashMap<Template, egui::TextureHandle>, chosen: &mut Template, height: f32) {
     const COLUMNS: usize = 5;
     egui::ScrollArea::vertical().id_salt("templates").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
         let gap = 10.0;
@@ -972,7 +981,11 @@ fn problem_row(ui: &mut egui::Ui, p: &Palette, problem: &crate::help::Problem) -
         }
     }
     if !problem.advice.is_empty() {
-        job.append(&format!("\n{}", problem.advice), 0.0, TextFormat { line_height: Some(19.0), ..TextFormat::simple(FontId::proportional(13.0), p.muted) });
+        job.append(
+            &format!("\n{}", problem.advice),
+            0.0,
+            TextFormat { line_height: Some(19.0), ..TextFormat::simple(FontId::proportional(13.0), p.muted) },
+        );
     }
     let galley = ui.painter().layout_job(job);
     let sense = if problem.place.is_some() { Sense::click() } else { Sense::hover() };
@@ -1212,7 +1225,8 @@ mod tests {
     #[test]
     fn a_problem_is_repaired_with_one_click() {
         let (dir, mut ui) = open_app("repair");
-        let change = |file: &str, old: &str, new: &str| crate::help::Change::Line { file: file.into(), line: 1, old: old.into(), new: new.into() };
+        let change =
+            |file: &str, old: &str, new: &str| crate::help::Change::Line { file: file.into(), line: 1, old: old.into(), new: new.into() };
         let fix = |label: &str, change| Some(crate::help::Fix { label: label.into(), change });
         let problems = [
             crate::help::Problem { fix: fix("Repair two", change("main.tex", "two", "deux")), .."Here".into() },
@@ -1418,9 +1432,7 @@ mod tests {
     #[test]
     fn tabs_open_switch_and_close() {
         let (dir, mut ui) = open_app("tabs");
-        let tabs = |ui: &Harness<App>| -> Vec<String> {
-            ui.state().project.as_ref().unwrap().tabs.iter().map(|t| t.rel.clone()).collect()
-        };
+        let tabs = |ui: &Harness<App>| -> Vec<String> { ui.state().project.as_ref().unwrap().tabs.iter().map(|t| t.rel.clone()).collect() };
         let active = |ui: &Harness<App>| ui.state().project.as_ref().unwrap().active.clone();
         ui.get_by_role_and_label(Role::ListItem, "intro.tex").click();
         ui.run_steps(5);
@@ -1489,7 +1501,10 @@ mod tests {
         assert!(buffer(&ui).contains("\\item see \\ref{sec:first}\n"), "{}", buffer(&ui));
         ui.key_press(Key::Enter);
         ui.run_steps(4);
-        assert!(buffer(&ui).contains("{sec:first\n}") || buffer(&ui).contains("{sec:first}\n  \\item "), "Enter should work normally again");
+        assert!(
+            buffer(&ui).contains("{sec:first\n}") || buffer(&ui).contains("{sec:first}\n  \\item "),
+            "Enter should work normally again"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1663,7 +1678,8 @@ mod tests {
         };
         fs::write(dir.join("parts/intro.tex"), "\n\nText from the other file.\n").unwrap();
         ui.state_mut().cfg.live_preview = true;
-        let source = "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\input{parts/intro}\n\\newpage\nLast page.\n\\end{document}\n";
+        let source =
+            "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\input{parts/intro}\n\\newpage\nLast page.\n\\end{document}\n";
         write(&mut ui, source);
         wait(&mut ui, &|app| app.pdf.is_some());
         assert_eq!(ui.state().pdf.as_ref().unwrap().pages.len(), 2);
@@ -1864,7 +1880,8 @@ mod tests {
         let pad = ui.get_by_label("Draw a symbol").rect();
         let at = |x: f32, y: f32| pad.min + vec2(x, y);
         for line in [[at(20.0, 70.0), at(75.0, 70.0), at(130.0, 71.0)], [at(108.0, 50.0), at(130.0, 70.0), at(108.0, 92.0)]] {
-            let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let button =
+                |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
             ui.event(Event::PointerMoved(line[0]));
             ui.event(button(line[0], true));
             ui.run_steps(2);
@@ -1964,7 +1981,8 @@ mod tests {
         };
         drop(&mut ui, &["from a site.webp", "phone.jpg"]);
         let text = source(&ui);
-        let places = ["{images/from-a-site.png}", "{images/phone.jpg}"].map(|name| text.find(name).unwrap_or_else(|| panic!("{name} is not in {text}")));
+        let places = ["{images/from-a-site.png}", "{images/phone.jpg}"]
+            .map(|name| text.find(name).unwrap_or_else(|| panic!("{name} is not in {text}")));
         assert!(places[0] < places[1]);
         let photo = image::open(dir.join("images/phone.jpg")).unwrap();
         assert_eq!((photo.width(), photo.height()), (48, 80));
@@ -2132,7 +2150,11 @@ mod tests {
             assert!(ui.query_by_role_and_label(Role::Button, "Install").is_none());
         }
         // A package manager that always fails: the reason is shown and can be tried again.
-        let tlmgr = if cfg!(windows) { ("tlmgr.bat", "@echo No connection\r\n@exit /b 1\r\n") } else { ("tlmgr", "#!/bin/sh\necho No connection\nexit 1\n") };
+        let tlmgr = if cfg!(windows) {
+            ("tlmgr.bat", "@echo No connection\r\n@exit /b 1\r\n")
+        } else {
+            ("tlmgr", "#!/bin/sh\necho No connection\nexit 1\n")
+        };
         fs::write(texbin.join(tlmgr.0), tlmgr.1).unwrap();
         #[cfg(unix)]
         fs::set_permissions(texbin.join(tlmgr.0), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -2242,7 +2264,12 @@ mod tests {
             panic!("{what}: {:?} / {:?}", source(ann), source(ben));
         };
         let text = |app: &App| app.project.as_ref().unwrap().buffer.clone();
-        both(&mut ann, &mut ben, &|_, b| text(b) == DOCUMENT && b.project.as_ref().unwrap().root.ends_with("Demo (shared)") || text(b) == DOCUMENT, "opening");
+        both(
+            &mut ann,
+            &mut ben,
+            &|_, b| text(b) == DOCUMENT && b.project.as_ref().unwrap().root.ends_with("Demo (shared)") || text(b) == DOCUMENT,
+            "opening",
+        );
         let copy = ben.state().project.as_ref().unwrap().root.clone();
         assert!(copy != other && copy.join("parts/intro.tex").is_file());
 
@@ -2304,7 +2331,8 @@ mod tests {
                 let text = ui.state().project.as_ref().unwrap().buffer.clone();
                 for _ in 0..=dice(3) {
                     // Most of the time, do not end the session too soon.
-                    let message = any_message(&mut dice, &text).filter(|m| step > 40 || matches!(m, Message::Edit { path, .. } | Message::Cursor { path, .. } if path == "a.tex"));
+                    let message = any_message(&mut dice, &text)
+                        .filter(|m| step > 40 || matches!(m, Message::Edit { path, .. } | Message::Cursor { path, .. } if path == "a.tex"));
                     if let Some(message) = message {
                         let _ = host.send(message);
                         if step <= 40 {
@@ -2362,7 +2390,8 @@ mod tests {
         ui.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
         // Without TeX there would be no preview; here only its preparation matters.
         ui.state_mut().texbin = Some(dir.clone());
-        for (text, typed) in [("$x|$", "é"), ("$\\text{|}$", "é"), ("$|aé$", "x"), ("$|x$-ième", ""), ("$|abc$-ième", ""), ("$|aé$", "→")] {
+        for (text, typed) in [("$x|$", "é"), ("$\\text{|}$", "é"), ("$|aé$", "x"), ("$|x$-ième", ""), ("$|abc$-ième", ""), ("$|aé$", "→")]
+        {
             let at = text.find('|').unwrap();
             let start = text[..at].chars().count();
             ui.state_mut().project.as_mut().unwrap().buffer = text.replace('|', "");
@@ -2452,7 +2481,11 @@ mod tests {
         ui.state_mut().project.as_mut().unwrap().buffer = format!("ééé {table}é");
         ui.get_by_label("Save").click();
         ui.run_steps(3);
-        assert!(source(&ui).starts_with("ééé \\begin{tabular}{l}\n  \\toprule") && source(&ui).ends_with("\\end{tabular}é"), "{}", source(&ui));
+        assert!(
+            source(&ui).starts_with("ééé \\begin{tabular}{l}\n  \\toprule") && source(&ui).ends_with("\\end{tabular}é"),
+            "{}",
+            source(&ui)
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

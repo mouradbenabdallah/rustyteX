@@ -56,7 +56,13 @@ pub fn fuzzy(text: &str, query: &str) -> Option<usize> {
         let step = text[at..].iter().position(|c| *c == q)?;
         // Skipping letters costs little at the start of a word and more inside one.
         let word_start = at + step == 0 || !text[at + step - 1].is_alphanumeric();
-        score += if step == 0 { 0 } else if word_start { 2 } else { 8 + step };
+        score += if step == 0 {
+            0
+        } else if word_start {
+            2
+        } else {
+            8 + step
+        };
         at += step + 1;
     }
     Some(score * 100 + text.len())

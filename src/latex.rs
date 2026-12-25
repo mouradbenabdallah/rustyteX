@@ -59,8 +59,7 @@ pub struct Heading {
     pub line: usize,
 }
 
-const HEADINGS: [(&str, u8); 6] =
-    [("part", 0), ("chapter", 1), ("section", 2), ("subsection", 3), ("subsubsection", 4), ("frametitle", 3)];
+const HEADINGS: [(&str, u8); 6] = [("part", 0), ("chapter", 1), ("section", 2), ("subsection", 3), ("subsubsection", 4), ("frametitle", 3)];
 
 /// The text without its comment.
 fn code(line: &str) -> &str {
@@ -105,7 +104,11 @@ fn argument(text: &str) -> Option<&str> {
     if rest.starts_with('[') {
         rest = rest[rest.bytes().take(LONGEST).position(|b| b == b']')? + 1..].trim_start();
     }
-    if rest.starts_with('{') { braced(rest) } else { None }
+    if rest.starts_with('{') {
+        braced(rest)
+    } else {
+        None
+    }
 }
 
 /// The folders in `\graphicspath{{images/}{logos/}}`.
@@ -250,7 +253,8 @@ pub fn scan(text: &str, bibliography: bool) -> FileInfo {
                 }
                 "begin" => match argument(rest).unwrap_or("") {
                     "document" => info.begins = true,
-                    block @ ("verbatim" | "verbatim*" | "Verbatim" | "lstlisting" | "minted" | "comment" | "filecontents" | "filecontents*") => {
+                    block @ ("verbatim" | "verbatim*" | "Verbatim" | "lstlisting" | "minted" | "comment" | "filecontents"
+                    | "filecontents*") => {
                         let end = format!("\\end{{{block}}}");
                         if !rest.contains(&end) {
                             literal = Some(end);
@@ -333,7 +337,12 @@ pub fn documents(files: &Files) -> Vec<&str> {
     let mut inside = HashSet::new();
     for (name, parts) in &whole {
         // Files may include each other.
-        inside.extend(whole.iter().filter(|(other, others)| other != name && parts.contains(other) && !others.contains(name)).map(|(other, _)| *other));
+        inside.extend(
+            whole
+                .iter()
+                .filter(|(other, others)| other != name && parts.contains(other) && !others.contains(name))
+                .map(|(other, _)| *other),
+        );
     }
     let mut found: Vec<_> = whole.iter().filter(|(name, _)| !inside.contains(name)).collect();
     const USUAL: [&str; 11] = ["main", "rapport", "report", "thes", "thès", "memoire", "mémoire", "pfe", "master", "document", "article"];
@@ -493,21 +502,13 @@ fn open_environment(text: &str) -> Option<&str> {
 }
 
 /// Suggestions for the word at `cursor` (a byte position), and where that word starts.
-pub fn complete(
-    text: &str,
-    cursor: usize,
-    files: &BTreeMap<String, FileInfo>,
-    names: &[String],
-) -> Option<(usize, Vec<Suggestion>)> {
+pub fn complete(text: &str, cursor: usize, files: &BTreeMap<String, FileInfo>, names: &[String]) -> Option<(usize, Vec<Suggestion>)> {
     let (start, wanted) = wanted(text, cursor)?;
     let typed = &text[start..cursor];
     let closed = text[cursor..].starts_with('}');
     let close = if closed { "" } else { "}" };
-    let simple = |label: &str, detail: &str| Suggestion {
-        label: label.to_owned(),
-        detail: detail.to_owned(),
-        insert: format!("{label}{close}"),
-    };
+    let simple =
+        |label: &str, detail: &str| Suggestion { label: label.to_owned(), detail: detail.to_owned(), insert: format!("{label}{close}") };
     let by_extension = |extensions: &[&str], keep: bool| -> Vec<Suggestion> {
         let matching = names.iter().filter_map(|name| {
             let (stem, extension) = name.rsplit_once('.')?;
@@ -598,7 +599,11 @@ mod tests {
         ]);
         assert_eq!(picture_folders(&report, "report.tex"), ["figures/", "images/", "../logos/"]);
         assert_eq!(picture_folders(&report, "other.tex"), ["photos"]);
-        assert!(picture_path("\\graphicspath").is_empty() && picture_path("\\graphicspath{{a").is_empty() && picture_path("\\graphicspath{}").is_empty());
+        assert!(
+            picture_path("\\graphicspath").is_empty()
+                && picture_path("\\graphicspath{{a").is_empty()
+                && picture_path("\\graphicspath{}").is_empty()
+        );
     }
 
     #[test]
@@ -633,12 +638,19 @@ mod tests {
         let several = files(&[("a.tex", whole), ("main.tex", whole), ("old/main.tex", whole)]);
         assert_eq!(documents(&several), ["main.tex", "a.tex", "old/main.tex"]);
         // The preamble and the text may be in other files.
-        let split = files(&[("all.tex", "\\input{a}\\input{b}"), ("a.tex", "\\documentclass{book}"), ("b.tex", "\\begin{document}x\\end{document}")]);
+        let split = files(&[
+            ("all.tex", "\\input{a}\\input{b}"),
+            ("a.tex", "\\documentclass{book}"),
+            ("b.tex", "\\begin{document}x\\end{document}"),
+        ]);
         assert_eq!(documents(&split), ["all.tex"]);
         assert_eq!(document_of(&split, Some("a.tex"), None).as_deref(), Some("all.tex"));
         // Names in a document start in its folder.
         let deep = files(&[
-            ("PFE/Rapport/pfe.tex", "\\documentclass{report}\\begin{document}\\input{ch/un}\\import{ch/}{deux}\\input{../commun/fin}\\end{document}"),
+            (
+                "PFE/Rapport/pfe.tex",
+                "\\documentclass{report}\\begin{document}\\input{ch/un}\\import{ch/}{deux}\\input{../commun/fin}\\end{document}",
+            ),
             ("PFE/Rapport/ch/un.tex", chapter),
             ("PFE/Rapport/ch/deux.tex", chapter),
             ("PFE/commun/fin.tex", chapter),
@@ -666,7 +678,8 @@ mod tests {
     }
 
     fn project() -> BTreeMap<String, FileInfo> {
-        let main = "\\newcommand{\\R}{x}\n\\section{One \\& \\emph{two}}\\label{sec:one}\n\\input{parts/a}\n% \\section{No}\n\\section*{Last}";
+        let main =
+            "\\newcommand{\\R}{x}\n\\section{One \\& \\emph{two}}\\label{sec:one}\n\\input{parts/a}\n% \\section{No}\n\\section*{Last}";
         let bib = "@book{knuth84,\n  title = {The {TeX}book},\n}\n@string{x = 1}\n@article{lamport, title=\"LaTeX\"}";
         BTreeMap::from([
             ("main.tex".into(), scan(main, false)),

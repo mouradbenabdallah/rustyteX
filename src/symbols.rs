@@ -99,8 +99,7 @@ pub fn recognize(strokes: &[Vec<Pos2>]) -> Vec<&'static Symbol> {
     let Some(drawn) = normalize(strokes) else {
         return Vec::new();
     };
-    let mut found: Vec<_> =
-        all().iter().map(|s| (distance(&drawn, &s.shape) + distance(&s.shape, &drawn), s)).collect();
+    let mut found: Vec<_> = all().iter().map(|s| (distance(&drawn, &s.shape) + distance(&s.shape, &drawn), s)).collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found.into_iter().take(12).map(|(_, s)| s).collect()
 }
@@ -137,7 +136,8 @@ mod tests {
         assert!(commands(recognize(&arrow))[..5].contains(&"\\rightarrow"), "{:?}", commands(recognize(&arrow)));
         let forall = [line(&[(0.0, 0.0), (45.0, 100.0), (88.0, 2.0)]), line(&[(20.0, 42.0), (70.0, 41.0)])];
         assert!(commands(recognize(&forall))[..3].contains(&"\\forall"), "{:?}", commands(recognize(&forall)));
-        let infinity: Vec<_> = (0..=60).map(|i| i as f32 / 60.0 * std::f32::consts::TAU).map(|t| pos2(60.0 * t.sin(), 25.0 * (2.0 * t).sin())).collect();
+        let infinity: Vec<_> =
+            (0..=60).map(|i| i as f32 / 60.0 * std::f32::consts::TAU).map(|t| pos2(60.0 * t.sin(), 25.0 * (2.0 * t).sin())).collect();
         assert!(commands(recognize(std::slice::from_ref(&infinity)))[..3].contains(&"\\infty"), "{:?}", commands(recognize(&[infinity])));
         assert!(recognize(&[]).is_empty());
         assert_eq!(recognize(&[line(&[(5.0, 5.0)])]).len(), 12, "a dot must not crash");

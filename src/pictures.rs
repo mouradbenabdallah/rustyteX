@@ -100,7 +100,11 @@ impl Pictures {
                 changes.push((special, name, ready.into_bytes()));
             }
         }
-        if changes.is_empty() { None } else { rewrite(pages, &changes) }
+        if changes.is_empty() {
+            None
+        } else {
+            rewrite(pages, &changes)
+        }
     }
 
     /// Puts a gray box in the place of damaged pictures, which would stop the whole PDF. Returns
@@ -662,7 +666,8 @@ mod tests {
 
     fn png(color: ExtendedColorType, samples: usize, pixel: impl Fn(usize, usize, usize) -> u8) -> Vec<u8> {
         let (w, h) = (60, 40);
-        let data: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| (0..samples).map(move |c| (x, y, c)))).map(|(x, y, c)| pixel(x, y, c)).collect();
+        let data: Vec<u8> =
+            (0..h).flat_map(|y| (0..w).flat_map(move |x| (0..samples).map(move |c| (x, y, c)))).map(|(x, y, c)| pixel(x, y, c)).collect();
         let mut out = Vec::new();
         PngEncoder::new(&mut out).write_image(&data, w as u32, h as u32, color).unwrap();
         out
@@ -697,8 +702,14 @@ mod tests {
         let wave = |x: usize, y: usize, c: usize| ((x * 4 + y * 3) * (c + 1) % 256) as u8;
         let rgba = png(ExtendedColorType::Rgba8, 4, wave);
         let numbers = |all: &[u32]| all.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<u8>>();
-        let palette = with(png(ExtendedColorType::L8, 1, |x, y, _| ((x / 9 + y / 9) % 3) as u8), b"PLTE", &[200, 0, 0, 0, 160, 0, 0, 0, 220]);
-        let palette = { let mut p = palette; p[25] = 3; fix_header(&mut p); p };
+        let palette =
+            with(png(ExtendedColorType::L8, 1, |x, y, _| ((x / 9 + y / 9) % 3) as u8), b"PLTE", &[200, 0, 0, 0, 160, 0, 0, 0, 220]);
+        let palette = {
+            let mut p = palette;
+            p[25] = 3;
+            fix_header(&mut p);
+            p
+        };
         let mut clear = palette.clone();
         // After the palette, which has 12 + 9 bytes.
         let tail = with(vec![0; 33], b"tRNS", &[255, 100, 0]).split_off(33);
@@ -724,7 +735,8 @@ mod tests {
             body += &format!("\\colorbox{{yellow}}{{\\includegraphics{{my images/{name}.png}}}}\n\n\\includegraphics[angle=20,width=3cm,trim=10 5 5 5,clip]{{./my images/{name}.png}}\\newpage\n");
         }
         let main = dir.join("main.tex");
-        fs::write(&main, format!("\\documentclass{{article}}\\usepackage{{graphicx,xcolor}}\\begin{{document}}\n{body}\\end{{document}}")).unwrap();
+        fs::write(&main, format!("\\documentclass{{article}}\\usepackage{{graphicx,xcolor}}\\begin{{document}}\n{body}\\end{{document}}"))
+            .unwrap();
         let mut folder = BuildFolder::new();
         let fast = compile_in(&mut folder, &dir, &main, &texbin, &Default::default());
         assert!(fast.ok, "{}", fast.log);

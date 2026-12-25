@@ -86,7 +86,11 @@ pub fn write_with(path: &Path, fill: impl FnMut(&mut File) -> io::Result<()>) ->
     create(path, fill, |new, path| patiently(|| fs::rename(new, path)))
 }
 
-fn create(path: &Path, mut fill: impl FnMut(&mut File) -> io::Result<()>, finish: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+fn create(
+    path: &Path,
+    mut fill: impl FnMut(&mut File) -> io::Result<()>,
+    finish: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     // A link stays a link, and the file it points to changes.
     let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let old = match OpenOptions::new().write(true).open(path) {

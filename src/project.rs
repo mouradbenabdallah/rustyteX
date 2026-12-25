@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Template {
     Blank,
@@ -463,7 +462,16 @@ pub fn load_config() -> Config {
     cfg.spelling = language.unwrap_or(cfg.spelling);
     let mut projs: Vec<PathBuf> = lines
         .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "-" && *l != NO_UPDATES && *l != NO_LIVE_PREVIEW && *l != VISUAL && !l.starts_with(NAME) && !l.starts_with(RELAY) && !l.starts_with(SPELLING))
+        .filter(|l| {
+            !l.is_empty()
+                && *l != "-"
+                && *l != NO_UPDATES
+                && *l != NO_LIVE_PREVIEW
+                && *l != VISUAL
+                && !l.starts_with(NAME)
+                && !l.starts_with(RELAY)
+                && !l.starts_with(SPELLING)
+        })
         .map(PathBuf::from)
         .collect();
     cfg.last_project = projs.first().cloned();
@@ -622,7 +630,11 @@ pub fn sanitize_project_name(name: &str) -> Result<String, String> {
 pub fn wrong_name(name: &str) -> Option<String> {
     const BAD: &str = "/\\:*?\"<>|";
     if let Some(bad) = name.chars().find(|c| c.is_control() || BAD.contains(*c)) {
-        return Some(if bad.is_control() { "The name contains a character that cannot be seen.".into() } else { format!("The name cannot contain {bad}") });
+        return Some(if bad.is_control() {
+            "The name contains a character that cannot be seen.".into()
+        } else {
+            format!("The name cannot contain {bad}")
+        });
     }
     if name.trim_end_matches(['.', ' ']).is_empty() {
         return Some("Enter a name.".into());
@@ -633,7 +645,8 @@ pub fn wrong_name(name: &str) -> Option<String> {
 /// Names that Windows keeps for devices, such as `aux` and `con.tex`.
 pub fn is_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
-    let numbered = stem.strip_prefix("com").or(stem.strip_prefix("lpt")).is_some_and(|n| n.len() == 1 && n.starts_with(|c: char| c.is_ascii_digit()));
+    let numbered =
+        stem.strip_prefix("com").or(stem.strip_prefix("lpt")).is_some_and(|n| n.len() == 1 && n.starts_with(|c: char| c.is_ascii_digit()));
     numbered || ["con", "prn", "aux", "nul"].contains(&stem.as_str())
 }
 
@@ -658,9 +671,7 @@ pub struct TreeItem {
 }
 
 const JUNK_DIRS: [&str; 5] = [".git", "node_modules", "target", "__pycache__", ".svn"];
-const JUNK_EXTS: [&str; 11] = [
-    "aux", "log", "out", "toc", "lof", "lot", "fls", "fdb_latexmk", "synctex", "gz", "bbl",
-];
+const JUNK_EXTS: [&str; 11] = ["aux", "log", "out", "toc", "lof", "lot", "fls", "fdb_latexmk", "synctex", "gz", "bbl"];
 
 pub fn is_ignored(name: &str, is_dir: bool) -> bool {
     if name.starts_with('.') {
@@ -681,10 +692,7 @@ pub fn is_picture(name: &str) -> bool {
 
 pub fn is_text(name: &str) -> bool {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "tex" | "bib" | "sty" | "cls" | "def" | "cfg" | "clo" | "fd" | "ldf" | "bst" | "txt" | "md"
-    )
+    matches!(ext.as_str(), "tex" | "bib" | "sty" | "cls" | "def" | "cfg" | "clo" | "fd" | "ldf" | "bst" | "txt" | "md")
 }
 
 /// Files in which the app looks for headings, labels, sources and commands.
@@ -753,9 +761,11 @@ pub fn document_above(part: &Path) -> Option<PathBuf> {
     }
     let mut near = None;
     for (up, dir) in own.ancestors().enumerate().take(4).skip(usize::from(!file)) {
-        let mut sources: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_tex(&p.to_string_lossy())).take(200).collect();
+        let mut sources: Vec<PathBuf> =
+            fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_tex(&p.to_string_lossy())).take(200).collect();
         sources.sort();
-        let documents: Vec<FileInfo> = sources.iter().filter(|p| **p != part).filter_map(|p| read_source(p)).filter(FileInfo::is_document).collect();
+        let documents: Vec<FileInfo> =
+            sources.iter().filter(|p| **p != part).filter_map(|p| read_source(p)).filter(FileInfo::is_document).collect();
         if documents.iter().any(|d| includes(dir, d, &|path| if file { path == part } else { path.starts_with(&part) })) {
             return Some(plain(dir));
         }
@@ -815,7 +825,11 @@ pub fn list_tree(root: &Path) -> Vec<TreeItem> {
 }
 
 fn within(folder: &str, name: &str) -> String {
-    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
 }
 
 /// The names in a folder, and whether each is a folder too.
@@ -912,7 +926,10 @@ mod tests {
         #[cfg(windows)]
         assert!(documents_folder(None).is_some_and(|folder| folder.is_dir()));
         let home = Path::new(if cfg!(windows) { "C:/home" } else { "/home/a" });
-        assert_eq!(named_documents("# a\nXDG_MUSIC_DIR=\"$HOME/M\"\nXDG_DOCUMENTS_DIR=\"$HOME/Les documents\"\n", home), Some(home.join("Les documents")));
+        assert_eq!(
+            named_documents("# a\nXDG_MUSIC_DIR=\"$HOME/M\"\nXDG_DOCUMENTS_DIR=\"$HOME/Les documents\"\n", home),
+            Some(home.join("Les documents"))
+        );
         assert_eq!(named_documents("XDG_DOCUMENTS_DIR=\"$HOME/\"", home), None);
         assert_eq!(named_documents("", home), None);
     }

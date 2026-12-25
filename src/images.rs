@@ -42,7 +42,10 @@ pub fn advice(kind: &str) -> String {
         "web page" => "It is not a picture but a web page. Download the picture itself again.".to_owned(),
         "empty" => "The file is empty. Copy the picture again.".to_owned(),
         "SVG" => "SVG pictures do not work in LaTeX. Save it as PDF, for example with Inkscape or your browser.".to_owned(),
-        "HEIC" => "It is a photo in the format of iPhones. Save it as JPEG, or choose Settings, Camera, Formats, Most Compatible on the phone.".to_owned(),
+        "HEIC" => {
+            "It is a photo in the format of iPhones. Save it as JPEG, or choose Settings, Camera, Formats, Most Compatible on the phone."
+                .to_owned()
+        }
         "AVIF" => "It is an AVIF picture. Save it as PNG, JPEG or PDF.".to_owned(),
         "WebP" | "GIF" | "BMP" | "TIFF" => format!("It is a {kind} picture. Save it as PNG, JPEG or PDF."),
         _ => DAMAGED.to_owned(),
@@ -120,7 +123,11 @@ fn encode(picture: DynamicImage, profile: Option<Vec<u8>>, extension: &str) -> O
     } else {
         let mut encoder = JpegEncoder::new_with_quality(&mut file, 90);
         let _ = profile.map(|p| encoder.set_icc_profile(p));
-        let picture = if picture.color().has_color() { DynamicImage::ImageRgb8(picture.into_rgb8()) } else { DynamicImage::ImageLuma8(picture.into_luma8()) };
+        let picture = if picture.color().has_color() {
+            DynamicImage::ImageRgb8(picture.into_rgb8())
+        } else {
+            DynamicImage::ImageLuma8(picture.into_luma8())
+        };
         picture.write_with_encoder(encoder).ok()?;
     }
     Some(file)
@@ -229,7 +236,9 @@ pub mod tests {
         assert_eq!(put("site.webp", &WEBP).unwrap(), "site.jpg");
         assert_eq!(put("saved.jpg", &WEBP).unwrap(), "saved.jpg");
         assert_eq!(kind(&fs::read(images.join("saved.jpg")).unwrap()), "JPEG");
-        for (name, format) in [("old.gif", image::ImageFormat::Gif), ("old.bmp", image::ImageFormat::Bmp), ("old.webp", image::ImageFormat::WebP)] {
+        for (name, format) in
+            [("old.gif", image::ImageFormat::Gif), ("old.bmp", image::ImageFormat::Bmp), ("old.webp", image::ImageFormat::WebP)]
+        {
             RgbImage::from_pixel(6, 4, Rgb([0, 128, 0])).save_with_format(dir.join(name), format).unwrap();
             let new = add(&dir.join(name), &images).unwrap();
             assert!(new.starts_with("old") && new.ends_with(".png") && kind(&fs::read(images.join(new)).unwrap()) == "PNG", "{name}");

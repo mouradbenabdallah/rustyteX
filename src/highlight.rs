@@ -22,9 +22,28 @@ enum Kind {
 
 /// Commands whose argument is a name or file rather than text.
 const NAMED: [&str; 22] = [
-    "begin", "end", "ref", "eqref", "pageref", "autoref", "cref", "cite", "citep", "citet", "label", "usepackage",
-    "documentclass", "input", "include", "includegraphics", "bibliography", "bibliographystyle", "addbibresource",
-    "url", "parencite", "textcite",
+    "begin",
+    "end",
+    "ref",
+    "eqref",
+    "pageref",
+    "autoref",
+    "cref",
+    "cite",
+    "citep",
+    "citet",
+    "label",
+    "usepackage",
+    "documentclass",
+    "input",
+    "include",
+    "includegraphics",
+    "bibliography",
+    "bibliographystyle",
+    "addbibresource",
+    "url",
+    "parencite",
+    "textcite",
 ];
 
 /// The name in the braces at the start of the text. Names are short.
@@ -100,7 +119,7 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
                 i += bytes[i..].iter().take_while(|b| !b"%\\${}[]\n".contains(b)).count();
                 if i == start {
                     i += 1; // a line break
-                    // A blank line ends math, so one missing $ does not color the whole file.
+                            // A blank line ends math, so one missing $ does not color the whole file.
                     if bytes.get(i) == Some(&b'\n') {
                         math = false;
                         named = None;

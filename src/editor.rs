@@ -6,8 +6,8 @@ use std::time::Instant;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Layout, Margin, Modifiers, Order,
-    Pos2, Rect, RichText, Sense, Shape, Stroke,
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Layout, Margin, Modifiers, Order, Pos2, Rect,
+    RichText, Sense, Shape, Stroke,
 };
 
 use super::*;
@@ -199,7 +199,11 @@ impl App {
         let label = |rel: &str, tabs: &[Tab]| {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             let same = tabs.iter().filter(|t| t.rel.rsplit('/').next() == Some(name)).count();
-            if same > 1 { rel.to_owned() } else { name.to_owned() }
+            if same > 1 {
+                rel.to_owned()
+            } else {
+                name.to_owned()
+            }
         };
         let labels: Vec<String> = project.tabs.iter().map(|t| label(&t.rel, &project.tabs)).collect();
         let font = FontId::proportional(13.0);
@@ -315,7 +319,9 @@ impl App {
             response.on_hover_text(&tab.rel);
         }
         // More tabs are hidden behind a soft edge.
-        for (hidden, edge, inner) in [(scroll, bar.left(), bar.left() + 22.0), (total - bar.width() - scroll, bar.right(), bar.right() - 22.0)] {
+        for (hidden, edge, inner) in
+            [(scroll, bar.left(), bar.left() + 22.0), (total - bar.width() - scroll, bar.right(), bar.right() - 22.0)]
+        {
             let strength = (hidden / 22.0).clamp(0.0, 1.0);
             if strength > 0.0 {
                 let mut mesh = egui::Mesh::default();
@@ -611,7 +617,8 @@ impl App {
             return;
         };
         let cursor = byte_at(&project.buffer, self.caret);
-        let Some(item) = completion.items.get(completion.selected).filter(|_| project.buffer.get(completion.start..cursor).is_some()) else {
+        let Some(item) = completion.items.get(completion.selected).filter(|_| project.buffer.get(completion.start..cursor).is_some())
+        else {
             return;
         };
         let stop = item.insert.find('\u{0}').unwrap_or(item.insert.len());
@@ -658,11 +665,7 @@ impl App {
         let size = vec2(360.0, rows as f32 * SUGGESTION_HEIGHT);
         let below = word.bottom() + 6.0 + size.y + 12.0 < ui.clip_rect().bottom();
         let slide = 4.0 * (1.0 - shown);
-        let at = if below {
-            word.left_bottom() + vec2(-8.0, 4.0 - slide)
-        } else {
-            word.left_top() - vec2(8.0, size.y + 14.0 - slide)
-        };
+        let at = if below { word.left_bottom() + vec2(-8.0, 4.0 - slide) } else { word.left_top() - vec2(8.0, size.y + 14.0 - slide) };
         let first = completion.selected.saturating_sub(VISIBLE_SUGGESTIONS - 1);
         let mut accept = false;
         egui::Area::new(Id::unique("completion")).order(Order::Foreground).fixed_pos(at).show(ctx, |ui| {
@@ -745,7 +748,8 @@ impl App {
         let folder = |rel: &str| rel.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_owned());
         let here = folder(&rel);
         let items = self.project.iter().flat_map(|project| &project.items);
-        let near: Vec<String> = items.filter(|i| !i.is_dir && crate::project::is_picture(&i.rel) && folder(&i.rel) == here).map(|i| i.rel.clone()).collect();
+        let near: Vec<String> =
+            items.filter(|i| !i.is_dir && crate::project::is_picture(&i.rel) && folder(&i.rel) == here).map(|i| i.rel.clone()).collect();
         let mut add = false;
         let bar = Frame::new().fill(p.chrome).inner_margin(egui::Margin::symmetric(12, 0));
         egui::Panel::top("picture_bar").exact_size(38.0).frame(bar).show(ui, |ui| {
@@ -766,7 +770,8 @@ impl App {
         let other = if near.len() > 1 { self.picture_strip(ui, p, &root, &rel, &near) } else { None };
         let space = ui.available_size() - egui::vec2(48.0, 48.0);
         // It appears softly, once for every picture.
-        let opacity = ui.ctx().animate_bool_with_time(Id::unique(("picture", &rel)), matches!(shown, crate::math::Shown::Ready { .. }), 0.18);
+        let opacity =
+            ui.ctx().animate_bool_with_time(Id::unique(("picture", &rel)), matches!(shown, crate::math::Shown::Ready { .. }), 0.18);
         ui.centered_and_justified(|ui| {
             ui.vertical_centered(|ui| {
                 let height = match &shown {
@@ -799,7 +804,15 @@ impl App {
         let index = near.iter().position(|n| n == rel);
         if ui.memory(|m| m.focused().is_none()) {
             let (left, right) = ui.input(|i| (i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight)));
-            let to = index.and_then(|i| if left { i.checked_sub(1) } else if right { Some(i + 1) } else { None });
+            let to = index.and_then(|i| {
+                if left {
+                    i.checked_sub(1)
+                } else if right {
+                    Some(i + 1)
+                } else {
+                    None
+                }
+            });
             other = to.and_then(|i| near.get(i)).cloned();
         }
         self.small_pictures.update(ui.ctx());
@@ -825,13 +838,24 @@ impl App {
                         }
                         let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
                         ui.painter().rect_filled(rect, CornerRadius::same(6), p.raised.lerp_to_gamma(p.hover, hover));
-                        if let crate::math::Shown::Ready { texture, size, .. } = self.small_pictures.get(ui.ctx(), &[root.to_owned()], one) {
+                        if let crate::math::Shown::Ready { texture, size, .. } = self.small_pictures.get(ui.ctx(), &[root.to_owned()], one)
+                        {
                             let room = rect.shrink(4.0).size();
                             let area = Rect::from_center_size(rect.center(), size * (room.x / size.x).min(room.y / size.y).min(1.0));
                             ui.painter().rect_filled(area, 0.0, egui::Color32::WHITE);
-                            ui.painter().image(texture.id(), area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                            ui.painter().image(
+                                texture.id(),
+                                area,
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
                         }
-                        ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(2.0, ACCENT.gamma_multiply(on)), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(
+                            rect,
+                            CornerRadius::same(6),
+                            Stroke::new(2.0, ACCENT.gamma_multiply(on)),
+                            egui::StrokeKind::Inside,
+                        );
                         if response.clicked() {
                             other = Some(one.clone());
                         }
@@ -898,7 +922,8 @@ impl App {
             let current_line = ui.painter().add(Shape::Noop);
             let marks = ui.painter().add(Shape::Noop);
             let min_height = ui.available_height();
-            let mut setting = visual::Setting { palette: p, font_size: self.cfg.font_size, width: 0.0, folders, files: project.items.len() };
+            let mut setting =
+                visual::Setting { palette: p, font_size: self.cfg.font_size, width: 0.0, folders, files: project.items.len() };
             let tools = &mut self.tools;
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
                 if visual {
@@ -915,7 +940,12 @@ impl App {
                     ui.add_space(side);
                     egui::TextEdit::multiline(&mut project.buffer)
                         .id(id)
-                        .frame(Frame::NONE.inner_margin(Margin { left: gutter as i8, right: if visual { 28 } else { 16 }, top: if visual { 18 } else { 10 }, bottom: 40 }))
+                        .frame(Frame::NONE.inner_margin(Margin {
+                            left: gutter as i8,
+                            right: if visual { 28 } else { 16 },
+                            top: if visual { 18 } else { 10 },
+                            bottom: 40,
+                        }))
                         .desired_width(area.width())
                         .min_size(vec2(0.0, min_height))
                         .lock_focus(true)

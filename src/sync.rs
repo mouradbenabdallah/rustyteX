@@ -42,7 +42,16 @@ pub struct CloneForm {
 impl CloneForm {
     pub fn new() -> Self {
         let location = project::default_workspace().display().to_string();
-        Self { address: String::new(), location, error: None, working: None, first: true, git: git::installed(), looked: Instant::now(), installing: None }
+        Self {
+            address: String::new(),
+            location,
+            error: None,
+            working: None,
+            first: true,
+            git: git::installed(),
+            looked: Instant::now(),
+            installing: None,
+        }
     }
 }
 
@@ -118,7 +127,12 @@ impl App {
     }
 
     /// Runs git in the background, so the window stays responsive.
-    fn git_work(&mut self, ctx: &egui::Context, step: &'static str, work: impl FnOnce(&Path) -> Result<&'static str, String> + Send + 'static) {
+    fn git_work(
+        &mut self,
+        ctx: &egui::Context,
+        step: &'static str,
+        work: impl FnOnce(&Path) -> Result<&'static str, String> + Send + 'static,
+    ) {
         let Some(folder) = self.project.as_ref().map(|p| p.root.clone()).filter(|_| self.git.working.is_none()) else {
             return;
         };
@@ -356,7 +370,13 @@ impl App {
                         ui.horizontal(|ui| {
                             let color = if change.kind == "Conflict" { p.error } else { p.muted };
                             let (rect, _) = ui.allocate_exact_size(vec2(62.0, 18.0), Sense::hover());
-                            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, change.kind, egui::FontId::proportional(12.0), color);
+                            ui.painter().text(
+                                rect.left_center(),
+                                egui::Align2::LEFT_CENTER,
+                                change.kind,
+                                egui::FontId::proportional(12.0),
+                                color,
+                            );
                             ui.add(egui::Label::new(&change.path).truncate());
                         });
                     }
@@ -391,7 +411,8 @@ impl App {
         });
         if conflict {
             ui.add_space(8.0);
-            let help = "Open the files marked as conflict. Keep the right version between the lines <<<<<<< and >>>>>>>, and delete those lines.";
+            let help =
+                "Open the files marked as conflict. Keep the right version between the lines <<<<<<< and >>>>>>>, and delete those lines.";
             ui.label(RichText::new(help).color(p.muted));
         }
         if status.remote.is_none() {

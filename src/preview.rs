@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect,
-    RichText, Sense, Stroke, StrokeKind, Vec2,
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText, Sense,
+    Stroke, StrokeKind, Vec2,
 };
 
 use super::*;
@@ -148,7 +148,11 @@ impl App {
 
     /// Opens the source line that printed a place in the PDF.
     pub fn show_in_source(&mut self, page: usize, x: f32, y: f32) {
-        let found = self.sync.as_ref().and_then(|s| s.source_at(page, x, y)).and_then(|(file, line)| Some((latex::joined(&self.sync_folder, file)?, line)));
+        let found = self
+            .sync
+            .as_ref()
+            .and_then(|s| s.source_at(page, x, y))
+            .and_then(|(file, line)| Some((latex::joined(&self.sync_folder, file)?, line)));
         let Some((file, line)) = found else {
             self.toast("This place has no matching source line.", false);
             return;
@@ -160,14 +164,11 @@ impl App {
 
     /// Scrolls the PDF to the line with the cursor. `explain` tells the user when that is impossible.
     pub fn show_in_pdf(&mut self, explain: bool) {
-        let place = self
-            .project
-            .as_ref()
-            .and_then(|p| p.active.as_deref())
-            .and_then(|file| {
-                let inside = if self.sync_folder.is_empty() { file } else { file.strip_prefix(self.sync_folder.as_str())?.strip_prefix('/')? };
-                self.sync.as_ref()?.place_of(inside, self.cursor.0)
-            });
+        let place = self.project.as_ref().and_then(|p| p.active.as_deref()).and_then(|file| {
+            let inside =
+                if self.sync_folder.is_empty() { file } else { file.strip_prefix(self.sync_folder.as_str())?.strip_prefix('/')? };
+            self.sync.as_ref()?.place_of(inside, self.cursor.0)
+        });
         match (place, self.pdf.as_mut()) {
             (Some((page, area)), Some(pdf)) if page < pdf.pages.len() => {
                 self.show_pdf = true;
@@ -325,7 +326,8 @@ fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Vec<RenderK
                 let top = ui.min_rect().top();
                 let y = ui.ctx().animate_value_with_time(Id::unique("thumb_marker"), rect.top() - top, 0.2) + top;
                 let around = Rect::from_min_size(pos2(rect.left(), y), rect.size()).expand(4.0);
-                let shape = egui::epaint::RectShape::new(around, CornerRadius::same(4), p.selected, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+                let shape =
+                    egui::epaint::RectShape::new(around, CornerRadius::same(4), p.selected, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
                 ui.painter().set(marker, shape);
             }
             if response.clicked() {

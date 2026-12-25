@@ -30,7 +30,8 @@ pub fn import(zip: &Path, workspace: &Path) -> Result<(PathBuf, usize), String> 
     }
     let mut archive = ZipArchive::new(file).map_err(|e| failed(explain(&e)))?;
     let stem = zip.file_stem().and_then(|s| s.to_str()).filter(|s| sanitize_project_name(s).is_ok()).unwrap_or("Imported");
-    let create = |dir: &Path| fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder {}: {}.", dir.display(), reason(&e)));
+    let create =
+        |dir: &Path| fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder {}: {}.", dir.display(), reason(&e)));
     create(workspace)?;
     let folder = unique_dir(workspace, stem.trim());
     create(&folder)?;
@@ -68,7 +69,11 @@ fn disguise(start: &[u8]) -> Option<&'static str> {
 
 fn explain(e: &ZipError) -> String {
     match e {
-        ZipError::Io(e) if !matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::Other) => reason(e),
+        ZipError::Io(e)
+            if !matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::Other) =>
+        {
+            reason(e)
+        }
         ZipError::InvalidPassword | ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => {
             "it has a password. Unpack it yourself, then open the folder".into()
         }
@@ -200,7 +205,11 @@ pub fn export(root: &Path, zip: &Path) -> Result<Vec<String>, String> {
 fn method(name: &str) -> CompressionMethod {
     const PACKED: [&str; 10] = ["png", "jpg", "jpeg", "pdf", "gif", "webp", "zip", "docx", "xlsx", "mp4"];
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    if PACKED.contains(&extension.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated }
+    if PACKED.contains(&extension.as_str()) {
+        CompressionMethod::Stored
+    } else {
+        CompressionMethod::Deflated
+    }
 }
 
 /// The files of the project and their sizes.
@@ -273,7 +282,17 @@ mod tests {
         let mut writer = ZipWriter::new(File::create(&zip).unwrap());
         let options = SimpleFileOptions::default();
         let names = [
-            "main.tex", ".git./config", ".git /hooks/post-checkout", "../up.tex", "/abs.tex", "x/../../up2.tex", "..\\up3.tex", ".git/config", "sub/.GIT/hooks/pre-commit", "main.tex:hidden", "C:/abs2.tex",
+            "main.tex",
+            ".git./config",
+            ".git /hooks/post-checkout",
+            "../up.tex",
+            "/abs.tex",
+            "x/../../up2.tex",
+            "..\\up3.tex",
+            ".git/config",
+            "sub/.GIT/hooks/pre-commit",
+            "main.tex:hidden",
+            "C:/abs2.tex",
         ];
         for name in names {
             writer.start_file(name, options).unwrap();
@@ -332,7 +351,8 @@ mod tests {
     #[test]
     fn names_from_other_systems_work() {
         // A Mac writes the accent as a character of its own.
-        let place = |name: &str| place(name.as_bytes(), "wrong").map(|(path, changed)| (path.to_string_lossy().replace('\\', "/"), changed));
+        let place =
+            |name: &str| place(name.as_bytes(), "wrong").map(|(path, changed)| (path.to_string_lossy().replace('\\', "/"), changed));
         assert_eq!(place("figures/sche\u{301}ma.png"), Some(("figures/schéma.png".into(), false)));
         assert_eq!(place("chapitres\\un.tex"), Some(("chapitres/un.tex".into(), false)));
         assert_eq!(place("__MACOSX/._main.tex"), None);

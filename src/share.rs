@@ -106,7 +106,8 @@ impl App {
     fn shareable_size(&self) -> (usize, u64) {
         let root = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
         let files = list_tree(&root).into_iter().filter(|i| !i.is_dir && safe_path(&i.rel));
-        let sizes = files.filter_map(|i| Some(fs::metadata(root.join(i.rel)).ok()?.len())).filter(|size| *size <= collab::LARGEST_FILE as u64);
+        let sizes =
+            files.filter_map(|i| Some(fs::metadata(root.join(i.rel)).ok()?.len())).filter(|size| *size <= collab::LARGEST_FILE as u64);
         sizes.fold((0, 0), |(count, total), size| (count + 1, total + size))
     }
 
@@ -197,7 +198,8 @@ impl App {
                     ui.label(semibold("Share this project"));
                     let (count, size) = *form.contents.get_or_insert_with(|| self.shareable_size());
                     let folder = self.project.as_ref().map(|p| project::short_path(&p.root)).unwrap_or_default();
-                    let what = format!("Everyone who joins gets the {count} documents and pictures in {folder} ({:.1} MB).", size as f64 / 1e6);
+                    let what =
+                        format!("Everyone who joins gets the {count} documents and pictures in {folder} ({:.1} MB).", size as f64 / 1e6);
                     ui.label(RichText::new(what).color(p.muted));
                     ui.add_space(4.0);
                     ui.checkbox(&mut form.use_relay, "Let people outside my network join, through a relay");
@@ -269,7 +271,8 @@ impl App {
             }
             let (count, size) = self.shareable_size();
             if count > collab::MOST_FILES || size > collab::LARGEST_PROJECT {
-                form.error = Some("This folder has too many or too large files to share. Move the project into a folder of its own.".into());
+                form.error =
+                    Some("This folder has too many or too large files to share. Move the project into a folder of its own.".into());
                 return;
             }
             let project = self.project.as_ref().map(ProjectState::name).unwrap_or_default();
@@ -502,7 +505,8 @@ impl App {
                     let name = project::sanitize_project_name(&project).unwrap_or_else(|_| "Project".into());
                     let parent = if cfg!(test) { std::env::temp_dir() } else { project::default_workspace() };
                     share.root = project::unique_dir(&parent, &format!("{name} (shared)"));
-                    fs::create_dir_all(&share.root).map_err(|e| format!("Could not create a folder for the project: {}.", store::reason(&e)))?;
+                    fs::create_dir_all(&share.root)
+                        .map_err(|e| format!("Could not create a folder for the project: {}.", store::reason(&e)))?;
                     if files == 0 {
                         self.open_shared(ctx);
                     }
@@ -590,7 +594,8 @@ impl App {
         }
         let others = share.pictures.iter().filter(|(p, _)| **p != path);
         let size: u64 = others.clone().filter_map(|(_, stamp)| Some(stamp.as_ref()?.0)).sum();
-        if bytes.len() > collab::LARGEST_FILE || others.count() >= collab::MOST_FILES || size + bytes.len() as u64 > collab::LARGEST_PROJECT {
+        if bytes.len() > collab::LARGEST_FILE || others.count() >= collab::MOST_FILES || size + bytes.len() as u64 > collab::LARGEST_PROJECT
+        {
             return Err("The project became too large.".into());
         }
         let mut renamed = None;

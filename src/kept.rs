@@ -133,7 +133,10 @@ mod tests {
     #[test]
     fn keeps_the_newest_documents() {
         let home = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-kept");
-        let rows = vec![vec!["a\tb\\n".to_owned(), "c\nd".to_owned()], stamp(Some((5, Some(UNIX_EPOCH + Duration::from_nanos(123456700))))).to_vec()];
+        let rows = vec![
+            vec!["a\tb\\n".to_owned(), "c\nd".to_owned()],
+            stamp(Some((5, Some(UNIX_EPOCH + Duration::from_nanos(123456700))))).to_vec(),
+        ];
         for i in 0..MOST + 2 {
             let (project, root) = (home.join(format!("p{i}")), home.join("main.tex"));
             let place = Place::of(&home, &project, &root).unwrap();

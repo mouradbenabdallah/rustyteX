@@ -55,16 +55,57 @@ pub fn installed() -> bool {
 /// that Git starts, and a downloaded project can come with a `.git` folder made by a stranger.
 fn harmless(setting: &str) -> bool {
     const CORE: [&str; 23] = [
-        "repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode",
-        "autocrlf", "eol", "safecrlf", "longpaths", "quotepath", "fscache", "untrackedcache", "splitindex", "compression",
-        "bigfilethreshold", "commitgraph", "multipackindex", "sparsecheckout", "sparsecheckoutcone", "preloadindex",
+        "repositoryformatversion",
+        "filemode",
+        "bare",
+        "logallrefupdates",
+        "symlinks",
+        "ignorecase",
+        "precomposeunicode",
+        "autocrlf",
+        "eol",
+        "safecrlf",
+        "longpaths",
+        "quotepath",
+        "fscache",
+        "untrackedcache",
+        "splitindex",
+        "compression",
+        "bigfilethreshold",
+        "commitgraph",
+        "multipackindex",
+        "sparsecheckout",
+        "sparsecheckoutcone",
+        "preloadindex",
         // Always overridden below.
         "hookspath",
     ];
     // These only have values such as names, numbers and colors.
     const SECTIONS: [&str; 24] = [
-        "user", "branch", "pull", "push", "fetch", "init", "color", "gui", "extensions", "rebase", "rerere", "status", "advice",
-        "gc", "maintenance", "commit", "log", "i18n", "index", "feature", "pack", "receive", "tag", "alias",
+        "user",
+        "branch",
+        "pull",
+        "push",
+        "fetch",
+        "init",
+        "color",
+        "gui",
+        "extensions",
+        "rebase",
+        "rerere",
+        "status",
+        "advice",
+        "gc",
+        "maintenance",
+        "commit",
+        "log",
+        "i18n",
+        "index",
+        "feature",
+        "pack",
+        "receive",
+        "tag",
+        "alias",
     ];
     let setting = setting.to_ascii_lowercase();
     let (section, name) = setting.split_once('.').unwrap_or((&setting, ""));
@@ -147,7 +188,9 @@ pub fn state(folder: &Path) -> State {
     if let Err(reason) = check_settings(folder) {
         return State::Unsafe(reason);
     }
-    let Ok(text) = raw(folder, &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=all", "-z", "--", "."]) else {
+    let Ok(text) =
+        raw(folder, &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=all", "-z", "--", "."])
+    else {
         return State::NoRepository;
     };
     let mut status = parse_status(&text);
@@ -252,9 +295,7 @@ pub fn commit(folder: &Path, message: &str) -> Result<(), String> {
         // Leaves out changes staged elsewhere when the project is part of a larger repository.
         args.extend(["--", "."]);
     }
-    run(folder, &args).map(drop).map_err(|e| {
-        if e.contains("nothing to commit") { "There are no changes to commit.".into() } else { e }
-    })
+    run(folder, &args).map(drop).map_err(|e| if e.contains("nothing to commit") { "There are no changes to commit.".into() } else { e })
 }
 
 pub fn push(folder: &Path) -> Result<(), String> {
@@ -319,7 +360,14 @@ mod tests {
         for bad in ["", "https://me:secret@github.com/a/b", "--upload-pack=x", "ext::sh -c x", "https://github.com", "file:///c"] {
             assert!(check_address(bad).is_err(), "{bad}");
         }
-        for bad in [r"https://a.b/c/..\..\.ssh", "https://a.b/c/..", "https://a.b/c/.ssh", r"git@a.b:C:\x", "https://a.b/c/\u{1}x", "https://a.b/.git"] {
+        for bad in [
+            r"https://a.b/c/..\..\.ssh",
+            "https://a.b/c/..",
+            "https://a.b/c/.ssh",
+            r"git@a.b:C:\x",
+            "https://a.b/c/\u{1}x",
+            "https://a.b/.git",
+        ] {
             assert!(check_address(bad).is_err(), "{bad}");
         }
         assert_eq!(name_of("https://github.com/a/my-thesis.git"), "my-thesis");
@@ -351,7 +399,17 @@ mod tests {
             fs::write(folder.join("a.tex"), "two\n").unwrap();
             folder
         };
-        for key in ["filter.x.clean", "filter.x.process", "core.sshCommand", "credential.helper", "gpg.program", "remote.origin.uploadpack", "core.worktree", "hook.x.command", "gc.recentObjectsHook"] {
+        for key in [
+            "filter.x.clean",
+            "filter.x.process",
+            "core.sshCommand",
+            "credential.helper",
+            "gpg.program",
+            "remote.origin.uploadpack",
+            "core.worktree",
+            "hook.x.command",
+            "gc.recentObjectsHook",
+        ] {
             let folder = project(&key.replace('.', "-"), &[(key, if key == "core.worktree" { ".." } else { &program })]);
             assert!(matches!(state(&folder), State::Unsafe(reason) if reason.contains(&key.to_lowercase())), "{key}");
             assert!(fetch(&folder).unwrap_err().contains("Git is off"), "{key}");

@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use crate::compile::OWN;
 use crate::format::need_package;
-use crate::latex::joined;
 use crate::images;
+use crate::latex::joined;
 use crate::pictures::{CUT, TURNED};
 use crate::project::{is_picture, is_text, list_tree};
 use crate::store::reason;
@@ -41,16 +41,39 @@ pub enum Change {
     /// Load a package in the main document.
     Package(String),
     /// Replace a line, which may have moved since.
-    Line { file: String, line: usize, old: String, new: String },
+    Line {
+        file: String,
+        line: usize,
+        old: String,
+        new: String,
+    },
     /// Put a line before another one.
-    Before { file: String, line: usize, old: String, new: String },
-    Append { file: String, text: String },
+    Before {
+        file: String,
+        line: usize,
+        old: String,
+        new: String,
+    },
+    Append {
+        file: String,
+        text: String,
+    },
     /// Turn a part into a complete document that begins with `start`.
-    Document { file: String, start: String },
+    Document {
+        file: String,
+        start: String,
+    },
     /// Rewrite text files that are not in UTF-8.
     Encoding,
     /// Make a PNG from a picture that TeX cannot read, and use it.
-    Picture { from: String, file: String, line: usize, old: String, new: String, to: String },
+    Picture {
+        from: String,
+        file: String,
+        line: usize,
+        old: String,
+        new: String,
+        to: String,
+    },
     /// Turn a photo the right way up.
     Turn(String),
 }
@@ -65,7 +88,11 @@ impl Problem {
         self.fix = self.fix.and_then(|mut fix| {
             match &mut fix.change {
                 Change::Package(_) | Change::Encoding => {}
-                Change::Line { file, .. } | Change::Before { file, .. } | Change::Append { file, .. } | Change::Document { file, .. } | Change::Turn(file) => {
+                Change::Line { file, .. }
+                | Change::Before { file, .. }
+                | Change::Append { file, .. }
+                | Change::Document { file, .. }
+                | Change::Turn(file) => {
                     *file = joined(folder, file)?;
                 }
                 Change::Picture { from, file, to, .. } => {
@@ -86,7 +113,9 @@ pub fn only_a_part(file: &str, text: &str) -> Problem {
     let class = if code.contains("\\chapter") { "report" } else { "article" };
     let mut start = format!("\\documentclass[12pt,a4paper]{{{class}}}\n");
     let count = |words: &[&str]| code.split_whitespace().filter(|w| words.contains(&w.to_lowercase().as_str())).count();
-    if count(&["le", "la", "les", "des", "du", "une", "est", "et", "dans", "pour"]) > count(&["the", "of", "and", "is", "to", "in", "for", "with"]) {
+    if count(&["le", "la", "les", "des", "du", "une", "est", "et", "dans", "pour"])
+        > count(&["the", "of", "and", "is", "to", "in", "for", "with"])
+    {
         start.push_str("\\usepackage[french]{babel}\n");
     }
     let mut used: HashSet<String> = HashSet::new();
@@ -191,7 +220,8 @@ fn needed(name: &str) -> Option<&'static str> {
     all.clone().find(|(_, names)| names.split_whitespace().any(|n| n == name)).map(|(package, _)| *package)
 }
 
-const COLORS: &str = "red green blue cyan magenta yellow black gray white darkgray lightgray brown lime olive orange pink purple teal violet";
+const COLORS: &str =
+    "red green blue cyan magenta yellow black gray white darkgray lightgray brown lime olive orange pink purple teal violet";
 const FOREIGN_COLORS: [(&str, &str); 10] = [
     ("rouge", "red"),
     ("vert", "green"),
@@ -259,7 +289,8 @@ fn located(line: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn is_error(line: &str) -> bool {
-    line.starts_with("! ") || located(line).is_some_and(|(_, _, message)| message.chars().count() > 3 && !line.starts_with(['(', ' ', '<', 'l']))
+    line.starts_with("! ")
+        || located(line).is_some_and(|(_, _, message)| message.chars().count() > 3 && !line.starts_with(['(', ' ', '<', 'l']))
 }
 
 /// The file that the system did not let LaTeX read, which are its last words then.
@@ -480,7 +511,9 @@ impl Project<'_> {
         let as_formula = || {
             let range = formula_around(&line, column?)?;
             let formula = line[range.clone()].to_owned();
-            self.replace(&place, format!("Write ${formula}$"), |line| Some(format!("{}${formula}${}", &line[..range.start], &line[range.end..])))
+            self.replace(&place, format!("Write ${formula}$"), |line| {
+                Some(format!("{}${formula}${}", &line[..range.start], &line[range.end..]))
+            })
         };
         let missing_brace = || {
             let (file, line, at) = self.sources().find_map(|file| {
@@ -493,7 +526,8 @@ impl Project<'_> {
             let rest = without_comments(text[at..].lines().next().unwrap_or("")).trim_end().len();
             let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
             let end = at + rest - start;
-            let fix = self.replace(&place, "Add } at the end of the line", |line| Some(format!("{}}}{}", line.get(..end)?, line.get(end..)?)));
+            let fix =
+                self.replace(&place, "Add } at the end of the line", |line| Some(format!("{}}}{}", line.get(..end)?, line.get(end..)?)));
             Some((place, fix))
         };
 
@@ -507,7 +541,11 @@ impl Project<'_> {
             if let Some(name) = needed(&command) {
                 (title, format!("It comes with the {name} package, which this document does not load."), package(name))
             } else if command == "\\chapter" {
-                (title, "Articles have no chapters. Use \\section, or change the first line to \\documentclass{report}.".into(), last("Change to \\section", "\\chapter", "\\section"))
+                (
+                    title,
+                    "Articles have no chapters. Use \\section, or change the first line to \\documentclass{report}.".into(),
+                    last("Change to \\section", "\\chapter", "\\section"),
+                )
             } else if command.starts_with("\\pdf") {
                 let fix = self.replace(&place, "Switch this line off", |line| Some(format!("% {line}")));
                 (title, "It only works with pdfLaTeX. rustyteX uses XeLaTeX, where it is not needed.".into(), fix)
@@ -520,7 +558,8 @@ impl Project<'_> {
             }
         } else if let Some(name) = between(text, "Environment ", " undefined") {
             let known = crate::latex::ENVIRONMENTS.split_whitespace();
-            let known = known.chain(NEEDS.iter().chain(&MORE_NEEDS).flat_map(|(_, n)| n.split_whitespace())).filter(|n| !n.starts_with('\\'));
+            let known =
+                known.chain(NEEDS.iter().chain(&MORE_NEEDS).flat_map(|(_, n)| n.split_whitespace())).filter(|n| !n.starts_with('\\'));
             let title = format!("LaTeX does not know the block “{name}”");
             if let Some(package_name) = needed(name) {
                 (title, format!("It comes with the {package_name} package, which this document does not load."), package(package_name))
@@ -533,12 +572,17 @@ impl Project<'_> {
                     fix
                 });
                 (title, format!("Did you mean {meant}? Change it in \\begin and \\end."), fix)
-            } else if ["theorem", "lemma", "definition", "corollary", "proposition", "remark", "example", "theoreme", "exemple"].contains(&name) {
+            } else if ["theorem", "lemma", "definition", "corollary", "proposition", "remark", "example", "theoreme", "exemple"]
+                .contains(&name)
+            {
                 (title, format!("Define it before \\begin{{document}}, for example with \\newtheorem{{{name}}}{{{name}}}."), None)
             } else {
                 (title, "Check the spelling. If it is right, the package that brings it is missing.".into(), None)
             }
-        } else if text.starts_with("File ended while scanning") || text.starts_with("Paragraph ended before") || text.contains("Argument of") && text.contains("extra }") {
+        } else if text.starts_with("File ended while scanning")
+            || text.starts_with("Paragraph ended before")
+            || text.contains("Argument of") && text.contains("extra }")
+        {
             let mut fix = None;
             if let Some((at, repair)) = missing_brace() {
                 (place, fix) = (at, repair);
@@ -561,13 +605,17 @@ impl Project<'_> {
                 answer("_ only works in formulas", "To print it, write \\_. In a formula, put $ before and after it.", fix)
             } else if near.ends_with('^') {
                 answer("^ only works in formulas", "Put $ before and after the formula, for example $x^2$.", as_formula())
-            } else if let Some(name) = Some(command.split(['{', ' ']).next().unwrap_or("")).filter(|name| name.len() > 1 && name[1..].chars().all(char::is_alphabetic)) {
+            } else if let Some(name) = Some(command.split(['{', ' ']).next().unwrap_or(""))
+                .filter(|name| name.len() > 1 && name[1..].chars().all(char::is_alphabetic))
+            {
                 // TeX may have read its arguments already.
                 let fix = column.filter(|at| line[..*at].ends_with(command)).and_then(|at| {
                     let range = at - command.len()..formula_around(&line, at).map_or(at, |r| r.end);
                     let formula = line[range.clone()].trim_end().to_owned();
                     let end = range.start + formula.len();
-                    self.replace(&place, format!("Write ${formula}$"), |line| Some(format!("{}${formula}${}", &line[..range.start], &line[end..])))
+                    self.replace(&place, format!("Write ${formula}$"), |line| {
+                        Some(format!("{}${formula}${}", &line[..range.start], &line[end..]))
+                    })
                 });
                 (format!("{name} only works in formulas"), "Put $ before and after the formula.".into(), fix)
             } else {
@@ -580,10 +628,18 @@ impl Project<'_> {
                         place = Some((file, at + 1));
                     }
                 }
-                answer("A formula does not end", "It starts with $ or \\[ but its end is missing. Formulas must not contain empty lines.", None)
+                answer(
+                    "A formula does not end",
+                    "It starts with $ or \\[ but its end is missing. Formulas must not contain empty lines.",
+                    None,
+                )
             }
         } else if text.contains("Display math should end with $$") {
-            answer("There is a $ inside a formula", "Between \\[ and \\] the text already is a formula. Delete the $ signs there.", last("Remove this $", "$", ""))
+            answer(
+                "There is a $ inside a formula",
+                "Between \\[ and \\] the text already is a formula. Delete the $ signs there.",
+                last("Remove this $", "$", ""),
+            )
         } else if text.contains("Double subscript") || text.contains("Double superscript") {
             answer("Two small letters at the same place", "Group them with braces, for example $x_{1,2}$ in place of $x_1_2$.", None)
         } else if text.contains("Misplaced alignment tab character &") {
@@ -591,17 +647,31 @@ impl Project<'_> {
         } else if text.contains("macro parameter character #") {
             answer("# has a special meaning in LaTeX", "To print it, write \\#.", last("Write \\#", "#", "\\#"))
         } else if text.contains("Extra alignment tab") {
-            answer("This table row has too many cells", "It has more & than the table has columns. Delete one, or add a letter such as c to the columns after \\begin{tabular}.", None)
+            answer(
+                "This table row has too many cells",
+                "It has more & than the table has columns. Delete one, or add a letter such as c to the columns after \\begin{tabular}.",
+                None,
+            )
         } else if text.contains("Misplaced \\noalign") || text.contains("Misplaced \\omit") {
             let mut fix = None;
             if let Some((file, number)) = place.as_ref().filter(|_| line.trim_start().starts_with('\\')) {
                 let source = self.text(file).unwrap_or_default();
                 let lines: Vec<&str> = source.lines().take(number - 1).collect();
-                if let Some(row) = lines.iter().rposition(|l| !l.trim().is_empty()).filter(|i| lines[*i].contains('&') && !lines[*i].trim_end().ends_with("\\\\")) {
-                    fix = self.replace(&Some((file.clone(), row + 1)), "End the row before with \\\\", |line| Some(format!("{} \\\\", line.trim_end())));
+                if let Some(row) = lines
+                    .iter()
+                    .rposition(|l| !l.trim().is_empty())
+                    .filter(|i| lines[*i].contains('&') && !lines[*i].trim_end().ends_with("\\\\"))
+                {
+                    fix = self.replace(&Some((file.clone(), row + 1)), "End the row before with \\\\", |line| {
+                        Some(format!("{} \\\\", line.trim_end()))
+                    });
                 }
             }
-            answer("A line of the table is at the wrong place", "Lines such as \\hline only work in tables, and only after \\\\ at the end of a row.", fix)
+            answer(
+                "A line of the table is at the wrong place",
+                "Lines such as \\hline only work in tables, and only after \\\\ at the end of a row.",
+                fix,
+            )
         } else if let Some((begin, end)) = between(text, "\\begin{", "}").zip(between(text, "ended by \\end{", "}")) {
             let started = between(text, "on input line ", " ").and_then(|n| n.parse::<usize>().ok());
             if begin == "document" {
@@ -624,14 +694,18 @@ impl Project<'_> {
                         return self.swap(&ended, &format!("\\end{{{end}}}"), &end_here);
                     }
                     let list = lines[from - 1..].iter().take(3).any(|l| l.contains("\\item"));
-                    let next = |i: usize| lines[i..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_start().starts_with("\\item"));
+                    let next =
+                        |i: usize| lines[i..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_start().starts_with("\\item"));
                     let gap = (*from..lines.len().min(*to)).find(|i| lines[*i].trim().is_empty() && !(list && next(*i)));
                     let line = if end == "document" { gap.map_or(*to, |i| i + 1) } else { *to };
                     let old = (*lines.get(line - 1)?).to_owned();
                     if line == *from {
                         return self.swap(&ended, &format!("\\end{{{end}}}"), &format!("{end_here}\\end{{{end}}}"));
                     }
-                    Some(Fix { label: format!("Add {end_here}"), change: Change::Before { file: file.clone(), line, old, new: end_here.clone() } })
+                    Some(Fix {
+                        label: format!("Add {end_here}"),
+                        change: Change::Before { file: file.clone(), line, old, new: end_here.clone() },
+                    })
                 });
                 (title, format!("Write {end_here} where it ends."), before)
             }
@@ -642,26 +716,45 @@ impl Project<'_> {
                 answer("The list has no \\item", "Every entry of a list starts with \\item.", None)
             }
         } else if text.contains("Lonely \\item") {
-            answer("\\item only works in lists", "Put \\begin{itemize} before the first \\item and \\end{itemize} after the last one.", None)
+            answer(
+                "\\item only works in lists",
+                "Put \\begin{itemize} before the first \\item and \\end{itemize} after the last one.",
+                None,
+            )
         } else if text.contains("\\caption outside float") {
-            answer("\\caption only works in figures and tables", "Put it between \\begin{figure} and \\end{figure}, or \\begin{table} and \\end{table}.", None)
+            answer(
+                "\\caption only works in figures and tables",
+                "Put it between \\begin{figure} and \\end{figure}, or \\begin{table} and \\end{table}.",
+                None,
+            )
         } else if text.contains("Too deeply nested") {
             answer("Too many lists inside each other", "LaTeX allows four. An \\end{itemize} may be missing.", None)
         } else if text.contains("There's no line here to end") {
             let label = "Remove the \\\\";
-            let fix = last(label, "\\\\", "").or_else(|| self.replace(&place, label, |line| Some(line.trim_start().strip_prefix("\\\\")?.trim_start().to_owned())));
-            answer("\\\\ is at the wrong place", "There is no text before it that could end. For more space, use an empty line or \\vspace{1cm}.", fix)
+            let fix = last(label, "\\\\", "")
+                .or_else(|| self.replace(&place, label, |line| Some(line.trim_start().strip_prefix("\\\\")?.trim_start().to_owned())));
+            answer(
+                "\\\\ is at the wrong place",
+                "There is no text before it that could end. For more space, use an empty line or \\vspace{1cm}.",
+                fix,
+            )
         } else if text.contains("Missing \\begin{document}") {
             answer("There is text before \\begin{document}", "Only settings belong there. Move the text after \\begin{document}.", None)
         } else if text.contains("Can be used only in preamble") {
             answer("This command is too late", "Move it up, before \\begin{document}.", self.preamble(&place))
         } else if text.contains("font size command \\normalsize is not defined") {
-            answer("The document has no \\documentclass", "The first line must name the kind of document, for example \\documentclass{article}.", {
-                let old = self.line(self.main, 1);
-                let new = "\\documentclass{article}".to_owned();
-                old.filter(|_| !self.names(|t| all_after(t, "\\documentclass", &['}'])).iter().any(|_| true))
-                    .map(|old| Fix { label: format!("Add {new}"), change: Change::Before { file: self.main.to_owned(), line: 1, old, new } })
-            })
+            answer(
+                "The document has no \\documentclass",
+                "The first line must name the kind of document, for example \\documentclass{article}.",
+                {
+                    let old = self.line(self.main, 1);
+                    let new = "\\documentclass{article}".to_owned();
+                    old.filter(|_| !self.names(|t| all_after(t, "\\documentclass", &['}'])).iter().any(|_| true)).map(|old| Fix {
+                        label: format!("Add {new}"),
+                        change: Change::Before { file: self.main.to_owned(), line: 1, old, new },
+                    })
+                },
+            )
         } else if text.starts_with("Emergency stop") || text.contains("job aborted") {
             let whole = self.text(self.main).unwrap_or_default();
             let whole = without_comments(&whole);
@@ -672,8 +765,14 @@ impl Project<'_> {
             } else {
                 answer("LaTeX had to stop here", "The problem before this one is the reason.", None)
             }
-        } else if let Some(name) = text.strip_prefix("LaTeX Error: Command ").and_then(|t| t.split(" already defined").next()).filter(|_| text.contains("already defined")) {
-            let fix = self.replace(&place, "Change to \\renewcommand", |line| line.contains("\\newcommand").then(|| line.replacen("\\newcommand", "\\renewcommand", 1)));
+        } else if let Some(name) = text
+            .strip_prefix("LaTeX Error: Command ")
+            .and_then(|t| t.split(" already defined").next())
+            .filter(|_| text.contains("already defined"))
+        {
+            let fix = self.replace(&place, "Change to \\renewcommand", |line| {
+                line.contains("\\newcommand").then(|| line.replacen("\\newcommand", "\\renewcommand", 1))
+            });
             (format!("{name} already exists"), "Choose another name, or use \\renewcommand to change what it does.".into(), fix)
         } else if text.contains("Option clash for package") {
             let name = text.trim_end_matches('.').rsplit(' ').next().unwrap_or("");
@@ -685,7 +784,8 @@ impl Project<'_> {
                 answer(&format!("The language “{name}” is not installed"), "Install it with one click above.", None)
             } else {
                 let meant = closest(name, LANGUAGES.split_whitespace());
-                let advice = meant.map_or("Check the spelling, or install the language above.".to_owned(), |m| format!("Did you mean {m}?"));
+                let advice =
+                    meant.map_or("Check the spelling, or install the language above.".to_owned(), |m| format!("Did you mean {m}?"));
                 (format!("The language “{name}” is not known"), advice, meant.and_then(|m| self.swap(&place, name, m)))
             }
         } else if text.contains("Unknown option") {
@@ -701,24 +801,41 @@ impl Project<'_> {
             let name = quoted();
             let foreign = FOREIGN_COLORS.iter().find(|(n, _)| *n == name).map(|(_, color)| *color);
             let meant = foreign.or_else(|| closest(name, COLORS.split_whitespace()));
-            let advice = meant.map_or("Use a name such as red, or define it with \\definecolor.".to_owned(), |m| format!("Did you mean {m}?"));
-            (format!("The color “{name}” is not known"), advice, meant.and_then(|m| self.swap(&place, &format!("{{{name}}}"), &format!("{{{m}}}"))))
+            let advice =
+                meant.map_or("Use a name such as red, or define it with \\definecolor.".to_owned(), |m| format!("Did you mean {m}?"));
+            (
+                format!("The color “{name}” is not known"),
+                advice,
+                meant.and_then(|m| self.swap(&place, &format!("{{{name}}}"), &format!("{{{m}}}"))),
+            )
         } else if text.contains("Illegal unit of measure") {
             answer("A length has no unit", "Write it with a unit, for example 3cm, 10mm or 12pt.", None)
         } else if text.contains("Missing number, treated as zero") {
             answer("A number is missing", "LaTeX expects a number here.", None)
         } else if text.contains("No counter") {
-            (format!("There is no counter “{}”", between(text, "'", "'").unwrap_or("")), "Check the spelling, for example page, section or figure.".into(), None)
+            (
+                format!("There is no counter “{}”", between(text, "'", "'").unwrap_or("")),
+                "Check the spelling, for example page, section or figure.".into(),
+                None,
+            )
         } else if text.contains("Missing \\right.") || text.contains("Extra \\right") || text.contains("Missing delimiter") {
             answer("\\left and \\right do not fit together", "Every \\left( needs a \\right) in the same formula.", None)
         } else if text.contains("\\verb illegal in argument") || text.contains("\\verb ended by end of line") {
-            answer("\\verb cannot be used like this", "It must end in the same line, and does not work inside other commands. Use \\texttt{…} there.", None)
+            answer(
+                "\\verb cannot be used like this",
+                "It must end in the same line, and does not work inside other commands. Use \\texttt{…} there.",
+                None,
+            )
         } else if text.contains("Too many unprocessed floats") {
             answer("Too many figures and tables wait for a place", "Write \\clearpage between them, so LaTeX prints those it has.", None)
         } else if text.contains("Unknown float option") {
             answer("This position of a figure or table is not known", "The position H needs the float package.", package("float"))
         } else if text.contains("Illegal character in array arg") || text.contains("Illegal pream-token") {
-            answer("The columns of this table are not right", "Use l, c, r or p{3cm} for every column. X only works in tabularx, m{3cm} needs the array package.", None)
+            answer(
+                "The columns of this table are not right",
+                "Use l, c, r or p{3cm} for every column. X only works in tabularx, m{3cm} needs the array package.",
+                None,
+            )
         } else if text.contains("Couldn't load requested language") {
             answer("This programming language is not known", "listings has no colors for it, for example for JavaScript. Remove the language option, or define it with \\lstdefinelanguage.", None)
         } else if text.contains("Package fontspec Error") {
@@ -728,12 +845,24 @@ impl Project<'_> {
             }
             let fix = self.replace(&place, "Use the normal font", |line| {
                 let end = line.find(&format!("{{{name}}}"))? + name.len() + 2;
-                let start = line[..end].rfind("\\set").filter(|i| ["\\setmainfont", "\\setsansfont", "\\setmonofont"].iter().any(|c| line[*i..].starts_with(c)))?;
+                let start = line[..end]
+                    .rfind("\\set")
+                    .filter(|i| ["\\setmainfont", "\\setsansfont", "\\setmonofont"].iter().any(|c| line[*i..].starts_with(c)))?;
                 Some(format!("{}{}", &line[..start], &line[end..]))
             });
-            (format!("The font “{name}” is not on this computer"), "Install it, or choose another one.".into(), fix.filter(|_| !name.is_empty()))
-        } else if text.contains("Cannot determine size of graphic") || text.contains("Unable to load picture") || text.contains("Unknown graphics extension") {
-            let name = between(text, "graphic in ", " (").or_else(|| between(text, "'", "'")).unwrap_or(between(m.near, "{", "}").unwrap_or("")).to_owned();
+            (
+                format!("The font “{name}” is not on this computer"),
+                "Install it, or choose another one.".into(),
+                fix.filter(|_| !name.is_empty()),
+            )
+        } else if text.contains("Cannot determine size of graphic")
+            || text.contains("Unable to load picture")
+            || text.contains("Unknown graphics extension")
+        {
+            let name = between(text, "graphic in ", " (")
+                .or_else(|| between(text, "'", "'"))
+                .unwrap_or(between(m.near, "{", "}").unwrap_or(""))
+                .to_owned();
             return self.picture(&name, &place, &line);
         } else if text.contains("not found") && text.contains("File `") {
             let name = quoted().replace("(.", ".").trim_end_matches(')').to_owned();
@@ -749,14 +878,18 @@ impl Project<'_> {
                 let known = crate::latex::PACKAGES.split_whitespace().chain(NEEDS.iter().map(|(p, _)| *p));
                 place = self.find(|l| l.contains(&stem) && (l.contains("package") || l.contains("\\documentclass"))).or(place);
                 let meant = closest(&stem, known.chain(crate::latex::CLASSES.split_whitespace()));
-                let advice = meant.map_or("Install it with one click above. If that does not find it, check the spelling.".to_owned(), |m| format!("Did you mean {m}? If not, install it above."));
+                let advice = meant
+                    .map_or("Install it with one click above. If that does not find it, check the spelling.".to_owned(), |m| {
+                        format!("Did you mean {m}? If not, install it above.")
+                    });
                 (format!("The package {stem} is not installed"), advice, meant.and_then(|m| self.swap(&place, &stem, m)))
             } else {
                 let (advice, fix) = self.other_file(&name, &place);
                 (format!("The file {name} is not in the project"), advice, fix)
             }
         } else if let Some(why) = text.strip_prefix("The PDF could not be made: ") {
-            let advice = format!("Undo your last change, or remove the last picture or font you added. The program that writes the PDF said: {why}");
+            let advice =
+                format!("Undo your last change, or remove the last picture or font you added. The program that writes the PDF said: {why}");
             answer("The PDF could not be made", &advice, None)
         } else if text.contains("TeX capacity exceeded") {
             answer("This needs too much memory", "Mostly a command calls itself without end. Look at the commands you defined.", None)
@@ -809,7 +942,8 @@ impl Project<'_> {
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         // The name may be written without its ending, and be the start of another one.
         let more = |c: char| c.is_alphanumeric() || "-_".contains(c);
-        let whole = |line: &str| line.match_indices(stem).any(|(at, _)| !line[..at].ends_with(more) && !line[at + stem.len()..].starts_with(more));
+        let whole =
+            |line: &str| line.match_indices(stem).any(|(at, _)| !line[..at].ends_with(more) && !line[at + stem.len()..].starts_with(more));
         self.find(|line| line.contains(command) && whole(line))
     }
 
@@ -866,18 +1000,36 @@ impl Project<'_> {
                     continue;
                 };
                 let place = self.at(number(), |l| l.contains(name) && !l.contains(&format!("\\label{{{name}}}")));
-                let known = self.names(|t| if reference { all_after(t, "\\label{", &['}']) } else { [all_after(t, "\\bibitem{", &['}']), bibliography_keys(t)].concat() });
+                let known = self.names(|t| {
+                    if reference {
+                        all_after(t, "\\label{", &['}'])
+                    } else {
+                        [all_after(t, "\\bibitem{", &['}']), bibliography_keys(t)].concat()
+                    }
+                });
                 let meant = closest(name, known.iter().map(String::as_str));
                 let (title, advice) = if reference {
                     (format!("Nothing is labeled “{name}”"), format!("Add \\label{{{name}}} to what you mean, or check the spelling."))
                 } else {
-                    (format!("The source “{name}” is not in the bibliography"), "Add it to your .bib file, or check the spelling.".to_owned())
+                    (
+                        format!("The source “{name}” is not in the bibliography"),
+                        "Add it to your .bib file, or check the spelling.".to_owned(),
+                    )
                 };
                 let advice = meant.map_or(advice, |m| format!("Did you mean {m}?"));
                 add(title, advice, meant.and_then(|m| self.swap(&place, name, m)), place);
-            } else if let Some(name) = line.strip_prefix("LaTeX Warning: Label `").and_then(|l| l.split('\'').next()).filter(|n| seen.insert((true, format!("label {n}")))) {
+            } else if let Some(name) = line
+                .strip_prefix("LaTeX Warning: Label `")
+                .and_then(|l| l.split('\'').next())
+                .filter(|n| seen.insert((true, format!("label {n}"))))
+            {
                 let place = self.find(|l| l.contains(&format!("\\label{{{name}}}")));
-                add(format!("Two things are labeled “{name}”"), "References to it may show the wrong number. Rename one of them.".into(), None, place);
+                add(
+                    format!("Two things are labeled “{name}”"),
+                    "References to it may show the wrong number. Rename one of them.".into(),
+                    None,
+                    place,
+                );
             } else if let Some(name) = line.strip_prefix("No file ").map(|n| n.trim_end_matches('.')).filter(|n| n.ends_with(".tex")) {
                 let place = self.find(|l| l.contains("\\include{") && l.contains(name.trim_end_matches(".tex")));
                 if let Some((title, advice)) = self.unreadable(name) {
@@ -900,7 +1052,8 @@ impl Project<'_> {
                 add(format!("A part of the photo {name} is missing"), "Copy or download it again.".into(), None, place);
             } else if let Some(name) = line.strip_prefix(TURNED).map(|n| n.trim_matches('\'')) {
                 let place = self.uses("\\includegraphics", name);
-                let Some(text) = place.as_ref().and_then(|(file, number)| Some(self.text(file)?.lines().nth(number - 1)?.to_owned())) else {
+                let Some(text) = place.as_ref().and_then(|(file, number)| Some(self.text(file)?.lines().nth(number - 1)?.to_owned()))
+                else {
                     continue;
                 };
                 // Turned by hand already.
@@ -913,7 +1066,12 @@ impl Project<'_> {
             } else if line.contains("Invalid UTF-8 byte") {
                 if seen.insert((true, "utf".into())) {
                     let fix = Fix { label: "Convert the files".into(), change: Change::Encoding };
-                    add("Some letters are lost in the PDF".into(), "A file is saved in an old format. rustyteX can convert it to UTF-8.".into(), Some(fix), None);
+                    add(
+                        "Some letters are lost in the PDF".into(),
+                        "A file is saved in an old format. rustyteX can convert it to UTF-8.".into(),
+                        Some(fix),
+                        None,
+                    );
                 }
             } else if let Some(c) = line.strip_prefix("Missing character: There is no ").and_then(|l| l.chars().next()) {
                 let script = match u32::from(c) {
@@ -933,7 +1091,8 @@ impl Project<'_> {
             let (what, advice) = plural(script);
             let place = self.find(|l| l.contains(|c| found.contains(c)));
             let raw = format!("Missing characters: {found}");
-            let title = if script == "arabic" { format!("The PDF shows no {what}") } else { format!("The PDF does not show {what} ({found})") };
+            let title =
+                if script == "arabic" { format!("The PDF shows no {what}") } else { format!("The PDF does not show {what} ({found})") };
             out.push(Problem { place, title, advice: advice.to_owned(), fix: None, warning: true, raw });
         }
         out
@@ -1031,7 +1190,11 @@ impl Change {
     pub fn file<'a>(&'a self, main: &'a str) -> Option<&'a str> {
         match self {
             Self::Package(_) => Some(main),
-            Self::Line { file, .. } | Self::Before { file, .. } | Self::Append { file, .. } | Self::Document { file, .. } | Self::Picture { file, .. } => Some(file),
+            Self::Line { file, .. }
+            | Self::Before { file, .. }
+            | Self::Append { file, .. }
+            | Self::Document { file, .. }
+            | Self::Picture { file, .. } => Some(file),
             Self::Encoding | Self::Turn(_) => None,
         }
     }
@@ -1067,7 +1230,9 @@ pub fn cannot_open(name: &str) -> String {
         "doc" | "docx" | "odt" | "rtf" => format!("{name} is a Word document. To use its text, copy it into a .tex file."),
         "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" => format!("{name} is packed. Unpack it first, then open the folder."),
         "pdf" => format!("{name} is a PDF. Open the .tex file that it was made from."),
-        _ if images::ENDINGS.contains(&extension.as_str()) => format!("{name} is a picture. Open a document first, then drop the picture into it."),
+        _ if images::ENDINGS.contains(&extension.as_str()) => {
+            format!("{name} is a picture. Open a document first, then drop the picture into it.")
+        }
         _ => format!("rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."),
     }
 }
@@ -1194,7 +1359,9 @@ mod tests {
             let new = fix.change.apply(&text).ok_or_else(|| format!("{title}: cannot apply"))?;
             fs::write(&file, &new).unwrap();
             let (left, result) = compile();
-            if left.iter().any(|p| p.title.starts_with(title)) || !result.ok && !left.is_empty() && title != r"LaTeX does not know \includegraphics" {
+            if left.iter().any(|p| p.title.starts_with(title))
+                || !result.ok && !left.is_empty() && title != r"LaTeX does not know \includegraphics"
+            {
                 return Err(format!("{document}\nafter {:?}:\n{new}\n{left:#?}", fix.label));
             }
         }
@@ -1209,7 +1376,9 @@ mod tests {
         let start = "\\documentclass[12pt,a4paper]{article}\n\\usepackage{xcolor}\n\\usepackage{tabularx}\n\\usepackage{hyperref}\n\n\\begin{document}\n\n% \\chapter{No}\n";
         assert!(text.starts_with(start), "{text}");
         assert_eq!(text.matches("\\end{document}").count(), 1);
-        assert!(only_a_part("a.tex", "\\chapter{Un}").fix.is_some_and(|f| matches!(f.change, Change::Document { start, .. } if start.contains("{report}"))));
+        assert!(only_a_part("a.tex", "\\chapter{Un}")
+            .fix
+            .is_some_and(|f| matches!(f.change, Change::Document { start, .. } if start.contains("{report}"))));
         if let Some(texbin) = find_texbin() {
             let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-part");
             fs::create_dir_all(&dir).unwrap();
@@ -1228,8 +1397,14 @@ mod tests {
         };
         let class = "\\documentclass{article}\n";
         let mut cases: Vec<(String, &str, bool)> = Vec::new();
-        cases.extend(BODIES.iter().map(|(body, title, fix)| (format!("{class}\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"), *title, *fix)));
-        cases.extend(HEADS.iter().map(|(head, body, title, fix)| (format!("{class}{head}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"), *title, *fix)));
+        cases.extend(
+            BODIES
+                .iter()
+                .map(|(body, title, fix)| (format!("{class}\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"), *title, *fix)),
+        );
+        cases.extend(HEADS.iter().map(|(head, body, title, fix)| {
+            (format!("{class}{head}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"), *title, *fix)
+        }));
         cases.push(("\\begin{document}\nx\n\\end{document}\n".into(), r"The document has no \documentclass", true));
         cases.push((format!("{class}\\begin{{document}}\nx\n"), "The document has no end", true));
         let base = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-help");
@@ -1256,7 +1431,11 @@ mod tests {
     /// Compiles a document and returns the titles and advice of its problems.
     fn found(dir: &Path, body: &str) -> Option<Vec<(String, String, Option<usize>)>> {
         let texbin = find_texbin()?;
-        fs::write(dir.join("main.tex"), format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n")).unwrap();
+        fs::write(
+            dir.join("main.tex"),
+            format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"),
+        )
+        .unwrap();
         let result = compile_in(&mut BuildFolder::new(), dir, &dir.join("main.tex"), &texbin, &Default::default());
         let problems = problems(&result.log, dir, "main.tex").into_iter();
         Some(problems.map(|p| (p.title, p.advice, p.place.map(|(_, line)| line))).collect())
@@ -1271,7 +1450,13 @@ mod tests {
         let found = titles(&log);
         assert!(found.len() == 2 && found[0].starts_with("Biber could not be started") && !found[1].contains("source"), "{found:?}");
         assert_eq!(titles(citation).len(), 1);
-        assert_eq!(titles(&format!("! rustyteX: LaTeX could not save its files, because the disk is full. Make some room, then try again.\n{log}")).len(), 2);
+        assert_eq!(
+            titles(&format!(
+                "! rustyteX: LaTeX could not save its files, because the disk is full. Make some room, then try again.\n{log}"
+            ))
+            .len(),
+            2
+        );
     }
 
     #[test]
@@ -1297,12 +1482,17 @@ mod tests {
             let Some(found) = found(&dir, &format!("\\includegraphics{{good.png}}\n\n\\includegraphics{{{name}}}")) else {
                 return;
             };
-            let expected = (format!("LaTeX cannot read the picture {name}"), "The file is damaged. Copy or export the picture again.".to_owned(), Some(7));
+            let expected = (
+                format!("LaTeX cannot read the picture {name}"),
+                "The file is damaged. Copy or export the picture again.".to_owned(),
+                Some(7),
+            );
             assert_eq!(found, [expected]);
         }
         // The other pages are there, also the second time, and a gray box in place of the picture.
         let mut folder = BuildFolder::new();
-        let compile = |folder: &mut BuildFolder| compile_in(folder, &dir, &dir.join("main.tex"), &find_texbin().unwrap(), &Default::default());
+        let compile =
+            |folder: &mut BuildFolder| compile_in(folder, &dir, &dir.join("main.tex"), &find_texbin().unwrap(), &Default::default());
         for _ in 0..2 {
             let result = compile(&mut folder);
             assert!(result.ok && result.log.matches("Unable to load picture").count() == 1, "{}", result.log);
@@ -1364,7 +1554,11 @@ mod tests {
                 return;
             };
             drop(user);
-            let expected = (format!("LaTeX cannot read {name}, because another program is using it"), "Close it there, then try again.".to_owned(), Some(5));
+            let expected = (
+                format!("LaTeX cannot read {name}, because another program is using it"),
+                "Close it there, then try again.".to_owned(),
+                Some(5),
+            );
             assert!(found.contains(&expected), "{body}: {found:?}");
         }
         let _ = fs::remove_dir_all(dir);
@@ -1379,7 +1573,10 @@ mod tests {
 
     #[test]
     fn a_language_can_be_missing_or_misspelled() {
-        let ask = |name: &str| problems(&format!("babel.sty:4330: Package babel Error: Unknown option '{name}'.\n"), Path::new("no-such-folder"), "a.tex").remove(0);
+        let ask = |name: &str| {
+            problems(&format!("babel.sty:4330: Package babel Error: Unknown option '{name}'.\n"), Path::new("no-such-folder"), "a.tex")
+                .remove(0)
+        };
         assert!(ask("french").title.contains("not installed") && ask("french").advice.contains("one click"));
         assert!(ask("frensh").title.contains("not known") && ask("frensh").advice.contains("Did you mean french?"));
         assert!(ask("klingon").advice.contains("spelling"));
@@ -1398,8 +1595,23 @@ mod tests {
         fs::write(dir.join("main.tex"), "é_x\n\\é{\n}$\n").unwrap();
         let mut random = crate::random_tests::Random(9);
         const PARTS: [&str; 17] = [
-            "./main.tex:1: ", "./main.tex:99: ", "! ", "\n", "l.1 ", "l.2 é", "Missing $ inserted.", "Undefined control sequence.", "File `", "' not found", "\\é", "_",
-            "LaTeX Error: \\begin{", "} on input line 9 ended by \\end{", "}", "Misplaced \\noalign", "File ended while scanning",
+            "./main.tex:1: ",
+            "./main.tex:99: ",
+            "! ",
+            "\n",
+            "l.1 ",
+            "l.2 é",
+            "Missing $ inserted.",
+            "Undefined control sequence.",
+            "File `",
+            "' not found",
+            "\\é",
+            "_",
+            "LaTeX Error: \\begin{",
+            "} on input line 9 ended by \\end{",
+            "}",
+            "Misplaced \\noalign",
+            "File ended while scanning",
         ];
         for _ in 0..3000 {
             let log: String = (0..12).map(|_| PARTS[random.below(PARTS.len())]).collect();

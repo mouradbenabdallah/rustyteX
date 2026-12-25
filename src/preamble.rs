@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::chapters::{RECORDER, START};
+use crate::compile::{mirror_dirs, no_memory, notes, personal_tree, run_tex, run_xelatex, tex_command, xelatex_name, How, Stop};
 use crate::kept::{self, Row};
-use crate::compile::{How, mirror_dirs, no_memory, notes, personal_tree, run_tex, run_xelatex, tex_command, xelatex_name, Stop};
 use crate::project::{is_picture, is_text};
 
 /// The names of our own files next to the saved state.
@@ -183,7 +183,15 @@ impl Preamble {
     }
 
     /// Makes or checks the saved state for a document that was just compiled in `built`.
-    pub fn prepare(old: Option<Self>, folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> Option<Self> {
+    pub fn prepare(
+        old: Option<Self>,
+        folder: &Path,
+        built: &Path,
+        project: &Path,
+        root: &Path,
+        texbin: &Path,
+        stop: &Stop,
+    ) -> Option<Self> {
         let key = key(project, root, texbin)?;
         let mut new = match old.filter(|o| o.fits(&key)) {
             Some(old) => old,
@@ -238,7 +246,11 @@ fn make(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path,
         command.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "-recorder"]).args(options);
         command.arg(format!("-output-directory={}", folder.display())).args(input).current_dir(project);
         let (code, output, _) = run_tex(command, &folder.join("__run.log"), stop);
-        if code == Some(0) { Ok(()) } else { Err(output) }
+        if code == Some(0) {
+            Ok(())
+        } else {
+            Err(output)
+        }
     };
     let read = |kind: &str| String::from_utf8_lossy(&fs::read(folder.join(format!("{job}.{kind}"))).unwrap_or_default()).into_owned();
     let log = || read("log");
@@ -246,8 +258,11 @@ fn make(folder: &Path, built: &Path, project: &Path, root: &Path, texbin: &Path,
     run(&["-no-pdf"], &["rustytex-measure.tex"])?;
     let measures = fs::read_to_string(folder.join("rustytex-measures.tex")).map_err(failed)?;
     let own_sizes = crate::project::list_tree(project).iter().any(|i| i.rel.to_ascii_lowercase().ends_with(".bb"));
-    let after = AFTER.replace("@LINES@", &lines.to_string()).replace("@PICTURES@", if own_sizes { "" } else { PICTURES })
-        .replace("@RECORDER@", RECORDER).replace("@START@", START);
+    let after = AFTER
+        .replace("@LINES@", &lines.to_string())
+        .replace("@PICTURES@", if own_sizes { "" } else { PICTURES })
+        .replace("@RECORDER@", RECORDER)
+        .replace("@START@", START);
     let before = format!("\\makeatletter {measures}{BEFORE}").replace(['\r', '\n'], " ");
     fs::write(folder.join("rustytex-preamble.tex"), format!("{before}{preamble}{after}")).map_err(failed)?;
     run(&["-ini", &format!("-jobname={job}")], &["&xelatex", "rustytex-preamble.tex"])?;
@@ -368,7 +383,15 @@ fn same_result(folder: &Path, built: &Path, project: &Path, root: &Path, texbin:
         return (false, String::new());
     }
     let relative = PathBuf::from(relative.to_string_lossy().replace('\\', "/"));
-    let (code, log, _) = run_xelatex(texbin, project, folder, &relative, &folder.join("__run.log"), &How { format: Some(folder), ..Default::default() }, stop);
+    let (code, log, _) = run_xelatex(
+        texbin,
+        project,
+        folder,
+        &relative,
+        &folder.join("__run.log"),
+        &How { format: Some(folder), ..Default::default() },
+        stop,
+    );
     let inside = |folder: &Path| -> Vec<(PathBuf, Vec<u8>)> {
         let ours = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(OURS));
         let found = notes(folder).into_iter().filter(|(path, _)| !ours(path));
@@ -397,8 +420,16 @@ mod tests {
         let dir = crate::project::unique_dir(&std::env::temp_dir(), "rustytex-names");
         fs::create_dir_all(dir.join("images")).unwrap();
         for (name, text) in [
-            ("main.tex", ""), ("mine.sty", "\\IfFileExists{crest}{}{}"), ("settings.tex", "\\input{colors}"), ("colors.tex", "\\newcommand{\\logo}{logo}"),
-            ("refs.bib", "photo"), ("chapter-1.tex", ""), ("images/photo.jpg", ""), ("images/logo.png", ""), ("crest.pdf", ""), ("hyperref.cfg", ""),
+            ("main.tex", ""),
+            ("mine.sty", "\\IfFileExists{crest}{}{}"),
+            ("settings.tex", "\\input{colors}"),
+            ("colors.tex", "\\newcommand{\\logo}{logo}"),
+            ("refs.bib", "photo"),
+            ("chapter-1.tex", ""),
+            ("images/photo.jpg", ""),
+            ("images/logo.png", ""),
+            ("crest.pdf", ""),
+            ("hyperref.cfg", ""),
         ] {
             fs::write(dir.join(name), text).unwrap();
         }

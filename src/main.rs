@@ -17,8 +17,8 @@ mod images;
 mod kept;
 mod latex;
 mod math;
-mod pdf;
 mod packages;
+mod pdf;
 mod pictures;
 mod preamble;
 mod preview;
@@ -29,8 +29,8 @@ mod share;
 mod spell;
 mod store;
 mod symbols;
-mod synctex;
 mod sync;
+mod synctex;
 mod table;
 mod theme;
 mod tools;
@@ -47,17 +47,16 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
-use compile::{compile_in, find_texbin, tex_version, CompileResult};
 use commands::CommandPalette;
+use compile::{compile_in, find_texbin, tex_version, CompileResult};
 use latex::Heading;
 use pdf::{Document, PageInfo, RenderKey};
+use project::{
+    create_project, ensure_welcome, is_tex, is_text, list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
+};
 use spell::{Language, Speller};
 use synctex::SyncTex;
 use tools::Tool;
-use project::{
-    create_project, ensure_welcome, is_text, is_tex,
-    list_tree, load_config, recent_add, save_config, Config, Template, TreeItem,
-};
 
 const NO_TEX_HELP: &str = if cfg!(windows) {
     "Install rustyteX with its Windows installer, which includes TeX, or install MiKTeX or TeX Live."
@@ -190,7 +189,12 @@ impl PdfState {
         self.thumbs_done = old.thumbs_done.iter().copied().filter(|page| same(*page)).collect();
         // Show the old images until the new ones are ready. Width 0 marks them as outdated.
         let width = |page: usize, width: u32| if same(page) { width } else { 0 };
-        self.textures = old.textures.iter().filter(|(page, _)| exists(page)).map(|(page, (px, image))| (*page, (width(*page, *px), image.clone()))).collect();
+        self.textures = old
+            .textures
+            .iter()
+            .filter(|(page, _)| exists(page))
+            .map(|(page, (px, image))| (*page, (width(*page, *px), image.clone())))
+            .collect();
         self.seen = old.seen.iter().copied().filter(exists).collect();
         self.shown = old.shown.clone();
         self.scaled = old.scaled;
@@ -200,8 +204,7 @@ impl PdfState {
         if px == pdf::THUMB_PX {
             return self.thumbs_done.contains(&page);
         }
-        self.textures.get(&page).is_some_and(|(w, _)| *w == px)
-            || self.errors.get(&page).is_some_and(|(w, _)| *w == px)
+        self.textures.get(&page).is_some_and(|(w, _)| *w == px) || self.errors.get(&page).is_some_and(|(w, _)| *w == px)
     }
 
     /// Whether to wait with drawing, because the size of the page still changes.
@@ -314,10 +317,13 @@ impl ProjectState {
     }
     fn refresh(&mut self) {
         self.items = list_tree(&self.root);
-        self.index = self.texts(project::is_source).map(|(rel, text)| {
-            let info = latex::scan(&text, rel.to_ascii_lowercase().ends_with(".bib"));
-            (rel, info)
-        }).collect();
+        self.index = self
+            .texts(project::is_source)
+            .map(|(rel, text)| {
+                let info = latex::scan(&text, rel.to_ascii_lowercase().ends_with(".bib"));
+                (rel, info)
+            })
+            .collect();
         self.update_outline();
     }
 
@@ -341,7 +347,9 @@ impl ProjectState {
     fn document(&self) -> Option<String> {
         let sources = || self.items.iter().filter(|i| !i.is_dir && is_tex(&i.rel)).map(|i| &i.rel);
         // Without a complete document, there may be a file that will become one.
-        let part = || sources().find(|name| *name == "main.tex").or(self.active.as_ref().filter(|a| is_tex(a))).or_else(|| sources().next()).cloned();
+        let part = || {
+            sources().find(|name| *name == "main.tex").or(self.active.as_ref().filter(|a| is_tex(a))).or_else(|| sources().next()).cloned()
+        };
         latex::document_of(&self.index, self.active.as_deref(), self.last.as_deref()).or_else(part)
     }
 
@@ -366,10 +374,7 @@ impl ProjectState {
         }
     }
     fn name(&self) -> String {
-        self.root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.root.display().to_string())
+        self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string())
     }
 }
 
@@ -635,7 +640,9 @@ impl App {
             picture: None,
             pictures: Default::default(),
             small_pictures: visual::Images::small(),
-            build: Arc::new(std::sync::Mutex::new(if cfg!(test) { None } else { kept::start() }.map_or_else(compile::BuildFolder::new, compile::BuildFolder::lasting))),
+            build: Arc::new(std::sync::Mutex::new(
+                if cfg!(test) { None } else { kept::start() }.map_or_else(compile::BuildFolder::new, compile::BuildFolder::lasting),
+            )),
             template_images: HashMap::new(),
             sync: None,
             sync_folder: String::new(),
@@ -809,7 +816,8 @@ impl App {
         // In a long list, the folders are closed at first.
         if p.items.len() > view::LONG_LIST {
             let shown = p.active.clone().unwrap_or_default();
-            p.collapsed = p.items.iter().filter(|i| i.is_dir && !shown.starts_with(&format!("{}/", i.rel))).map(|i| i.rel.clone()).collect();
+            p.collapsed =
+                p.items.iter().filter(|i| i.is_dir && !shown.starts_with(&format!("{}/", i.rel))).map(|i| i.rel.clone()).collect();
         }
         self.project = Some(p);
         self.show_row = true;
@@ -877,7 +885,11 @@ impl App {
     /// Does something in the background, and then `after` with the result. The user sees `text` if
     /// it takes a while.
     fn work<T: Send + 'static>(
-        &mut self, ctx: &egui::Context, text: String, work: impl FnOnce() -> T + Send + 'static, after: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
+        &mut self,
+        ctx: &egui::Context,
+        text: String,
+        work: impl FnOnce() -> T + Send + 'static,
+        after: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
     ) {
         // One after the other. The first one is mostly done in a moment.
         if self.busy.is_some() {
@@ -926,19 +938,24 @@ impl App {
         let text = format!("Importing {}…", zip.file_name().unwrap_or_default().to_string_lossy());
         let zip = zip.to_owned();
         let workspace = if cfg!(test) { zip.with_extension("imported") } else { project::default_workspace() };
-        self.work(ctx, text, move || archive::import(&zip, &workspace), |app, ctx, result| match result {
-            Ok((dir, renamed)) => {
-                if app.open_project(dir, ctx, true) {
-                    let note = match renamed {
-                        0 => "Project imported from ZIP".to_owned(),
-                        1 => "Project imported. One file has a new name, because Windows does not allow the old one".into(),
-                        n => format!("Project imported. {n} files have new names, because Windows does not allow the old ones"),
-                    };
-                    app.toast(note, false);
+        self.work(
+            ctx,
+            text,
+            move || archive::import(&zip, &workspace),
+            |app, ctx, result| match result {
+                Ok((dir, renamed)) => {
+                    if app.open_project(dir, ctx, true) {
+                        let note = match renamed {
+                            0 => "Project imported from ZIP".to_owned(),
+                            1 => "Project imported. One file has a new name, because Windows does not allow the old one".into(),
+                            n => format!("Project imported. {n} files have new names, because Windows does not allow the old ones"),
+                        };
+                        app.toast(note, false);
+                    }
                 }
-            }
-            Err(e) => app.toast(e, true),
-        });
+                Err(e) => app.toast(e, true),
+            },
+        );
     }
 
     fn export_zip(&mut self, root: PathBuf, zip: PathBuf, ctx: &egui::Context) {
@@ -948,11 +965,16 @@ impl App {
         }
         let text = format!("Exporting {}…", zip.file_name().unwrap_or_default().to_string_lossy());
         let to = zip.clone();
-        self.work(ctx, text, move || archive::export(&root, &to), move |app, _, result| match result {
-            Ok(left_out) if left_out.is_empty() => app.toast(format!("Project exported to {}", zip.display()), false),
-            Ok(left_out) => app.toast(format!("Exported, but without {}", left_out.join("; ")), true),
-            Err(e) => app.toast(e, true),
-        });
+        self.work(
+            ctx,
+            text,
+            move || archive::export(&root, &to),
+            move |app, _, result| match result {
+                Ok(left_out) if left_out.is_empty() => app.toast(format!("Project exported to {}", zip.display()), false),
+                Ok(left_out) => app.toast(format!("Exported, but without {}", left_out.join("; ")), true),
+                Err(e) => app.toast(e, true),
+            },
+        );
     }
 
     /// Shows `rel` in the editor. Returns whether it is now the active file.
@@ -1067,7 +1089,11 @@ impl App {
         let problem = match &document {
             None => Some("No .tex file found in this project. Create main.tex first.".into()),
             Some(name) if part(name) => {
-                let text = if project.active.as_ref() == Some(name) { project.buffer.clone() } else { read_text(&project.root.join(name)).unwrap_or_default() };
+                let text = if project.active.as_ref() == Some(name) {
+                    project.buffer.clone()
+                } else {
+                    read_text(&project.root.join(name)).unwrap_or_default()
+                };
                 Some(help::only_a_part(name, &text))
             }
             Some(_) => None,
@@ -1180,7 +1206,11 @@ impl App {
             // The thread failed. Without an answer, the button would stay disabled for good.
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 let log = "rustyteX could not finish the compilation. Try again.".to_owned();
-                (CompileResult { ok: false, status: -1, passes: 0, log: log.clone(), pdf: None, sync: None, elapsed_ms: 0 }, vec![log.into()], None)
+                (
+                    CompileResult { ok: false, status: -1, passes: 0, log: log.clone(), pdf: None, sync: None, elapsed_ms: 0 },
+                    vec![log.into()],
+                    None,
+                )
             }
             _ => return,
         };
@@ -1210,9 +1240,13 @@ impl App {
                 None => format!("Compiled{name} in {seconds:.1} s"),
             };
             self.completed = Instant::now();
-            let shown = document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
+            let shown =
+                document.unwrap_or(Err("LaTeX finished, but there is no PDF.".to_owned())).map(|pdf| self.show_pdf(pdf, res.sync, ctx));
             if let Err(e) = shown {
-                self.errors = vec![help::Problem { advice: format!("{e} Recompile to make a new one."), ..help::Problem::from("rustyteX cannot show the PDF") }];
+                self.errors = vec![help::Problem {
+                    advice: format!("{e} Recompile to make a new one."),
+                    ..help::Problem::from("rustyteX cannot show the PDF")
+                }];
                 self.show_log = true;
                 self.bottom_tab = BottomTab::Problems;
                 self.compile_msg = "PDF preview failed".into();
@@ -1257,11 +1291,7 @@ impl App {
             }
             TopAction::NewFile => {
                 if self.project.is_some() {
-                    self.dialog = Dialog::NewFile {
-                        name: String::new(),
-                        error: None,
-                        first: true,
-                    };
+                    self.dialog = Dialog::NewFile { name: String::new(), error: None, first: true };
                 } else {
                     self.handle_action(TopAction::NewProject, ctx);
                 }
@@ -1272,11 +1302,7 @@ impl App {
                     .as_ref()
                     .map(|p| p.root.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| p.root.clone()))
                     .unwrap_or_else(project::default_workspace);
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Open LaTeX project folder")
-                    .set_directory(start)
-                    .pick_folder()
-                {
+                if let Some(dir) = rfd::FileDialog::new().set_title("Open LaTeX project folder").set_directory(start).pick_folder() {
                     self.open_project(dir, ctx, true);
                 }
             }
@@ -1299,11 +1325,7 @@ impl App {
             }
             TopAction::ExportZip => {
                 let Some((root, name, start)) = self.project.as_ref().map(|p| {
-                    (
-                        p.root.clone(),
-                        p.name(),
-                        p.root.parent().map(|d| d.to_path_buf()).unwrap_or_else(project::default_workspace),
-                    )
+                    (p.root.clone(), p.name(), p.root.parent().map(|d| d.to_path_buf()).unwrap_or_else(project::default_workspace))
                 }) else {
                     self.toast("No project open.", true);
                     return;
@@ -1396,16 +1418,8 @@ impl App {
             self.toast("Compile first to produce a PDF.", true);
             return;
         };
-        let default_name = self
-            .project
-            .as_ref()
-            .map(|p| format!("{}.pdf", p.name()))
-            .unwrap_or_else(|| "document.pdf".into());
-        let start = self
-            .project
-            .as_ref()
-            .map(|p| p.root.clone())
-            .unwrap_or_else(project::default_workspace);
+        let default_name = self.project.as_ref().map(|p| format!("{}.pdf", p.name())).unwrap_or_else(|| "document.pdf".into());
+        let start = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_else(project::default_workspace);
         if let Some(mut path) = rfd::FileDialog::new()
             .set_title("Export PDF")
             .add_filter("PDF document", &["pdf"])
@@ -1418,7 +1432,10 @@ impl App {
             }
             match store::write(&path, pdf.bytes.as_slice()) {
                 Ok(()) => self.toast(format!("PDF saved to {}", path.display()), false),
-                Err(e) => self.toast(format!("Could not save {}: {}.", path.file_name().unwrap_or_default().to_string_lossy(), store::reason(&e)), true),
+                Err(e) => self.toast(
+                    format!("Could not save {}: {}.", path.file_name().unwrap_or_default().to_string_lossy(), store::reason(&e)),
+                    true,
+                ),
             }
         }
     }
@@ -1519,10 +1536,7 @@ impl App {
     }
 
     fn autosave(&mut self, ctx: &egui::Context) {
-        let due = self
-            .project
-            .as_ref()
-            .is_some_and(|p| p.dirty() && p.last_edit.is_some_and(|t| t.elapsed() >= AUTOSAVE_DELAY));
+        let due = self.project.as_ref().is_some_and(|p| p.dirty() && p.last_edit.is_some_and(|t| t.elapsed() >= AUTOSAVE_DELAY));
         if due {
             if self.save_active() && self.cfg.live_preview {
                 self.recompile = true;
@@ -1581,52 +1595,47 @@ impl App {
                     self.dialog = Dialog::ReplaceAll;
                 }
             }
-            Dialog::NewProject {
-                name,
-                location,
-                template,
-                error,
-                first,
-            } => {
+            Dialog::NewProject { name, location, template, error, first } => {
                 let mut keep = true;
                 let mut create = false;
                 theme::dialog(ctx, "New project").show(ctx, |ui| {
-                        let screen = ctx.content_rect().size();
-                        theme::dialog_title(ui, "New project", (screen.x - 80.0).min(700.0));
-                        view::template_gallery(ui, &mut self.template_images, template, (screen.y - 380.0).clamp(150.0, 380.0));
-                        ui.add_space(10.0);
-                        let label = ui.label(RichText::new("Project name").weak()).id;
-                        let resp = ui.add(egui::TextEdit::singleline(name).hint_text("My thesis").desired_width(f32::INFINITY)).labelled_by(label);
-                        if *first {
-                            resp.request_focus();
-                            *first = false;
-                        }
-                        ui.add_space(8.0);
-                        let label = ui.label(RichText::new("Location").weak()).id;
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(location).desired_width(ui.available_width() - 90.0)).labelled_by(label);
-                            if ui.button("Browse…").clicked() {
-                                let start = PathBuf::from(location.trim());
-                                if let Some(dir) = rfd::FileDialog::new()
-                                    .set_title("Choose parent folder")
-                                    .set_directory(if start.is_dir() { start } else { project::default_workspace() })
-                                    .pick_folder()
-                                {
-                                    *location = dir.display().to_string();
-                                }
+                    let screen = ctx.content_rect().size();
+                    theme::dialog_title(ui, "New project", (screen.x - 80.0).min(700.0));
+                    view::template_gallery(ui, &mut self.template_images, template, (screen.y - 380.0).clamp(150.0, 380.0));
+                    ui.add_space(10.0);
+                    let label = ui.label(RichText::new("Project name").weak()).id;
+                    let resp =
+                        ui.add(egui::TextEdit::singleline(name).hint_text("My thesis").desired_width(f32::INFINITY)).labelled_by(label);
+                    if *first {
+                        resp.request_focus();
+                        *first = false;
+                    }
+                    ui.add_space(8.0);
+                    let label = ui.label(RichText::new("Location").weak()).id;
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(location).desired_width(ui.available_width() - 90.0)).labelled_by(label);
+                        if ui.button("Browse…").clicked() {
+                            let start = PathBuf::from(location.trim());
+                            if let Some(dir) = rfd::FileDialog::new()
+                                .set_title("Choose parent folder")
+                                .set_directory(if start.is_dir() { start } else { project::default_workspace() })
+                                .pick_folder()
+                            {
+                                *location = dir.display().to_string();
                             }
-                        });
-                        if let Some(err) = error {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
                         }
-                        ui.add_space(14.0);
-                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                        theme::dialog_buttons(ui, |ui| {
-                            create = theme::primary_button(ui, true, "Create project").clicked() || enter;
-                            keep = !(ui.button("Cancel").clicked() || escape);
-                        });
                     });
+                    if let Some(err) = error {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
+                    }
+                    ui.add_space(14.0);
+                    let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                    theme::dialog_buttons(ui, |ui| {
+                        create = theme::primary_button(ui, true, "Create project").clicked() || enter;
+                        keep = !(ui.button("Cancel").clicked() || escape);
+                    });
+                });
                 if create {
                     let parent = PathBuf::from(location.trim());
                     match create_project(&parent, name, *template) {
@@ -1645,28 +1654,25 @@ impl App {
                 let mut keep = true;
                 let mut create = false;
                 theme::dialog(ctx, "New file").show(ctx, |ui| {
-                        theme::dialog_title(ui, "New file", 420.0);
-                        let label = ui.label(RichText::new("Name, with a folder if needed").weak()).id;
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(name)
-                                .hint_text("chapter1.tex")
-                                .desired_width(f32::INFINITY),
-                        ).labelled_by(label);
-                        if *first {
-                            resp.request_focus();
-                            *first = false;
-                        }
-                        if let Some(err) = error {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
-                        }
-                        ui.add_space(14.0);
-                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                        theme::dialog_buttons(ui, |ui| {
-                            create = theme::primary_button(ui, true, "Create file").clicked() || enter;
-                            keep = !(ui.button("Cancel").clicked() || escape);
-                        });
+                    theme::dialog_title(ui, "New file", 420.0);
+                    let label = ui.label(RichText::new("Name, with a folder if needed").weak()).id;
+                    let resp =
+                        ui.add(egui::TextEdit::singleline(name).hint_text("chapter1.tex").desired_width(f32::INFINITY)).labelled_by(label);
+                    if *first {
+                        resp.request_focus();
+                        *first = false;
+                    }
+                    if let Some(err) = error {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(err.as_str()).color(ui.visuals().error_fg_color));
+                    }
+                    ui.add_space(14.0);
+                    let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                    theme::dialog_buttons(ui, |ui| {
+                        create = theme::primary_button(ui, true, "Create file").clicked() || enter;
+                        keep = !(ui.button("Cancel").clicked() || escape);
                     });
+                });
                 if create {
                     let rel = name.trim().replace('\\', "/");
                     let valid = !rel.is_empty()
@@ -1684,11 +1690,7 @@ impl App {
                         if path.exists() {
                             *error = Some("A file with this name already exists.".into());
                         } else {
-                            let res = path
-                                .parent()
-                                .map(fs::create_dir_all)
-                                .transpose()
-                                .and_then(|_| fs::write(&path, b""));
+                            let res = path.parent().map(fs::create_dir_all).transpose().and_then(|_| fs::write(&path, b""));
                             match res {
                                 Ok(()) => {
                                     keep = false;
@@ -1716,26 +1718,26 @@ impl App {
         }
         let mut close = false;
         let response = theme::dialog(ctx, "About").show(ctx, |ui| {
-                theme::dialog_title(ui, "rustyteX", 380.0);
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("An offline LaTeX reader and editor for Windows and Fedora.");
-                ui.hyperlink_to("Project page", env!("CARGO_PKG_REPOSITORY"));
-                ui.add_space(8.0);
-                if ui.checkbox(&mut self.cfg.check_updates, "Check for updates at startup").changed() {
-                    save_config(&self.cfg);
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                if let Some(bin) = &self.texbin {
-                    ui.label(self.tex_version.get().map_or("Looking for the version…", String::as_str));
-                    ui.label(RichText::new(bin.display().to_string()).weak());
-                } else {
-                    ui.label("TeX is not installed.");
-                    ui.label(RichText::new(NO_TEX_HELP).weak());
-                }
-                ui.add_space(12.0);
-                theme::dialog_buttons(ui, |ui| close = ui.button("Close").clicked());
-            });
+            theme::dialog_title(ui, "rustyteX", 380.0);
+            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+            ui.label("An offline LaTeX reader and editor for Windows and Fedora.");
+            ui.hyperlink_to("Project page", env!("CARGO_PKG_REPOSITORY"));
+            ui.add_space(8.0);
+            if ui.checkbox(&mut self.cfg.check_updates, "Check for updates at startup").changed() {
+                save_config(&self.cfg);
+            }
+            ui.add_space(8.0);
+            ui.separator();
+            if let Some(bin) = &self.texbin {
+                ui.label(self.tex_version.get().map_or("Looking for the version…", String::as_str));
+                ui.label(RichText::new(bin.display().to_string()).weak());
+            } else {
+                ui.label("TeX is not installed.");
+                ui.label(RichText::new(NO_TEX_HELP).weak());
+            }
+            ui.add_space(12.0);
+            theme::dialog_buttons(ui, |ui| close = ui.button("Close").clicked());
+        });
         if close || response.should_close() {
             self.show_about = false;
         }
@@ -1879,8 +1881,7 @@ fn main() {
             // Lets Wayland desktops match the window to rustytex.desktop.
             .with_app_id("rustytex")
             .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../packaging/rustytex.png"))
-                    .expect("the bundled icon is a valid PNG"),
+                eframe::icon_data::from_png_bytes(include_bytes!("../packaging/rustytex.png")).expect("the bundled icon is a valid PNG"),
             )
             .with_inner_size([1380.0, 880.0])
             .with_min_inner_size([1000.0, 640.0]),
@@ -1964,7 +1965,8 @@ mod tests {
         // About 13 MB each.
         for page in 0..12 {
             let size = [1600, 2000];
-            pdf.textures.insert(page, (1200, ctx.load_texture("page", egui::ColorImage::filled(size, egui::Color32::WHITE), Default::default())));
+            pdf.textures
+                .insert(page, (1200, ctx.load_texture("page", egui::ColorImage::filled(size, egui::Color32::WHITE), Default::default())));
         }
         pdf.forget_pictures(5..=6);
         let bytes: usize = pdf.textures.values().map(|(_, t)| t.byte_size()).sum();

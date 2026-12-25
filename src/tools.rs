@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Order, Pos2, Rect, RichText,
-    Sense, Shape, Stroke,
+    self, pos2, vec2, Align, Align2, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Order, Pos2, Rect, RichText, Sense, Shape,
+    Stroke,
 };
 
 use super::*;
@@ -33,7 +33,9 @@ pub enum Tool {
     Link,
     /// A command with an argument that is then chosen from a list.
     Pick(&'static str),
-    Formula { display: bool },
+    Formula {
+        display: bool,
+    },
     Symbols,
     Image,
     Table,
@@ -41,14 +43,8 @@ pub enum Tool {
 
 /// Name, shortcut and icon of the tools, in groups.
 pub const TOOLS: [&[(&str, &str, &str, Tool)]; 5] = [
-    &[
-        ("Bold", "Ctrl+B", icon::BOLD, Tool::Style("textbf")),
-        ("Italic", "Ctrl+I", icon::ITALIC, Tool::Style("emph")),
-    ],
-    &[
-        ("Bulleted list", "", icon::LIST, Tool::List("itemize")),
-        ("Numbered list", "", icon::NUMBERS, Tool::List("enumerate")),
-    ],
+    &[("Bold", "Ctrl+B", icon::BOLD, Tool::Style("textbf")), ("Italic", "Ctrl+I", icon::ITALIC, Tool::Style("emph"))],
+    &[("Bulleted list", "", icon::LIST, Tool::List("itemize")), ("Numbered list", "", icon::NUMBERS, Tool::List("enumerate"))],
     &[
         ("Formula in text", "Ctrl+M", icon::RADICAL, Tool::Formula { display: false }),
         ("Formula on its own line", "Ctrl+Shift+M", icon::FUNCTION, Tool::Formula { display: true }),
@@ -315,7 +311,9 @@ impl App {
         let pixels: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
         let [width, height] = image.resolution().map(|n| n as u32);
         let mut png = std::io::Cursor::new(Vec::new());
-        if image::write_buffer_with_format(&mut png, &pixels, width, height, image::ExtendedColorType::Rgba8, image::ImageFormat::Png).is_err() {
+        if image::write_buffer_with_format(&mut png, &pixels, width, height, image::ExtendedColorType::Rgba8, image::ImageFormat::Png)
+            .is_err()
+        {
             self.toast("This picture is empty. Copy it again.", true);
             return;
         }
@@ -340,21 +338,26 @@ impl App {
                 None => images::add(&path, &folder.join("images")).map(|name| format!("images/{name}")),
             }
         };
-        self.work(ctx, text.to_owned(), move || files.into_iter().map(add).collect::<Vec<_>>(), |app, _, added| {
-            for picture in added {
-                match picture {
-                    Ok(name) => {
-                        app.insert_figure(&name);
-                        // The next figure goes after this one.
-                        app.selection = None;
-                    }
-                    Err(e) => {
-                        app.toast(e, true);
-                        return;
+        self.work(
+            ctx,
+            text.to_owned(),
+            move || files.into_iter().map(add).collect::<Vec<_>>(),
+            |app, _, added| {
+                for picture in added {
+                    match picture {
+                        Ok(name) => {
+                            app.insert_figure(&name);
+                            // The next figure goes after this one.
+                            app.selection = None;
+                        }
+                        Err(e) => {
+                            app.toast(e, true);
+                            return;
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     }
 
     fn insert_figure(&mut self, path: &str) {
@@ -532,7 +535,8 @@ impl App {
                             let text = RichText::new(*category).size(12.0).color(color);
                             let label = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click()));
                             let on = ui.ctx().animate_bool_responsive(label.id.with("on"), i == tools.category);
-                            let line = Rect::from_center_size(label.rect.center_bottom() + vec2(0.0, 3.0), vec2(label.rect.width() * on, 2.0));
+                            let line =
+                                Rect::from_center_size(label.rect.center_bottom() + vec2(0.0, 3.0), vec2(label.rect.width() * on, 2.0));
                             ui.painter().rect_filled(line, 1.0, ACCENT);
                             if label.clicked() {
                                 tools.category = i;
@@ -986,7 +990,8 @@ impl App {
             return;
         }
         let busy = self.packages.working.is_some() || self.compile_rx.is_some() || self.recompile;
-        let (false, true, Some(file), Some(texbin)) = (busy, self.packages.agreed, self.packages.missing.clone(), self.texbin.clone()) else {
+        let (false, true, Some(file), Some(texbin)) = (busy, self.packages.agreed, self.packages.missing.clone(), self.texbin.clone())
+        else {
             return;
         };
         if self.packages.tried.contains(&file) {

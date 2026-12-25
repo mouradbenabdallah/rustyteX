@@ -8,9 +8,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::SystemTime;
 
 use eframe::egui::text::{LayoutJob, LayoutSection, TextFormat};
-use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Stroke,
-};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Stroke};
 
 use crate::math::{self, Formula, Formulas, Shown};
 use crate::pdf;
@@ -53,14 +51,26 @@ enum Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drawing {
-    Formula { source: String, display: bool },
-    Table { source: String, caption: String },
-    Image { path: String, caption: String },
+    Formula {
+        source: String,
+        display: bool,
+    },
+    Table {
+        source: String,
+        caption: String,
+    },
+    Image {
+        path: String,
+        caption: String,
+    },
     /// The mark of a list item.
     Mark(String),
     /// A named part of the document, such as its settings.
     Label(String),
-    Title { title: String, author: String },
+    Title {
+        title: String,
+        author: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -220,7 +230,11 @@ impl<'a> Parser<'a> {
     /// The end of the line if nothing else is on it, so hidden commands do not leave empty lines.
     fn rest_of_line(&self, at: usize) -> usize {
         let line = self.text[at..].find('\n').map_or(self.text.len(), |i| at + i + 1);
-        if self.text[at..line].trim().is_empty() { line } else { at }
+        if self.text[at..line].trim().is_empty() {
+            line
+        } else {
+            at
+        }
     }
 
     fn run(&mut self, range: Range<usize>, style: Style) {
@@ -323,8 +337,9 @@ impl<'a> Parser<'a> {
             "footnote" => Some(Style { size: 85, look: Look::Quiet, ..Style::default() }),
             "caption" => Some(Style { look: Look::Quiet, ..style }),
             "url" => Some(Style { look: Look::Link, ..style }),
-            "ref" | "eqref" | "pageref" | "autoref" | "cref" | "Cref" | "cite" | "citep" | "citet" | "parencite"
-            | "textcite" => Some(Style { look: Look::Tag, ..Style::default() }),
+            "ref" | "eqref" | "pageref" | "autoref" | "cref" | "Cref" | "cite" | "citep" | "citet" | "parencite" | "textcite" => {
+                Some(Style { look: Look::Tag, ..Style::default() })
+            }
             _ => None,
         };
         if let (Some(style), Some(end)) = (changed, group) {
@@ -444,8 +459,11 @@ impl<'a> Parser<'a> {
             ("itemize" | "enumerate" | "description", _) => {
                 self.lists.push((environment == "enumerate").then_some(0));
             }
-            (name @ ("abstract" | "theorem" | "lemma" | "proof" | "definition" | "corollary" | "proposition" | "remark"
-            | "example" | "frame"), _) => {
+            (
+                name @ ("abstract" | "theorem" | "lemma" | "proof" | "definition" | "corollary" | "proposition" | "remark" | "example"
+                | "frame"),
+                _,
+            ) => {
                 let mut end = after;
                 if text[end..].starts_with('[') {
                     end = group_end(text, end).unwrap_or(end);
@@ -681,12 +699,8 @@ pub fn layout(
             job.sections.push(LayoutSection { leading_space, wrap_indent, byte_range, format });
         }
     };
-    let code = TextFormat {
-        font_id: FontId::monospace(base * 0.88),
-        color: p.command,
-        line_height: Some(line(base)),
-        ..Default::default()
-    };
+    let code =
+        TextFormat { font_id: FontId::monospace(base * 0.88), color: p.command, line_height: Some(line(base)), ..Default::default() };
     for piece in parse(text, reveal) {
         let Piece { range, kind, indent, starts_line } = piece;
         let lead = if starts_line { indent } else { 0.0 };
@@ -1025,9 +1039,26 @@ mod tests {
     #[test]
     fn survives_unfinished_and_strange_text() {
         for text in [
-            "\\", "\\textbf{", "\\section{a\n\nb", "$x", "\\begin{", "\\begin{itemize}", "\\item", "\\end{itemize}\\end{itemize}",
-            "\\item[", "{}}{", "é\\é~é%é", "\\begin{figure}\\includegraphics{", "\\href{a}{b", "\\textbf{$a}$", "\\begin{tabular}{l}",
-            "  \n\t\\item[é] x", "\\title{\\title", "\\maketitle", "\\begin{frame}{", "\\begin{document}\\begin{document}",
+            "\\",
+            "\\textbf{",
+            "\\section{a\n\nb",
+            "$x",
+            "\\begin{",
+            "\\begin{itemize}",
+            "\\item",
+            "\\end{itemize}\\end{itemize}",
+            "\\item[",
+            "{}}{",
+            "é\\é~é%é",
+            "\\begin{figure}\\includegraphics{",
+            "\\href{a}{b",
+            "\\textbf{$a}$",
+            "\\begin{tabular}{l}",
+            "  \n\t\\item[é] x",
+            "\\title{\\title",
+            "\\maketitle",
+            "\\begin{frame}{",
+            "\\begin{document}\\begin{document}",
         ] {
             seen(text, None);
             for caret in (0..=text.len()).filter(|c| text.is_char_boundary(*c)) {
