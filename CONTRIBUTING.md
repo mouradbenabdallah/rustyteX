@@ -13,7 +13,7 @@ For something bigger, please open an issue first, so that nobody works for nothi
 
 ## Build and test
 
-You need [Rust](https://rustup.rs) and on Fedora also `gcc`.
+You need [Rust](https://rustup.rs) and on Linux also `gcc`.
 
 ```
 cargo run --release              start the app

@@ -2,6 +2,7 @@
 
 ## Next version
 
+- Packages for Ubuntu, Debian and Arch with TeX included, and an archive for every other Linux
 - The app and the Windows installer also speak French. The app uses the language of the computer; to change it, choose *View > Language*
 - Your own templates: put a folder with a document into the templates folder, which opens with *New project > Add your own*
 - Fonts that come with TeX are found by their names, as in `\setmainfont{TeX Gyre Termes}`

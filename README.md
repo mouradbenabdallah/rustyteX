@@ -4,7 +4,7 @@
 
 # rustyteX
 
-**The fast LaTeX editor for Windows and Fedora.**<br>
+**The fast LaTeX editor for Windows and Linux.**<br>
 Write on the left and see the PDF on the right. It works offline, without an account, and it is free.
 
 [![Version](https://img.shields.io/github/v/release/mouradbenabdallah/rustyteX?label=version&color=c8501e)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
@@ -14,7 +14,9 @@ Write on the left and see the PDF on the right. It works offline, without an acc
 [![Stars](https://img.shields.io/github/stars/mouradbenabdallah/rustyteX?style=flat&color=8957e5)](https://github.com/mouradbenabdallah/rustyteX/stargazers)
 
 [![Download for Windows](https://img.shields.io/badge/Download_for-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Download for Ubuntu](https://img.shields.io/badge/Download_for-Ubuntu-e95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
 [![Download for Fedora](https://img.shields.io/badge/Download_for-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
+[![Download for Arch](https://img.shields.io/badge/Download_for-Arch-1793d1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/latest)
 [![Discord: bllobbby](https://img.shields.io/badge/Discord-bllobbby-5865f2?style=for-the-badge&logo=discord&logoColor=white)](#contact)
 
 <picture>
@@ -127,8 +129,8 @@ Look at the pictures of your project and add them with one click, or paste them 
   <source media="(prefers-color-scheme: dark)" srcset="docs/templates-dark.png">
   <img src="docs/templates-light.png" alt="The templates with small pictures of their first pages">
 </picture>
-<br><b>14 templates</b><br>
-Report, thesis, slides, lab report, homework, CV, letter and more.
+<br><b>14 templates, and your own</b><br>
+Report, thesis, slides, lab report, homework, CV, letter and more. A folder of yours can be one too.
 </td>
 <td valign="top">
 <picture>
@@ -153,6 +155,7 @@ Invite others and see where they write. <a href="#work-together">How it works</a
 - **GitHub sync:** commit, push and pull without leaving the app
 - **Find and replace** in a file or in the whole project
 - **Spell checking** in English and French
+- **In English and French:** the app speaks the language of the computer
 - **Outline, tabs and a command palette** for long documents
 - **Autosave** while you type, and safe saving that never leaves half a file
 - **Focus mode**, and full-screen presentation for slides
@@ -176,6 +179,27 @@ nothing else to install.
 
 To open files with a double-click, right-click a `.tex` file, choose *Open with*, and pick rustyteX.
 
+### Ubuntu, Debian and Linux Mint
+
+Download the `.deb` file, then:
+
+```
+sudo apt install ./rustytex_*_amd64.deb
+```
+
+TeX is included. If a document needs another LaTeX package, rustyteX tells you and adds it when you
+press *Install*. This works on Ubuntu 22.04, Debian 12, Linux Mint 21 and everything newer.
+
+### Arch
+
+Download the `.pkg.tar.zst` file, then:
+
+```
+sudo pacman -U rustytex-bin-*.pkg.tar.zst
+```
+
+TeX is included here too.
+
 ### Fedora
 
 Download the `.rpm` file, then:
@@ -186,6 +210,9 @@ sudo dnf install ./rustytex-*.x86_64.rpm
 
 This also installs a basic TeX Live. If a document needs another LaTeX package, rustyteX tells you
 and lets Fedora install it when you press *Install*.
+
+> [!TIP]
+> On any other Linux, unpack the `linux-x64-portable.tar.xz` and start `rustytex`.
 
 ## Use
 
@@ -277,7 +304,7 @@ uses the internet only for this:
 
 ## Build from source
 
-With [Rust](https://rustup.rs) installed (on Fedora also `gcc`):
+With [Rust](https://rustup.rs) installed (on Linux also `gcc`):
 
 ```
 git clone https://github.com/mouradbenabdallah/rustyteX

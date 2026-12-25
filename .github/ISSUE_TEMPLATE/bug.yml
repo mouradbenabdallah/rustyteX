@@ -35,7 +35,9 @@ body:
       options:
         - Windows 11
         - Windows 10
+        - Ubuntu, Debian or Linux Mint
         - Fedora
+        - Arch
         - Another Linux
     validations:
       required: true
