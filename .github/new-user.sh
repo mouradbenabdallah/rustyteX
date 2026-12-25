@@ -15,8 +15,10 @@ documents)
   rustytex --version
   # Libraries that the app only loads when it runs. The package has to name them itself.
   missing=0
+  # Read once: with pipefail, grep -q would end ldconfig early and count that as a failure.
+  libraries=$(/sbin/ldconfig -p)
   for name in $(grep -aoE 'lib[A-Za-z0-9_-]+\.so' "$app" | sort -u); do
-    /sbin/ldconfig -p | grep -qF "$name" || { echo "$name is not there"; missing=1; }
+    grep -qF "$name" <<< "$libraries" || { echo "$name is not there"; missing=1; }
   done
   [ $missing = 0 ]
   ./rustytex-* compile::
