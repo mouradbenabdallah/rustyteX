@@ -104,9 +104,15 @@ fn to_chars(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
 }
 
 /// Misspelled words in some lines, in characters.
-fn misspelled(speller: &mut Speller, colored: &mut Cache, text: &str, latex: bool, lines: &Range<usize>) -> Vec<Range<usize>> {
+fn misspelled(
+    speller: &mut Speller,
+    colored: &mut Cache,
+    text: &str,
+    syntax: highlight::Syntax,
+    lines: &Range<usize>,
+) -> Vec<Range<usize>> {
     let part = highlight::lines(text, lines);
-    let words = speller.check(text, colored.prose(text, latex, &part));
+    let words = speller.check(text, colored.prose_syntax(text, syntax, &part));
     let words: Vec<Range<usize>> = words.iter().map(|r| r.start - part.start..r.end - part.start).collect();
     let before = text[..part.start].chars().count();
     to_chars(&text[part], &words).into_iter().map(|r| before + r.start..before + r.end).collect()
@@ -885,7 +891,14 @@ impl App {
         self.continue_list(ui, id);
         let lower = name.to_ascii_lowercase();
         let latex = [".tex", ".sty", ".cls", ".bib", ".ltx", ".def"].iter().any(|e| lower.ends_with(e));
-        let spelled = [".tex", ".ltx", ".txt", ".md"].iter().any(|e| lower.ends_with(e));
+        let syntax = if latex {
+            highlight::Syntax::Latex
+        } else if lower.ends_with(".typ") {
+            highlight::Syntax::Typst
+        } else {
+            highlight::Syntax::Plain
+        };
+        let spelled = [".tex", ".ltx", ".txt", ".md", ".typ"].iter().any(|e| lower.ends_with(e));
         let visual = self.cfg.visual && is_tex(name);
         if visual {
             // Wait until the mouse is released, so the text does not move away under the pointer.
@@ -939,7 +952,7 @@ impl App {
                     let job = tools.visual_layout(ui.ctx(), text.as_str(), &setting, darkness);
                     return ui.fonts_mut(|fonts| fonts.layout_job(job));
                 }
-                let job = tools.colored.layout(text.as_str(), latex, font.clone(), p, width);
+                let job = tools.colored.layout_syntax(text.as_str(), syntax, font.clone(), p, width);
                 ui.fonts_mut(|fonts| fonts.layout_job(job))
             };
             let output = ui
@@ -1034,7 +1047,7 @@ impl App {
             if !checked && !typed {
                 let text = &project.buffer;
                 self.misspelled =
-                    if spelled { misspelled(&mut self.speller, &mut self.tools.colored, text, latex, &lines) } else { Vec::new() };
+                    if spelled { misspelled(&mut self.speller, &mut self.tools.colored, text, syntax, &lines) } else { Vec::new() };
                 self.spelled_for = Some((self.revision, lines.clone()));
             }
             if !visual && !self.tools.colored.show(lines) {

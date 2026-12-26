@@ -1,6 +1,7 @@
 // The open project: its files, tabs, text and outline.
 
 use super::*;
+use crate::project::is_typst;
 
 pub struct ProjectState {
     pub root: PathBuf,
@@ -56,9 +57,19 @@ impl ProjectState {
     /// The document that the open file belongs to, relative to the project folder.
     pub fn document(&self) -> Option<String> {
         let sources = || self.items.iter().filter(|i| !i.is_dir && is_tex(&i.rel)).map(|i| &i.rel);
+        let typst_sources = || self.items.iter().filter(|i| !i.is_dir && is_typst(&i.rel)).map(|i| &i.rel);
+        if self.active.as_deref().is_some_and(is_typst) {
+            return typst_sources().find(|name| *name == "main.typ").or(self.active.as_ref()).cloned();
+        }
         // Without a complete document, there may be a file that will become one.
         let part = || {
-            sources().find(|name| *name == "main.tex").or(self.active.as_ref().filter(|a| is_tex(a))).or_else(|| sources().next()).cloned()
+            sources()
+                .find(|name| *name == "main.tex")
+                .or(self.active.as_ref().filter(|a| is_tex(a)))
+                .or_else(|| sources().next())
+                .or_else(|| typst_sources().find(|name| *name == "main.typ"))
+                .or_else(|| typst_sources().next())
+                .cloned()
         };
         latex::document_of(&self.index, self.active.as_deref(), self.last.as_deref()).or_else(part)
     }
@@ -73,6 +84,10 @@ impl ProjectState {
     }
 
     pub fn update_outline(&mut self) {
+        if let Some(active) = self.active.as_ref().filter(|a| is_typst(a)) {
+            self.outline = typst_outline(&self.buffer, active);
+            return;
+        }
         let document = self.document();
         self.outline = document.as_deref().map(|d| latex::outline(&self.index, d)).unwrap_or_default();
         // A file that the document does not include has its own outline.
@@ -87,4 +102,32 @@ impl ProjectState {
     pub fn name(&self) -> String {
         self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string())
     }
+}
+
+fn typst_outline(text: &str, file: &str) -> Vec<Heading> {
+    let mut out = Vec::new();
+    let mut in_block_comment = false;
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if in_block_comment {
+            if line.contains("*/") {
+                in_block_comment = false;
+            }
+            continue;
+        }
+        if line.starts_with("/*") {
+            if !line.contains("*/") {
+                in_block_comment = true;
+            }
+            continue;
+        }
+        let eqs = line.bytes().take_while(|&b| b == b'=').count();
+        if eqs > 0 && line.as_bytes().get(eqs) == Some(&b' ') {
+            let title = line[eqs + 1..].trim();
+            if !title.is_empty() {
+                out.push(Heading { level: eqs.min(4) as u8, title: title.to_owned(), file: file.to_owned(), line: idx + 1 });
+            }
+        }
+    }
+    out
 }

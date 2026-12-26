@@ -34,6 +34,7 @@
             <key>CFBundleTypeExtensions</key>
             <array>
                 <string>tex</string>
+                <string>typ</string>
                 <string>bib</string>
             </array>
             <key>CFBundleTypeName</key>

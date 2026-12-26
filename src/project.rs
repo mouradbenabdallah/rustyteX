@@ -353,17 +353,21 @@ pub fn is_picture(name: &str) -> bool {
 
 pub fn is_text(name: &str) -> bool {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "tex" | "bib" | "sty" | "cls" | "def" | "cfg" | "clo" | "fd" | "ldf" | "bst" | "txt" | "md")
+    matches!(ext.as_str(), "tex" | "typ" | "bib" | "sty" | "cls" | "def" | "cfg" | "clo" | "fd" | "ldf" | "bst" | "txt" | "md")
 }
 
 /// Files in which the app looks for headings, labels, sources and commands.
 pub fn is_source(name: &str) -> bool {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "tex" | "bib" | "sty" | "cls" | "def")
+    matches!(ext.as_str(), "tex" | "typ" | "bib" | "sty" | "cls" | "def")
 }
 
 pub fn is_tex(name: &str) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tex"))
+}
+
+pub fn is_typst(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("typ"))
 }
 
 /// Larger files are not looked at.

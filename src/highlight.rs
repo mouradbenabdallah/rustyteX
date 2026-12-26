@@ -11,6 +11,14 @@ use crate::latex::{literal, Literal};
 use crate::math::ENVIRONMENTS;
 use crate::theme::Palette;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Syntax {
+    #[default]
+    Plain,
+    Latex,
+    Typst,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Text,
@@ -175,6 +183,106 @@ fn runs(text: &str) -> Vec<(usize, Kind)> {
     out
 }
 
+/// Lightweight Typst syntax coloring; lengths always sum to `text.len()`.
+fn runs_typst(text: &str) -> Vec<(usize, Kind)> {
+    let b = text.as_bytes();
+    let mut out: Vec<(usize, Kind)> = Vec::new();
+    let mut i = 0;
+    let push = |out: &mut Vec<(usize, Kind)>, len: usize, kind: Kind| {
+        if len == 0 {
+            return;
+        }
+        if let Some((last_len, _)) = out.last_mut().filter(|(_, k)| *k == kind) {
+            *last_len += len;
+        } else {
+            out.push((len, kind));
+        }
+    };
+    while i < b.len() {
+        // Line comment: // ...
+        if b[i..].starts_with(b"//") {
+            let end = b[i..].iter().position(|&c| c == b'\n').map_or(b.len(), |n| i + n);
+            push(&mut out, end - i, Kind::Comment);
+            i = end;
+            continue;
+        }
+        // Block comment: /* ... */
+        if b[i..].starts_with(b"/*") {
+            let mut end = i + 2;
+            while end + 1 < b.len() && &b[end..end + 2] != b"*/" {
+                end += 1;
+            }
+            end = (end + 2).min(b.len());
+            push(&mut out, end - i, Kind::Comment);
+            i = end;
+            continue;
+        }
+        // Headings at start of line: = Heading
+        let at_line_start = i == 0 || b[i - 1] == b'\n';
+        if at_line_start && b[i] == b'=' {
+            let eqs = b[i..].iter().take_while(|&&c| c == b'=').count();
+            if b.get(i + eqs) == Some(&b' ') {
+                let end = b[i..].iter().position(|&c| c == b'\n').map_or(b.len(), |n| i + n);
+                push(&mut out, eqs, Kind::Command);
+                push(&mut out, end - (i + eqs), Kind::Argument);
+                i = end;
+                continue;
+            }
+        }
+        // Escaped character: \x
+        if b[i] == b'\\' && i + 1 < b.len() {
+            let ch_len = text[i + 1..].chars().next().map_or(1, char::len_utf8);
+            push(&mut out, 1 + ch_len, Kind::Command);
+            i += 1 + ch_len;
+            continue;
+        }
+        // Math: $...$
+        if b[i] == b'$' {
+            let mut end = i + 1;
+            while end < b.len() {
+                if b[end] == b'\\' && end + 1 < b.len() {
+                    end += 2;
+                } else if b[end] == b'$' {
+                    end += 1;
+                    break;
+                } else {
+                    end += 1;
+                }
+            }
+            push(&mut out, end - i, Kind::Math);
+            i = end;
+            continue;
+        }
+        // Raw code: `...`
+        if b[i] == b'`' {
+            let mut end = i + 1;
+            while end < b.len() && b[end] != b'`' {
+                end += 1;
+            }
+            end = (end + 1).min(b.len());
+            push(&mut out, end - i, Kind::Setting);
+            i = end;
+            continue;
+        }
+        // Code expression / keyword: #ident
+        if b[i] == b'#' {
+            let end = i + 1 + b[i + 1..].iter().take_while(|&&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-').count();
+            push(&mut out, end - i, Kind::Command);
+            i = end;
+            continue;
+        }
+        if matches!(b[i], b'{' | b'}' | b'[' | b']' | b'(' | b')') {
+            push(&mut out, 1, Kind::Brace);
+            i += 1;
+            continue;
+        }
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        push(&mut out, ch_len, Kind::Text);
+        i += ch_len;
+    }
+    out
+}
+
 /// Byte ranges of normal text, without commands, math and comments.
 #[cfg(test)]
 pub fn prose(text: &str) -> Vec<Range<usize>> {
@@ -191,7 +299,7 @@ const AROUND: usize = 250;
 #[derive(Default)]
 pub struct Cache {
     text: String,
-    latex: bool,
+    syntax: Syntax,
     runs: Vec<(usize, Kind)>,
     key: Option<(FontId, [Color32; 6], f32)>,
     /// The visible lines of the last frame, and those with colors.
@@ -201,9 +309,14 @@ pub struct Cache {
 }
 
 impl Cache {
+    #[cfg(test)]
     pub fn layout(&mut self, text: &str, latex: bool, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
+        self.layout_syntax(text, if latex { Syntax::Latex } else { Syntax::Plain }, font, p, wrap_width)
+    }
+
+    pub fn layout_syntax(&mut self, text: &str, syntax: Syntax, font: FontId, p: &Palette, wrap_width: f32) -> LayoutJob {
         let key = Some((font.clone(), [p.text, p.command, p.argument, p.math, p.comment, p.muted], wrap_width));
-        if self.read(text, latex) {
+        if self.read(text, syntax) {
             self.key = None;
         }
         // Colored again before the end of the colored lines comes into view.
@@ -226,8 +339,13 @@ impl Cache {
     }
 
     /// Normal text in a part of the text, without commands, math and comments.
+    #[cfg(test)]
     pub fn prose(&mut self, text: &str, latex: bool, part: &Range<usize>) -> Vec<Range<usize>> {
-        self.read(text, latex);
+        self.prose_syntax(text, if latex { Syntax::Latex } else { Syntax::Plain }, part)
+    }
+
+    pub fn prose_syntax(&mut self, text: &str, syntax: Syntax, part: &Range<usize>) -> Vec<Range<usize>> {
+        self.read(text, syntax);
         let mut start = 0;
         let mut out = Vec::new();
         for (len, kind) in &self.runs {
@@ -241,13 +359,17 @@ impl Cache {
     }
 
     /// Reads the text again if it changed.
-    fn read(&mut self, text: &str, latex: bool) -> bool {
-        let changed = self.text != text || self.latex != latex || self.runs.is_empty();
+    fn read(&mut self, text: &str, syntax: Syntax) -> bool {
+        let changed = self.text != text || self.syntax != syntax || self.runs.is_empty();
         if changed {
-            self.runs = if latex { runs(text) } else { vec![(text.len(), Kind::Text)] };
+            self.runs = match syntax {
+                Syntax::Latex => runs(text),
+                Syntax::Typst => runs_typst(text),
+                Syntax::Plain => vec![(text.len(), Kind::Text)],
+            };
             self.text.clear();
             self.text.push_str(text);
-            self.latex = latex;
+            self.syntax = syntax;
         }
         changed
     }

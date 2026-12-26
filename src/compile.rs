@@ -5,6 +5,7 @@ mod folder;
 #[cfg(test)]
 mod tests;
 mod tex;
+pub mod typst;
 
 pub use bibliography::*;
 pub use folder::*;
@@ -154,6 +155,9 @@ pub fn compile_project(project: &Path, root: &Path, texbin: &Path) -> CompileRes
 /// Compiles the project in `project` with `root` as the main file. Output goes to `folder`
 /// so the user's project folder stays clean.
 pub fn compile_in(folder: &mut BuildFolder, project: &Path, root: &Path, texbin: &Path, stop: &Stop) -> CompileResult {
+    if crate::project::is_typst(&root.to_string_lossy()) {
+        return typst::compile_typst(folder, project, root, stop);
+    }
     let started = Instant::now();
     let document = Some((project.to_owned(), root.to_owned()));
     folder.open(project, root);

@@ -1,6 +1,7 @@
 // Starts compilations in the background, and shows what comes back.
 
 use super::*;
+use crate::project::is_typst;
 
 /// How to get TeX.
 pub fn no_tex_help() -> &'static str {
@@ -72,9 +73,9 @@ impl App {
             project.refresh();
             document = project.document();
         }
-        let part = |name: &String| latex::documents(&project.index).is_empty() && project.index.contains_key(name);
+        let part = |name: &String| !is_typst(name) && latex::documents(&project.index).is_empty() && project.index.contains_key(name);
         let problem = match &document {
-            None => Some(t!("No .tex file found in this project. Create main.tex first.").into()),
+            None => Some(t!("No .tex or .typ file found in this project. Create main.tex or main.typ first.").into()),
             Some(name) if part(name) => {
                 let text = if project.active.as_ref() == Some(name) {
                     project.buffer.clone()
@@ -95,22 +96,28 @@ impl App {
             return;
         };
         // TeX works in the folder of the document, because the names in it start there.
+        let typst = is_typst(&document);
         let root_file = project.root.join(&document);
-        let folder_name = latex::folder_of(&document).to_owned();
+        let folder_name = if typst { String::new() } else { latex::folder_of(&document).to_owned() };
         let project_root = project.root.join(&folder_name);
-        // TeX may have been installed since the app started.
-        if self.texbin.is_none() {
-            self.texbin = find_texbin();
-            self.tex_version = ask_tex_version(self.texbin.clone());
-        }
-        let Some(texbin) = self.texbin.clone() else {
-            let msg = t!("No TeX engine found. {help}", help = no_tex_help());
-            self.errors = vec![msg.clone().into()];
-            self.log = msg;
-            self.show_log = true;
-            self.bottom_tab = BottomTab::Problems;
-            self.compile_msg = t!("No TeX engine").into();
-            return;
+        let texbin = if typst {
+            PathBuf::new()
+        } else {
+            // TeX may have been installed since the app started.
+            if self.texbin.is_none() {
+                self.texbin = find_texbin();
+                self.tex_version = ask_tex_version(self.texbin.clone());
+            }
+            let Some(texbin) = self.texbin.clone() else {
+                let msg = t!("No TeX engine found. {help}", help = no_tex_help());
+                self.errors = vec![msg.clone().into()];
+                self.log = msg;
+                self.show_log = true;
+                self.bottom_tab = BottomTab::Problems;
+                self.compile_msg = t!("No TeX engine").into();
+                return;
+            };
+            texbin
         };
 
         // Keep the old problems while compiling in the background, so nothing flickers.
@@ -144,33 +151,43 @@ impl App {
                 let _ = news.send(News::Pages(document, sync, took));
                 ctx3.request_repaint();
             };
-            if let Some((document, sync)) = folder.open(&project_root, &root_file) {
-                show(document, Some(sync), None);
+            if !typst {
+                if let Some((document, sync)) = folder.open(&project_root, &root_file) {
+                    show(document, Some(sync), None);
+                }
             }
-            let files = chapters::files(&project_root);
+            let files = if typst { HashMap::new() } else { chapters::files(&project_root) };
             // The chapter that changed appears first. All pages are made at the same time.
             let chapter = show.clone();
-            folder.begin_draft(&project_root, &root_file, &files, &texbin, &stop, move |document, sync| {
-                chapter(document, Some(sync), Some(began.elapsed()));
-            });
-            folder.early = Some(Box::new(move |pdf, sync| {
-                if let Ok(document) = Document::open(pdf) {
-                    show(document, sync, None);
-                }
-            }));
+            if !typst {
+                folder.begin_draft(&project_root, &root_file, &files, &texbin, &stop, move |document, sync| {
+                    chapter(document, Some(sync), Some(began.elapsed()));
+                });
+                folder.early = Some(Box::new(move |pdf, sync| {
+                    if let Ok(document) = Document::open(pdf) {
+                        show(document, sync, None);
+                    }
+                }));
+            }
             let mut result = compile_in(&mut folder, &project_root, &root_file, &texbin, &stop);
             let ok = result.ok;
             let main = root_file.strip_prefix(&project_root).unwrap_or(&root_file).to_string_lossy().replace('\\', "/");
-            let found = help::problems(&result.log, &project_root, &main).into_iter().map(|p| p.placed_in(&folder_name)).collect();
+            let found = if typst {
+                compile::typst::problems(&result.log)
+            } else {
+                help::problems(&result.log, &project_root, &main).into_iter().map(|p| p.placed_in(&folder_name)).collect()
+            };
             let document = result.pdf.take().map(Document::open);
-            if let (true, Some(Ok(document))) = (ok, &document) {
-                folder.remember(document.clone(), result.sync.as_ref(), files, result.elapsed_ms);
+            if !typst {
+                if let (true, Some(Ok(document))) = (ok, &document) {
+                    folder.remember(document.clone(), result.sync.as_ref(), files, result.elapsed_ms);
+                }
             }
             // What people wait for, from the start.
             result.elapsed_ms = began.elapsed().as_millis();
             let _ = tx.send(News::Done(Box::new((result, found, document))));
             ctx2.request_repaint();
-            if ok {
+            if ok && !typst {
                 folder.prepare(&project_root, &root_file, &texbin, &stop);
             }
         });
