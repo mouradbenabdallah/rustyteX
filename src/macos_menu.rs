@@ -23,6 +23,17 @@ pub enum MenuEvent {
     Language(String),
     FontSize(f32),
     SwitchTheme,
+    Edit(EditAction),
+}
+
+#[derive(Clone, Copy)]
+pub enum EditAction {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 #[derive(Clone, PartialEq)]
@@ -113,7 +124,7 @@ pub fn sync(ctx: &egui::Context, state: &MenuState) {
             mtm.alloc(),
             &NSString::from_str("Hide rustyteX"),
             Some(sel!(hide:)),
-            &NSString::from_str("h"),
+            &NSString::from_str(""),
         )
     };
     app_menu.addItem(&hide_item);
@@ -172,25 +183,17 @@ pub fn sync(ctx: &egui::Context, state: &MenuState) {
     file_menu.addItem(&action_item(mtm, &target, &mut actions, t!("Close project"), "", MenuEvent::Action(TopAction::CloseProject), open));
     add_submenu(mtm, &main_menu, t!("File"), &file_menu);
 
-    // Edit menu
+    // Edit menu (no keyEquivalent so AppKit does not intercept egui's ⌘C/⌘V/⌘X/⌘A/⌘Z)
     let edit_menu = NSMenu::new(mtm);
-    for (title, key, sel_name) in [
-        ("Undo", "z", sel!(undo:)),
-        ("Redo", "Z", sel!(redo:)),
-        ("Cut", "x", sel!(cut:)),
-        ("Copy", "c", sel!(copy:)),
-        ("Paste", "v", sel!(paste:)),
-        ("Select All", "a", sel!(selectAll:)),
+    for (title, ev) in [
+        ("Undo", EditAction::Undo),
+        ("Redo", EditAction::Redo),
+        ("Cut", EditAction::Cut),
+        ("Copy", EditAction::Copy),
+        ("Paste", EditAction::Paste),
+        ("Select All", EditAction::SelectAll),
     ] {
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                mtm.alloc(),
-                &NSString::from_str(title),
-                Some(sel_name),
-                &NSString::from_str(key),
-            )
-        };
-        edit_menu.addItem(&item);
+        edit_menu.addItem(&action_item(mtm, &target, &mut actions, title, "", MenuEvent::Edit(ev), true));
     }
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     for (label, key, run) in [
@@ -348,7 +351,9 @@ fn action_item(
 ) -> Retained<NSMenuItem> {
     let tag = actions.len() as isize;
     actions.push(event);
-    let (key, flags) = parse_shortcut(shortcut);
+    // Only bind ⌘Q in NSMenu; all other shortcuts are handled by egui so AppKit never steals them.
+    let (key, flags) =
+        if shortcut == "Ctrl+Q" { ("q".to_owned(), NSEventModifierFlags::Command) } else { (String::new(), NSEventModifierFlags::empty()) };
     let item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc(),
@@ -367,21 +372,4 @@ fn action_item(
         item.setTarget(Some(obj));
     }
     item
-}
-
-fn parse_shortcut(shortcut: &str) -> (String, NSEventModifierFlags) {
-    if shortcut.is_empty() {
-        return (String::new(), NSEventModifierFlags::empty());
-    }
-    let mut flags = NSEventModifierFlags::empty();
-    let mut key = String::new();
-    for part in shortcut.split('+') {
-        match part {
-            "Ctrl" => flags |= NSEventModifierFlags::Command,
-            "Shift" => flags |= NSEventModifierFlags::Shift,
-            "Alt" => flags |= NSEventModifierFlags::Option,
-            other => key = other.to_ascii_lowercase(),
-        }
-    }
-    (key, flags)
 }

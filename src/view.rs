@@ -348,6 +348,39 @@ impl App {
                     }
                     crate::macos_menu::MenuEvent::FontSize(delta) => self.change_font_size(delta),
                     crate::macos_menu::MenuEvent::SwitchTheme => self.switch_theme(),
+                    crate::macos_menu::MenuEvent::Edit(ev) => {
+                        let event = match ev {
+                            crate::macos_menu::EditAction::Cut => Some(egui::Event::Cut),
+                            crate::macos_menu::EditAction::Copy => Some(egui::Event::Copy),
+                            crate::macos_menu::EditAction::Paste => None,
+                            crate::macos_menu::EditAction::Undo => Some(egui::Event::Key {
+                                key: egui::Key::Z,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::COMMAND,
+                            }),
+                            crate::macos_menu::EditAction::Redo => Some(egui::Event::Key {
+                                key: egui::Key::Z,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                            }),
+                            crate::macos_menu::EditAction::SelectAll => Some(egui::Event::Key {
+                                key: egui::Key::A,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::COMMAND,
+                            }),
+                        };
+                        if let Some(event) = event {
+                            ctx.input_mut(|i| i.events.push(event));
+                        } else {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
+                    }
                 }
             }
         }
