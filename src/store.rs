@@ -158,9 +158,15 @@ pub fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String>
 
 /// Opens a folder in the file manager of the computer.
 pub fn show_folder(folder: &Path) -> Result<(), String> {
-    let program = match std::env::var_os("SystemRoot") {
-        Some(root) if cfg!(windows) => PathBuf::from(root).join("explorer.exe"),
-        _ => PathBuf::from("xdg-open"),
+    let program = if cfg!(windows) {
+        match std::env::var_os("SystemRoot") {
+            Some(root) => PathBuf::from(root).join("explorer.exe"),
+            None => PathBuf::from("explorer.exe"),
+        }
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("open")
+    } else {
+        PathBuf::from("xdg-open")
     };
     let started = crate::compile::quiet_command(&program).arg(folder).spawn();
     let mut child =

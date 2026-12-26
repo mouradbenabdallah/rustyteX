@@ -43,6 +43,15 @@ fn program() -> PathBuf {
     let places = [("ProgramFiles", "Git/cmd/git.exe"), ("LOCALAPPDATA", "Programs/Git/cmd/git.exe")];
     let in_path = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|p| p.join(format!("git{}", std::env::consts::EXE_SUFFIX)).is_file()));
+    if !in_path && cfg!(target_os = "macos") {
+        if let Some(found) = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/run/current-system/sw/bin/git", "/usr/bin/git"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        {
+            return found;
+        }
+    }
     let known = places.iter().filter_map(|(var, sub)| Some(PathBuf::from(std::env::var_os(var)?).join(sub)));
     known.filter(|_| cfg!(windows) && !in_path).find(|p| p.is_file()).unwrap_or_else(|| "git".into())
 }
