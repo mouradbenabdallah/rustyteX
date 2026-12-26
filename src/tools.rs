@@ -16,7 +16,7 @@ use crate::project::is_picture;
 use crate::symbols::{self, Symbol};
 use crate::table::{self, Table};
 use crate::theme::{icon, icon_button, icon_font, primary_button, symbol_font, Palette, ACCENT};
-use crate::view::menu_item;
+use crate::view::{menu_item, shortcut_label};
 
 const TOOLBAR_HEIGHT: f32 = 36.0;
 const BUTTON: f32 = 26.0;
@@ -450,7 +450,7 @@ impl App {
                     ui.add_space(4.0);
                     for (name, shortcut, glyph, tool) in group {
                         let name = lang::text(name);
-                        let label = if shortcut.is_empty() { name.to_owned() } else { format!("{name} ({shortcut})") };
+                        let label = if shortcut.is_empty() { name.to_owned() } else { format!("{name} ({})", shortcut_label(shortcut)) };
                         let response = icon_button(ui, glyph, &label, true);
                         if *tool == Tool::Symbols {
                             let on = ui.ctx().animate_bool_responsive(response.id.with("on"), self.tools.symbols_open);
@@ -960,7 +960,7 @@ impl Packages {
                 });
             });
             let note = match installer {
-                Some(crate::packages::Installer::Tlmgr(_)) => {
+                Some(crate::packages::Installer::Tlmgr(_) | crate::packages::Installer::Mpm(_)) => {
                     t!("It is not installed yet. rustyteX can download it from the LaTeX package archive, with anything else this document needs.")
                 }
                 Some(crate::packages::Installer::Dnf) => {

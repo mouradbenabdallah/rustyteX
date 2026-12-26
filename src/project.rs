@@ -51,7 +51,7 @@ impl Default for Config {
         Self {
             last_project: None,
             recent: Vec::new(),
-            dark: true,
+            dark: system_dark_mode(),
             font_size: 14.0,
             check_updates: true,
             live_preview: true,
@@ -61,6 +61,17 @@ impl Default for Config {
             spelling: Language::Auto,
             language: String::new(),
         }
+    }
+}
+
+fn system_dark_mode() -> bool {
+    if cfg!(target_os = "macos") {
+        crate::compile::quiet_command(Path::new("defaults"))
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("Dark"))
+    } else {
+        true
     }
 }
 
@@ -76,6 +87,14 @@ const LANGUAGE: &str = "language=";
 pub fn config_path() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("rustyteX").join("config.txt"))
+    } else if cfg!(target_os = "macos") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let xdg = home.join(".config/rustytex/config.txt");
+        if xdg.is_file() {
+            Some(xdg)
+        } else {
+            Some(home.join("Library/Application Support/rustyteX/config.txt"))
+        }
     } else {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)

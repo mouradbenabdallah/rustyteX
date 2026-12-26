@@ -131,6 +131,14 @@ pub fn tex_path(texbin: &Path) -> std::ffi::OsString {
 pub fn personal_tree() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+    } else if cfg!(target_os = "macos") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let xdg = home.join(".local/share");
+        if xdg.join("rustyteX").is_dir() {
+            xdg
+        } else {
+            home.join("Library/Application Support")
+        }
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)

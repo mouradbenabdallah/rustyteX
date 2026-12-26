@@ -138,6 +138,10 @@ impl App {
                 }
                 let buttons = ui.max_rect().right().min(ui.cursor().right());
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if cfg!(target_os = "macos") {
+                        // Leave room for the macOS window traffic lights in the unified titlebar.
+                        ui.add_space(70.0);
+                    }
                     let mut menus = ui.cursor().left();
                     if !cfg!(target_os = "macos") {
                         egui::MenuBar::new().ui(ui, |ui| {

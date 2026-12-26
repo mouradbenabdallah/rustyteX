@@ -379,9 +379,37 @@ jobs:
           dnf install -y ImageMagick mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-xauth
           bash tests/loud.sh su amina -c 'cd ~/tests && ./new-user.sh window'
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --release --locked
+      - name: Build .app and .dmg
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          app="rustyteX.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+          cp target/release/rustytex "$app/Contents/MacOS/rustytex"
+          sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          mkdir -p rustytex.iconset
+          for size in 16 32 128 256; do
+            sips -z $size $size packaging/rustytex.png --out "rustytex.iconset/icon_${size}x${size}.png" > /dev/null
+          done
+          cp packaging/rustytex.png "rustytex.iconset/icon_128x128@2x.png"
+          iconutil -c icns rustytex.iconset -o "$app/Contents/Resources/rustytex.icns"
+          hdiutil create -volname "rustyteX" -srcfolder "$app" -ov -format UDZO "dist/rustyteX-$version-macos.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-macos
+          path: dist/*
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, windows-new-user, linux-new-user, fedora-new-user]
+    needs: [check, windows-new-user, linux-new-user, fedora-new-user, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

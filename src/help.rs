@@ -1144,8 +1144,36 @@ fn bibliography_keys(text: &str) -> Vec<String> {
     entries.filter_map(|l| Some(l.split_once('{')?.1.split(',').next()?.trim().to_owned())).filter(|k| !k.is_empty()).collect()
 }
 
+/// Strips macOS fontconfig locale noise and unwraps TeX's 79-column log lines.
+fn normalize_log(log: &str) -> String {
+    let cleaned = log.replace("Fontconfig warning: ignoring UTF-8: not a valid region tag", "");
+    let raw_lines: Vec<&str> = cleaned.lines().collect();
+    let mut out = String::with_capacity(cleaned.len());
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let mut line = raw_lines[i].to_owned();
+        let mut last_len = line.len();
+        while last_len == 79 && i + 1 < raw_lines.len() {
+            let next = raw_lines[i + 1];
+            let starts_new =
+                next.is_empty() || next.starts_with(['!', '(', ')', '*', ' ', '\t']) || next.starts_with("l.") || next.starts_with("---");
+            if starts_new {
+                break;
+            }
+            last_len = next.len();
+            line.push_str(next);
+            i += 1;
+        }
+        out.push_str(&line);
+        out.push('\n');
+        i += 1;
+    }
+    out
+}
+
 /// Everything in the log that the user should know. `main` is the document inside `root`.
 pub fn problems(log: &str, root: &Path, main: &str) -> Vec<Problem> {
+    let log = &normalize_log(log);
     let files = list_tree(root).into_iter().filter(|i| !i.is_dir).map(|i| i.rel).collect();
     let project = Project { root, main, files, texts: RefCell::default() };
     let lines: Vec<&str> = log.lines().collect();

@@ -81,6 +81,8 @@ pub fn title(file: &str) -> &str {
 pub enum Installer {
     /// The package manager of TeX Live and TinyTeX.
     Tlmgr(PathBuf),
+    /// The package manager of MiKTeX.
+    Mpm(PathBuf),
     /// Fedora's package manager, which also manages Fedora's TeX Live.
     Dnf,
 }
@@ -93,6 +95,16 @@ pub fn installer(texbin: &Path) -> Option<Installer> {
     let system = ["/usr/bin", "/usr/sbin", "/bin"].iter().any(|dir| folder == Path::new(dir));
     if !system && tlmgr.is_file() {
         return Some(Installer::Tlmgr(tlmgr));
+    }
+    let mpm = texbin.join(if cfg!(windows) { "mpm.exe" } else { "mpm" });
+    if mpm.is_file() {
+        return Some(Installer::Mpm(mpm));
+    }
+    if cfg!(target_os = "macos") && fs::canonicalize(texbin.join("xelatex")).is_ok_and(|p| p.to_string_lossy().contains("MiKTeX")) {
+        let app_mpm = Path::new("/Applications/MiKTeX Console.app/Contents/bin/mpm");
+        if app_mpm.is_file() {
+            return Some(Installer::Mpm(app_mpm.to_path_buf()));
+        }
     }
     has_dnf().then_some(Installer::Dnf)
 }
@@ -233,8 +245,12 @@ fn outdated(output: &str) -> Option<&str> {
     (year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())).then_some(year)
 }
 
-/// How Fedora, Ubuntu and Arch install programs.
+/// How Fedora, Ubuntu, Arch and macOS Homebrew install programs.
 fn system() -> Option<&'static [&'static str]> {
+    if cfg!(target_os = "macos") {
+        const BREW: [&[&str]; 2] = [&["/opt/homebrew/bin/brew", "install"], &["/usr/local/bin/brew", "install"]];
+        return BREW.into_iter().find(|command| Path::new(command[0]).exists());
+    }
     const KNOWN: [&[&str]; 3] =
         [&["/usr/bin/dnf", "install", "-y"], &["/usr/bin/apt-get", "install", "-y"], &["/usr/bin/pacman", "-S", "--noconfirm", "--needed"]];
     KNOWN.into_iter().find(|command| cfg!(target_os = "linux") && Path::new(command[0]).exists())
@@ -251,7 +267,8 @@ fn install_from_system(names: &[&str]) -> Result<bool, String> {
     let root = quiet_command(Path::new("id")).arg("-u").output().is_ok_and(|o| o.stdout.trim_ascii() == b"0");
     let command = system().ok_or(t!("Install the package with the program you installed TeX with."))?;
     let args: Vec<&str> = command.iter().chain(names).copied().collect();
-    let (success, output) = if root { run(Path::new(args[0]), &args[1..], None)? } else { run(Path::new("pkexec"), &args, None)? };
+    let (success, output) =
+        if root || cfg!(target_os = "macos") { run(Path::new(args[0]), &args[1..], None)? } else { run(Path::new("pkexec"), &args, None)? };
     if success {
         Ok(true)
     } else if ["No match for argument", "Unable to locate package", "target not found"].iter().any(|text| output.contains(text)) {
@@ -285,6 +302,13 @@ pub fn install(texbin: &Path, file: &str) -> Result<(), String> {
             let name = if file == BIBER { "/usr/bin/biber".to_owned() } else { format!("tex({file})") };
             if !install_from_system(&[&name])? {
                 return Err(unknown());
+            }
+        }
+        Some(Installer::Mpm(program)) => {
+            let name = if file == BIBER { BIBER } else { title(file) };
+            let (success, output) = run(&program, &["--install", name], Some(texbin))?;
+            if !success {
+                return Err(if output.is_empty() { unknown() } else { reason(&output) });
             }
         }
         Some(Installer::Tlmgr(program)) => {

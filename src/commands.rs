@@ -8,7 +8,7 @@ use super::*;
 use crate::search::fuzzy;
 use crate::spell::Language;
 use crate::theme::{icon, icon_font, Palette};
-use crate::view::ease_out;
+use crate::view::{ease_out, shortcut_label};
 
 const ROW: f32 = 32.0;
 const ROWS: usize = 10;
@@ -37,7 +37,7 @@ impl App {
     fn commands(&self) -> Vec<Command> {
         let mut out = Vec::new();
         let mut add = |title: &str, detail: &str, action| {
-            out.push(Command { icon: icon::RIGHT, title: title.to_owned(), detail: detail.to_owned(), action });
+            out.push(Command { icon: icon::RIGHT, title: title.to_owned(), detail: shortcut_label(detail), action });
         };
         let open = self.project.is_some();
         let on_off = |on: bool, hide: &'static str, show: &'static str| if on { hide } else { show };
