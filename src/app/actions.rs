@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub enum TopAction {
     NewProject,
     NewFile,

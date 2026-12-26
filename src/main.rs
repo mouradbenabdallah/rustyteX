@@ -21,6 +21,8 @@ mod highlight;
 mod images;
 mod kept;
 mod latex;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod math;
 mod packages;
 mod pdf;

@@ -28,8 +28,16 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
+pub fn shortcut_label(shortcut: &str) -> String {
+    if cfg!(target_os = "macos") {
+        shortcut.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘")
+    } else {
+        shortcut.to_owned()
+    }
+}
+
 pub fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
-    let clicked = ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked();
+    let clicked = ui.add(egui::Button::new(text).shortcut_text(shortcut_label(shortcut))).clicked();
     if clicked {
         ui.close();
     }
@@ -114,7 +122,7 @@ impl App {
                 let waiting = busy && !self.quiet;
                 let text = if waiting { t!("Compiling…") } else { t!("Recompile") };
                 if self.project.is_some() {
-                    compile = primary_button(ui, !waiting, text).on_hover_text("Ctrl+Enter").clicked();
+                    compile = primary_button(ui, !waiting, text).on_hover_text(shortcut_label("Ctrl+Enter")).clicked();
                 }
                 if theme::theme_switch(ui, self.cfg.dark, self.darkness).clicked() {
                     self.switch_theme();
@@ -130,167 +138,175 @@ impl App {
                 }
                 let buttons = ui.max_rect().right().min(ui.cursor().right());
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let mut menus = 0.0;
-                    egui::MenuBar::new().ui(ui, |ui| {
-                        ui.menu_button(t!("File"), |ui| {
-                            ui.set_min_width(250.0);
-                            let open = self.project.is_some();
-                            if menu_item(ui, t!("New project…"), "") {
-                                action = Some(TopAction::NewProject);
-                            }
-                            if open && menu_item(ui, t!("New file…"), "Ctrl+N") {
-                                action = Some(TopAction::NewFile);
-                            }
-                            ui.separator();
-                            if menu_item(ui, t!("Open folder…"), "Ctrl+O") {
-                                action = Some(TopAction::OpenFolder);
-                            }
-                            if !self.cfg.recent.is_empty() {
-                                ui.menu_button(t!("Open recent"), |ui| {
-                                    ui.set_min_width(240.0);
-                                    for path in &self.cfg.recent {
-                                        let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                                        if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
-                                            action = Some(TopAction::OpenRecent(path.clone()));
-                                            ui.close();
+                    let mut menus = ui.cursor().left();
+                    if !cfg!(target_os = "macos") {
+                        egui::MenuBar::new().ui(ui, |ui| {
+                            ui.menu_button(t!("File"), |ui| {
+                                ui.set_min_width(250.0);
+                                let open = self.project.is_some();
+                                if menu_item(ui, t!("New project…"), "") {
+                                    action = Some(TopAction::NewProject);
+                                }
+                                if open && menu_item(ui, t!("New file…"), "Ctrl+N") {
+                                    action = Some(TopAction::NewFile);
+                                }
+                                ui.separator();
+                                if menu_item(ui, t!("Open folder…"), "Ctrl+O") {
+                                    action = Some(TopAction::OpenFolder);
+                                }
+                                if !self.cfg.recent.is_empty() {
+                                    ui.menu_button(t!("Open recent"), |ui| {
+                                        ui.set_min_width(240.0);
+                                        for path in &self.cfg.recent {
+                                            let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                                            if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
+                                                action = Some(TopAction::OpenRecent(path.clone()));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                }
+                                if menu_item(ui, t!("Import ZIP…"), "") {
+                                    action = Some(TopAction::ImportZip);
+                                }
+                                if menu_item(ui, t!("Clone from GitHub…"), "") {
+                                    action = Some(TopAction::Clone);
+                                }
+                                ui.separator();
+                                if open && menu_item(ui, t!("Save"), "Ctrl+S") {
+                                    action = Some(TopAction::Save);
+                                }
+                                if open && menu_item(ui, t!("Export PDF…"), "Ctrl+E") {
+                                    action = Some(TopAction::ExportPdf);
+                                }
+                                if open && menu_item(ui, t!("Work together…"), "") {
+                                    action = Some(TopAction::Share);
+                                }
+                                if open && menu_item(ui, t!("Sync with GitHub…"), "") {
+                                    action = Some(TopAction::Git);
+                                }
+                                if open && menu_item(ui, t!("Export project as ZIP…"), "") {
+                                    action = Some(TopAction::ExportZip);
+                                }
+                                if open {
+                                    ui.separator();
+                                }
+                                if open && menu_item(ui, t!("Close project"), "") {
+                                    action = Some(TopAction::CloseProject);
+                                }
+                                if menu_item(ui, t!("Quit"), "") {
+                                    action = Some(TopAction::Quit);
+                                }
+                            });
+                            if self.project.is_some() {
+                                ui.menu_button(t!("Edit"), |ui| {
+                                    ui.set_min_width(230.0);
+                                    for (label, key, run) in [
+                                        (t!("Find"), "Ctrl+F", TopAction::Find),
+                                        (t!("Find and replace"), "Ctrl+H", TopAction::Replace),
+                                        (t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject),
+                                        (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
+                                    ] {
+                                        if menu_item(ui, label, key) {
+                                            action = Some(run);
                                         }
                                     }
                                 });
                             }
-                            if menu_item(ui, t!("Import ZIP…"), "") {
-                                action = Some(TopAction::ImportZip);
-                            }
-                            if menu_item(ui, t!("Clone from GitHub…"), "") {
-                                action = Some(TopAction::Clone);
-                            }
-                            ui.separator();
-                            if open && menu_item(ui, t!("Save"), "Ctrl+S") {
-                                action = Some(TopAction::Save);
-                            }
-                            if open && menu_item(ui, t!("Export PDF…"), "Ctrl+E") {
-                                action = Some(TopAction::ExportPdf);
-                            }
-                            if open && menu_item(ui, t!("Work together…"), "") {
-                                action = Some(TopAction::Share);
-                            }
-                            if open && menu_item(ui, t!("Sync with GitHub…"), "") {
-                                action = Some(TopAction::Git);
-                            }
-                            if open && menu_item(ui, t!("Export project as ZIP…"), "") {
-                                action = Some(TopAction::ExportZip);
-                            }
-                            if open {
-                                ui.separator();
-                            }
-                            if open && menu_item(ui, t!("Close project"), "") {
-                                action = Some(TopAction::CloseProject);
-                            }
-                            if menu_item(ui, t!("Quit"), "") {
-                                action = Some(TopAction::Quit);
-                            }
-                        });
-                        if self.project.is_some() {
-                            ui.menu_button(t!("Edit"), |ui| {
-                                ui.set_min_width(230.0);
-                                for (label, key, run) in [
-                                    (t!("Find"), "Ctrl+F", TopAction::Find),
-                                    (t!("Find and replace"), "Ctrl+H", TopAction::Replace),
-                                    (t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject),
-                                    (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
-                                ] {
-                                    if menu_item(ui, label, key) {
-                                        action = Some(run);
-                                    }
-                                }
-                            });
-                        }
-                        if self.project.is_some() {
-                            ui.menu_button(t!("Insert"), |ui| {
-                                ui.set_min_width(240.0);
-                                for (i, group) in tools::TOOLS.iter().enumerate() {
-                                    if i > 0 {
-                                        ui.separator();
-                                    }
-                                    for (name, shortcut, _, tool) in *group {
-                                        if menu_item(ui, lang::text(name), shortcut) {
-                                            action = Some(TopAction::Tool(*tool));
+                            if self.project.is_some() {
+                                ui.menu_button(t!("Insert"), |ui| {
+                                    ui.set_min_width(240.0);
+                                    for (i, group) in tools::TOOLS.iter().enumerate() {
+                                        if i > 0 {
+                                            ui.separator();
+                                        }
+                                        for (name, shortcut, _, tool) in *group {
+                                            if menu_item(ui, lang::text(name), shortcut) {
+                                                action = Some(TopAction::Tool(*tool));
+                                            }
                                         }
                                     }
-                                }
-                            });
-                        }
-                        ui.menu_button(t!("View"), |ui| {
-                            ui.set_min_width(210.0);
-                            let open = self.project.is_some();
-                            if menu_item(ui, t!("Command palette…"), "Ctrl+Shift+P") {
-                                action = Some(TopAction::Palette);
+                                });
                             }
-                            ui.separator();
-                            if open && menu_item(ui, if self.show_files { t!("Hide files") } else { t!("Show files") }, "Ctrl+Shift+E") {
-                                self.show_files = !self.show_files;
-                            }
-                            if open && menu_item(ui, if self.show_log { t!("Hide log") } else { t!("Show log") }, "Ctrl+L") {
-                                self.toggle_log();
-                            }
-                            if open {
-                                for (label, key, run) in [
-                                    (if self.show_outline { t!("Hide outline") } else { t!("Show outline") }, "", TopAction::ToggleOutline),
-                                    (if self.show_pdf { t!("Hide preview") } else { t!("Show preview") }, "", TopAction::TogglePdf),
-                                    (t!("Focus mode"), "F11", TopAction::Focus),
-                                    (t!("Present PDF"), "F5", TopAction::Present),
-                                ] {
-                                    if menu_item(ui, label, key) {
-                                        action = Some(run);
-                                    }
+                            ui.menu_button(t!("View"), |ui| {
+                                ui.set_min_width(210.0);
+                                let open = self.project.is_some();
+                                if menu_item(ui, t!("Command palette…"), "Ctrl+Shift+P") {
+                                    action = Some(TopAction::Palette);
                                 }
                                 ui.separator();
-                            }
-                            let mut live = self.cfg.live_preview;
-                            if ui.checkbox(&mut live, t!("Live preview")).on_hover_text(t!("Compile by itself after typing")).changed() {
-                                action = Some(TopAction::ToggleLive);
-                            }
-                            ui.menu_button(t!("Language"), |ui| {
-                                for language in &lang::ALL {
-                                    if ui.radio(lang::code() == language.code, language.name).clicked() {
-                                        self.cfg.language = language.code.to_owned();
-                                        lang::choose(language.code);
-                                        save_config(&self.cfg);
-                                        ui.close();
+                                if open && menu_item(ui, if self.show_files { t!("Hide files") } else { t!("Show files") }, "Ctrl+Shift+E")
+                                {
+                                    self.show_files = !self.show_files;
+                                }
+                                if open && menu_item(ui, if self.show_log { t!("Hide log") } else { t!("Show log") }, "Ctrl+L") {
+                                    self.toggle_log();
+                                }
+                                if open {
+                                    for (label, key, run) in [
+                                        (
+                                            if self.show_outline { t!("Hide outline") } else { t!("Show outline") },
+                                            "",
+                                            TopAction::ToggleOutline,
+                                        ),
+                                        (if self.show_pdf { t!("Hide preview") } else { t!("Show preview") }, "", TopAction::TogglePdf),
+                                        (t!("Focus mode"), "F11", TopAction::Focus),
+                                        (t!("Present PDF"), "F5", TopAction::Present),
+                                    ] {
+                                        if menu_item(ui, label, key) {
+                                            action = Some(run);
+                                        }
                                     }
+                                    ui.separator();
+                                }
+                                let mut live = self.cfg.live_preview;
+                                if ui.checkbox(&mut live, t!("Live preview")).on_hover_text(t!("Compile by itself after typing")).changed()
+                                {
+                                    action = Some(TopAction::ToggleLive);
+                                }
+                                ui.menu_button(t!("Language"), |ui| {
+                                    for language in &lang::ALL {
+                                        if ui.radio(lang::code() == language.code, language.name).clicked() {
+                                            self.cfg.language = language.code.to_owned();
+                                            lang::choose(language.code);
+                                            save_config(&self.cfg);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                ui.menu_button(t!("Spelling"), |ui| {
+                                    for language in Language::ALL {
+                                        if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
+                                            action = Some(TopAction::Spelling(language));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                ui.separator();
+                                if menu_item(ui, t!("Larger editor text"), "") {
+                                    self.change_font_size(1.0);
+                                }
+                                if menu_item(ui, t!("Smaller editor text"), "") {
+                                    self.change_font_size(-1.0);
+                                }
+                                ui.separator();
+                                if menu_item(ui, if self.cfg.dark { t!("Use light theme") } else { t!("Use dark theme") }, "") {
+                                    self.switch_theme();
                                 }
                             });
-                            ui.menu_button(t!("Spelling"), |ui| {
-                                for language in Language::ALL {
-                                    if ui.radio(self.cfg.spelling == language, language.label()).clicked() {
-                                        action = Some(TopAction::Spelling(language));
-                                        ui.close();
-                                    }
+                            ui.menu_button(t!("Help"), |ui| {
+                                ui.set_min_width(170.0);
+                                if menu_item(ui, t!("Report a problem…"), "") {
+                                    action = Some(TopAction::Report);
+                                }
+                                if menu_item(ui, t!("About rustyteX"), "") {
+                                    action = Some(TopAction::About);
                                 }
                             });
-                            ui.separator();
-                            if menu_item(ui, t!("Larger editor text"), "") {
-                                self.change_font_size(1.0);
-                            }
-                            if menu_item(ui, t!("Smaller editor text"), "") {
-                                self.change_font_size(-1.0);
-                            }
-                            ui.separator();
-                            if menu_item(ui, if self.cfg.dark { t!("Use light theme") } else { t!("Use dark theme") }, "") {
-                                self.switch_theme();
-                            }
+                            // The bar itself takes all the space.
+                            menus = ui.cursor().left();
                         });
-                        ui.menu_button(t!("Help"), |ui| {
-                            ui.set_min_width(170.0);
-                            if menu_item(ui, t!("Report a problem…"), "") {
-                                action = Some(TopAction::Report);
-                            }
-                            if menu_item(ui, t!("About rustyteX"), "") {
-                                action = Some(TopAction::About);
-                            }
-                        });
-                        // The bar itself takes all the space.
-                        menus = ui.cursor().left();
-                    });
+                    }
                     // The name of the project is in the middle, between the menus and the buttons.
                     let room = 2.0 * (center.x - menus).min(buttons - center.x) - 24.0;
                     let name = self.project.as_ref().map(ProjectState::name).filter(|_| room > 40.0).unwrap_or_default();
@@ -301,6 +317,36 @@ impl App {
                 });
             });
         });
+        #[cfg(target_os = "macos")]
+        {
+            let state = crate::macos_menu::MenuState {
+                project_open: self.project.is_some(),
+                show_files: self.show_files,
+                show_log: self.show_log,
+                show_outline: self.show_outline,
+                show_pdf: self.show_pdf,
+                live_preview: self.cfg.live_preview,
+                dark: self.cfg.dark,
+                language: lang::code().to_owned(),
+                spelling: self.cfg.spelling,
+                recent: self.cfg.recent.clone(),
+            };
+            crate::macos_menu::sync(ctx, &state);
+            for event in crate::macos_menu::take_events() {
+                match event {
+                    crate::macos_menu::MenuEvent::Action(a) => action = Some(a),
+                    crate::macos_menu::MenuEvent::ToggleFiles => self.show_files = !self.show_files,
+                    crate::macos_menu::MenuEvent::ToggleLog => self.toggle_log(),
+                    crate::macos_menu::MenuEvent::Language(code) => {
+                        self.cfg.language = code.clone();
+                        lang::choose(&code);
+                        save_config(&self.cfg);
+                    }
+                    crate::macos_menu::MenuEvent::FontSize(delta) => self.change_font_size(delta),
+                    crate::macos_menu::MenuEvent::SwitchTheme => self.switch_theme(),
+                }
+            }
+        }
         if let Some(action) = action {
             self.handle_action(action, ctx);
         }

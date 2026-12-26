@@ -24,6 +24,11 @@ snow = "0.10"
 spellbook = "0.4.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSEvent"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell"] }
 
