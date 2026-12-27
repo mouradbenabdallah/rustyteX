@@ -10,15 +10,30 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use eframe::egui;
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::font::GlyphRun;
+use hayro::hayro_interpret::hayro_cmap::BfString;
+use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_interpret::{
+    interpret_page, ClipPath, Context, Device, DrawMode, DrawProps, ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask,
+};
 use hayro::hayro_syntax::object::{Dict, MaybeRef, Object, ObjectIdentifier};
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::{BezPath, Rect};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::Pixmap;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
 use crate::store::guarded;
+
+#[derive(Clone, Debug)]
+pub struct TextGlyph {
+    pub text: String,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
 
 #[derive(Clone, Copy)]
 pub struct PageInfo {
@@ -82,6 +97,71 @@ impl Document {
         out.pdfs.extend(new.pdfs);
         out
     }
+
+    /// Extracts positioned Unicode glyphs on `page` in PDF points (origin at top-left).
+    pub fn page_text(&self, page: usize) -> Vec<TextGlyph> {
+        let Some(&(file, index)) = self.places.get(page) else {
+            return Vec::new();
+        };
+        let Some(page) = self.pdfs[file].pages().get(index) else {
+            return Vec::new();
+        };
+        catch_unwind(AssertUnwindSafe(|| extract_text(page))).unwrap_or_default()
+    }
+}
+
+struct TextCollector {
+    glyphs: Vec<TextGlyph>,
+}
+
+impl<'a> Device<'a> for TextCollector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: hayro::hayro_interpret::BlendMode, _: bool, _: bool) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+    fn draw_image(&mut self, _: hayro::hayro_interpret::Image<'a, '_>, _: ImageDrawProps<'_>) {}
+
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+        for pg in run.glyphs() {
+            let Some(unicode) = pg.as_unicode() else {
+                continue;
+            };
+            let text = match unicode {
+                BfString::Char(c) => c.to_string(),
+                BfString::String(s) => s,
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let full = props.transform * pg.transform();
+            let [a, b, c, d, tx, ty] = full.as_coeffs();
+            let h = (c * c + d * d).sqrt().max(6.0) as f32;
+            let w = (a * a + b * b).sqrt().max(4.0) as f32 * 0.55;
+            let left = tx as f32;
+            let bottom = ty as f32 + h * 0.22;
+            let top = ty as f32 - h * 0.85;
+            self.glyphs.push(TextGlyph { text, left, top, right: left + w, bottom });
+        }
+    }
+}
+
+fn extract_text(page: &Page<'_>) -> Vec<TextGlyph> {
+    let (w, h) = page.render_dimensions();
+    let target = Rect::new(0.0, 0.0, w as f64, h as f64);
+    let cache = InterpreterCache::new();
+    let mut state = Context::new(page.initial_transform(true).to_kurbo(), target, &cache, page.xref(), InterpreterSettings::default());
+    let mut device = TextCollector { glyphs: Vec::new() };
+    interpret_page(page, &mut state, &mut device);
+    // Refine right edges when consecutive glyphs sit on the same baseline.
+    for i in 0..device.glyphs.len().saturating_sub(1) {
+        let next = device.glyphs[i + 1].clone();
+        let cur = &mut device.glyphs[i];
+        if (cur.top - next.top).abs() < 3.0 && next.left > cur.left && next.left - cur.left < (cur.bottom - cur.top) * 1.5 {
+            cur.right = next.left.max(cur.left + 1.0);
+        }
+    }
+    device.glyphs
 }
 
 /// Sums up everything that is drawn on a page: its text and lines, pictures and fonts.

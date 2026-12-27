@@ -36,6 +36,10 @@ struct PreviewResult {
     wanted: Vec<RenderKey>,
     /// Page and position of a double click, in PDF points.
     source: Option<(usize, f32, f32)>,
+    /// Completed drag selection in the PDF, to sync with the editor.
+    selection_done: Option<PdfSelection>,
+    /// User asked to copy selected PDF text.
+    copy_selection: bool,
 }
 
 impl App {
@@ -147,6 +151,18 @@ impl App {
         if let Some((page, x, y)) = result.source {
             self.show_in_source(page, x, y);
         }
+        if result.copy_selection {
+            if let Some(pdf) = self.pdf.as_mut() {
+                let text = pdf.selected_text();
+                if !text.is_empty() {
+                    ui.ctx().copy_text(text);
+                }
+            }
+        }
+        if let Some(sel) = result.selection_done {
+            self.select_in_source(sel);
+        }
+        self.sync_editor_selection_to_pdf();
         if export {
             self.export_pdf();
         }
@@ -169,6 +185,75 @@ impl App {
         if self.select_file(&file) {
             self.goto = Some(editor::Goto::Line(line));
         }
+    }
+
+    /// Highlights the source lines matching a drag selection in the PDF (without stealing focus).
+    pub fn select_in_source(&mut self, sel: PdfSelection) {
+        let (start, end) = ordered_sel(sel);
+        let Some(sync) = self.sync.as_ref() else {
+            return;
+        };
+        let a = sync.source_at(start.0, start.1, start.2);
+        let b = sync.source_at(end.0, end.1, end.2);
+        let Some((file, line_a)) = a.and_then(|(f, l)| Some((latex::joined(&self.sync_folder, f)?, l))) else {
+            return;
+        };
+        let line_b =
+            b.and_then(|(f, l)| Some((latex::joined(&self.sync_folder, f)?, l))).filter(|(f, _)| *f == file).map_or(line_a, |(_, l)| l);
+        let (from_line, to_line) = (line_a.min(line_b), line_a.max(line_b));
+        if self.select_file(&file) {
+            if let Some(project) = self.project.as_ref() {
+                if let Some(range) = line_char_range(&project.buffer, from_line, to_line) {
+                    self.goto = Some(editor::Goto::Range(range, false));
+                }
+            }
+        }
+    }
+
+    /// Mirrors the current editor text selection onto the PDF preview.
+    fn sync_editor_selection_to_pdf(&mut self) {
+        let (Some(project), Some(pdf)) = (self.project.as_ref(), self.pdf.as_mut()) else {
+            return;
+        };
+        let Some(file) = project.active.as_deref() else {
+            pdf.editor_highlight = None;
+            return;
+        };
+        let Some(sel) = self.selection.as_ref().filter(|r| !r.is_empty()) else {
+            pdf.editor_highlight = None;
+            pdf.last_editor_sel = None;
+            return;
+        };
+        let start_line = line_at_char(&project.buffer, sel.start);
+        let end_line = line_at_char(&project.buffer, sel.end.saturating_sub(1).max(sel.start));
+        let key = (file.to_owned(), start_line, end_line);
+        if pdf.last_editor_sel.as_ref() == Some(&key) {
+            return;
+        }
+        pdf.last_editor_sel = Some(key);
+        let inside = if self.sync_folder.is_empty() {
+            Some(file)
+        } else {
+            file.strip_prefix(self.sync_folder.as_str()).and_then(|r| r.strip_prefix('/'))
+        };
+        let area = inside.and_then(|rel| {
+            let sync = self.sync.as_ref()?;
+            let (p1, a1) = sync.place_of(rel, start_line)?;
+            if let Some((_p2, a2)) = (end_line != start_line).then(|| sync.place_of(rel, end_line)).flatten().filter(|(p, _)| *p == p1) {
+                Some((
+                    p1,
+                    synctex::Area {
+                        left: a1.left.min(a2.left),
+                        top: a1.top.min(a2.top),
+                        right: a1.right.max(a2.right),
+                        bottom: a1.bottom.max(a2.bottom),
+                    },
+                ))
+            } else {
+                Some((p1, a1))
+            }
+        });
+        pdf.editor_highlight = area.filter(|(p, _)| *p < pdf.pages.len());
     }
 
     /// Scrolls the PDF to the line with the cursor. `explain` tells the user when that is impossible.
@@ -321,7 +406,8 @@ fn thumbnails(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> Vec<RenderK
         let left = ui.max_rect().left() + (ui.max_rect().width() - THUMB_WIDTH) / 2.0;
         let marker = ui.painter().add(egui::Shape::Noop);
         ui.add_space(10.0);
-        for (i, info) in pdf.pages.iter().enumerate() {
+        for i in 0..pdf.pages.len() {
+            let info = pdf.pages[i];
             let height = THUMB_WIDTH * info.height / info.width;
             let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), height + 28.0), Sense::click());
             let rect = Rect::from_min_size(pos2(left, slot.top() + 4.0), vec2(THUMB_WIDTH, height));
@@ -449,7 +535,11 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
         let mut wanted: Vec<(f32, RenderKey)> = Vec::new();
         let (mut first, mut last) = (usize::MAX, 0);
         let mut source = None;
-        for (i, info) in pdf.pages.iter().enumerate() {
+        let mut selection_done = None;
+        let mut copy_selection = pdf.selection.is_some()
+            && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || (i.modifiers.command && i.key_pressed(Key::C)));
+        for i in 0..pdf.pages.len() {
+            let info = pdf.pages[i];
             let size = vec2(info.width, info.height) * scale;
             let top = tops[i] * scale;
             if top + size.y < near.min.y || top > near.max.y {
@@ -457,7 +547,7 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
             }
             (first, last) = (first.min(i), i);
             let rect = Rect::from_min_size(origin + vec2((content.x - size.x) / 2.0, top), size);
-            let key = (i, render_width(*info, scale, ppp));
+            let key = (i, render_width(info, scale, ppp));
             let missing = !pdf.is_current(key);
             if missing && pdf.is_resizing(i) {
                 ui.ctx().request_repaint_after(Duration::from_millis(30));
@@ -502,11 +592,73 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
                 }
                 debug_assert_eq!(page, i);
             }
-            let response = ui.interact(rect, Id::unique(("pdf_page", i)), Sense::click());
+            if let Some((_page, place)) = pdf.editor_highlight.filter(|(page, _)| *page == i) {
+                let min = rect.min + vec2(place.left, place.top) * scale;
+                let max = rect.min + vec2(place.right, place.bottom) * scale;
+                let mark = Rect::from_min_max(min, max).expand2(vec2(4.0, 2.0));
+                ui.painter().rect_filled(mark, CornerRadius::same(3), ACCENT.gamma_multiply(0.16));
+            }
+            for glyph in pdf.selected_glyphs_on(i) {
+                let min = rect.min + vec2(glyph.left, glyph.top) * scale;
+                let max = rect.min + vec2(glyph.right, glyph.bottom) * scale;
+                let mark = Rect::from_min_max(min, max);
+                ui.painter().rect_filled(mark, CornerRadius::same(2), Color32::from_rgba_unmultiplied(66, 133, 244, 75));
+            }
+            let response = ui.interact(rect, Id::unique(("pdf_page", i)), Sense::click_and_drag());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t!("Page {number}", number = i + 1)));
-            if let (true, Some(at)) = (response.double_clicked(), response.interact_pointer_pos()) {
-                let at = (at - rect.min) / scale;
-                source = Some((i, at.x, at.y));
+            if response.hovered() {
+                if let Some(pos) = ui.input(|inp| inp.pointer.hover_pos()) {
+                    let pt = (pos - rect.min) / scale;
+                    if pdf.text_in(i).iter().any(|g| pt.x >= g.left && pt.x <= g.right && pt.y >= g.top && pt.y <= g.bottom) {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                    }
+                }
+            }
+            if response.drag_started() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let at = (at - rect.min) / scale;
+                    let pt = (i, at.x, at.y);
+                    let shift = ui.input(|inp| inp.modifiers.shift);
+                    if shift {
+                        if let Some(sel) = &mut pdf.selection {
+                            sel.focus = pt;
+                        } else {
+                            pdf.selection = Some(PdfSelection { anchor: pt, focus: pt });
+                        }
+                    } else {
+                        pdf.selection = Some(PdfSelection { anchor: pt, focus: pt });
+                    }
+                }
+            } else if response.dragged() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let at = (at - rect.min) / scale;
+                    if let Some(sel) = &mut pdf.selection {
+                        sel.focus = (i, at.x, at.y);
+                    }
+                }
+            } else if response.drag_stopped() {
+                if let Some(sel) = pdf.selection {
+                    let dx = (sel.anchor.1 - sel.focus.1).abs();
+                    let dy = (sel.anchor.2 - sel.focus.2).abs();
+                    if sel.anchor.0 != sel.focus.0 || dx > 4.0 || dy > 4.0 {
+                        selection_done = Some(sel);
+                    }
+                }
+            } else if response.double_clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let at = (at - rect.min) / scale;
+                    source = Some((i, at.x, at.y));
+                }
+            } else if response.clicked() {
+                pdf.selection = None;
+            }
+            if pdf.selection.is_some() {
+                response.context_menu(|ui| {
+                    if ui.button(t!("Copy")).clicked() {
+                        copy_selection = true;
+                        ui.close();
+                    }
+                });
             }
         }
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -514,8 +666,35 @@ fn pdf_pages(ui: &mut egui::Ui, pdf: &mut PdfState, p: &Palette) -> PreviewResul
         if first <= last {
             pdf.forget_pictures(first..=last);
         }
-        PreviewResult { wanted, source }
+        PreviewResult { wanted, source, selection_done, copy_selection }
     });
     pdf.offset = output.state.clamped_offset();
     output.inner
+}
+
+fn line_at_char(text: &str, char_idx: usize) -> usize {
+    text.chars().take(char_idx).filter(|&c| c == '\n').count() + 1
+}
+
+fn line_char_range(text: &str, from_line: usize, to_line: usize) -> Option<std::ops::Range<usize>> {
+    let mut line = 1usize;
+    let mut start = None;
+    let mut end = None;
+    let mut chars = 0usize;
+    for ch in text.chars() {
+        if line == from_line && start.is_none() {
+            start = Some(chars);
+        }
+        if ch == '\n' {
+            if line == to_line {
+                end = Some(chars);
+                break;
+            }
+            line += 1;
+        }
+        chars += 1;
+    }
+    let s = start?;
+    let e = end.unwrap_or(chars);
+    Some(s..e.max(s))
 }
