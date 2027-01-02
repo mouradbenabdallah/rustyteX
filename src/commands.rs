@@ -48,6 +48,7 @@ impl App {
             add(t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject);
             add(t!("Check before submitting"), "", TopAction::CheckBeforeSubmitting);
             add(t!("Version history"), "", TopAction::History);
+            add(t!("Make slides from the report"), "", TopAction::MakeSlides);
             add(t!("Show cursor position in PDF"), "Ctrl+J", TopAction::ShowInPdf);
             add(t!("Present PDF"), "F5", TopAction::Present);
             add(if self.focus { t!("Leave focus mode") } else { t!("Focus mode") }, "F11", TopAction::Focus);

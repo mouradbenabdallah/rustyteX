@@ -521,6 +521,10 @@ msgstr "Vérifier avant de rendre"
 msgid "Version history"
 msgstr "Historique des versions"
 
+#: src/commands.rs src/view.rs
+msgid "Make slides from the report"
+msgstr "Créer les diapos à partir du rapport"
+
 #: src/commands.rs
 msgid "Show cursor position in PDF"
 msgstr "Montrer la position du curseur dans le PDF"
@@ -2235,6 +2239,18 @@ msgstr "L’autre ordinateur a envoyé un fichier endommagé."
 msgid "Someone else made {path} first. Your version is now {name}."
 msgstr "Quelqu’un d’autre a créé {path} avant vous. Votre version s’appelle maintenant {name}."
 
+#: src/slides.rs
+msgid "Slides can be made from a LaTeX report."
+msgstr "Les diapos se créent à partir d’un rapport LaTeX."
+
+#: src/slides.rs src/templates.rs
+msgid "Could not create {path}: {reason}."
+msgstr "Impossible de créer {path} : {reason}."
+
+#: src/slides.rs
+msgid "The slides are in {name}. Change them as you like, then compile."
+msgstr "Les diapos sont dans {name}. Modifiez-les, puis compilez."
+
 #: src/spell.rs
 msgid "Match the document"
 msgstr "Selon le document"
@@ -2774,10 +2790,6 @@ msgstr "Le modèle se trouve ensuite sous Fichier > Nouveau projet dans rustyteX
 #: src/templates.rs
 msgid "There is no place for your own templates."
 msgstr "Il n’y a pas d’emplacement pour vos propres modèles."
-
-#: src/templates.rs
-msgid "Could not create {path}: {reason}."
-msgstr "Impossible de créer {path} : {reason}."
 
 #: src/templates.rs
 msgid "The file {name} of the template {template} cannot be read."

@@ -221,6 +221,7 @@ impl App {
                                         (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
                                         (t!("Check before submitting"), "", TopAction::CheckBeforeSubmitting),
                                         (t!("Version history"), "", TopAction::History),
+                                        (t!("Make slides from the report"), "", TopAction::MakeSlides),
                                     ] {
                                         if menu_item(ui, label, key) {
                                             action = Some(run);

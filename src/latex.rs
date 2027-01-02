@@ -82,7 +82,7 @@ pub fn code(line: &str) -> &str {
 const LONGEST: usize = 2000;
 
 /// The text between the brace at the start of `text` and the one that closes it.
-fn braced(text: &str) -> Option<&str> {
+pub fn braced(text: &str) -> Option<&str> {
     let mut depth = 0;
     for (i, c) in text.char_indices().take(LONGEST) {
         match c {

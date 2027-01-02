@@ -520,6 +520,10 @@ msgstr ""
 msgid "Version history"
 msgstr ""
 
+#: src/commands.rs src/view.rs
+msgid "Make slides from the report"
+msgstr ""
+
 #: src/commands.rs
 msgid "Show cursor position in PDF"
 msgstr ""
@@ -2234,6 +2238,18 @@ msgstr ""
 msgid "Someone else made {path} first. Your version is now {name}."
 msgstr ""
 
+#: src/slides.rs
+msgid "Slides can be made from a LaTeX report."
+msgstr ""
+
+#: src/slides.rs src/templates.rs
+msgid "Could not create {path}: {reason}."
+msgstr ""
+
+#: src/slides.rs
+msgid "The slides are in {name}. Change them as you like, then compile."
+msgstr ""
+
 #: src/spell.rs
 msgid "Match the document"
 msgstr ""
@@ -2772,10 +2788,6 @@ msgstr ""
 
 #: src/templates.rs
 msgid "There is no place for your own templates."
-msgstr ""
-
-#: src/templates.rs
-msgid "Could not create {path}: {reason}."
 msgstr ""
 
 #: src/templates.rs

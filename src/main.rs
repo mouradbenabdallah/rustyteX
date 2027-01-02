@@ -36,6 +36,7 @@ mod project;
 mod report;
 mod search;
 mod share;
+mod slides;
 mod spell;
 mod store;
 mod submit;
