@@ -19,7 +19,7 @@ fn words(name: &str, text: &str) -> usize {
     if !project::is_tex(name) {
         return count(text);
     }
-    highlight::Cache::default().prose(text, true, &(0..text.len())).into_iter().map(|range| count(&text[range])).sum()
+    highlight::Cache::default().prose_syntax(text, highlight::Syntax::Latex, &(0..text.len())).into_iter().map(|range| count(&text[range])).sum()
 }
 
 /// The page goal of a project, from the goals in the settings.
@@ -76,7 +76,7 @@ impl App {
             ui.separator();
             ui.weak(t!("Words in each file"));
             // Counted again only after a change.
-            let key = egui::Id::new(("words_in_files", &root));
+            let key = egui::Id::unique(("words_in_files", &root));
             let revision = self.revision;
             let known = ui.data(|d| d.get_temp::<(u64, Vec<(String, usize)>)>(key));
             let files = match known.filter(|(counted, _)| *counted == revision) {

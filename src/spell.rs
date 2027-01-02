@@ -221,12 +221,16 @@ mod tests {
 
     #[test]
     fn templates_have_no_mistakes() {
-        let mut s = speller(Language::English);
+        let mut english = speller(Language::English);
+        let mut french = speller(Language::French);
         let mut found = Vec::new();
         for template in crate::templates::built_in() {
-            for (name, bytes) in template.files("My project").unwrap() {
+            let files = template.files("My project").unwrap();
+            let main = files.iter().find(|(name, _)| name == "main.tex").map(|(_, bytes)| String::from_utf8_lossy(bytes));
+            let s = if main.is_some_and(|main| is_french(&main)) { &mut french } else { &mut english };
+            for (name, bytes) in files {
                 let text = String::from_utf8(bytes.into_owned()).unwrap_or_default();
-                let words = if name.ends_with(".tex") { wrong(&mut s, &text) } else { Vec::new() };
+                let words = if name.ends_with(".tex") { wrong(s, &text) } else { Vec::new() };
                 // The name of a person.
                 let words = words.into_iter().filter(|word| *word != "Lamport");
                 found.extend(words.map(|word| format!("{}/{name}: {word}", template.id)));
