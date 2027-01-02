@@ -190,6 +190,32 @@ You can also write [Typst](https://typst.app) documents (`.typ`). Typst is not i
 
 <p align="center"><img src="docs/line.svg" width="100%" height="4" alt=""></p>
 
+## PFE report template
+
+Start your end of studies report with the cover, jury table and chapters already in place. Choose
+*New project*, then **PFE report (French)** or **PFE report (English)**.
+
+<p align="center">
+  <img src="assets/templates/pfe-fr/preview.png" width="280" alt="Cover page of the French PFE report">
+  &nbsp;&nbsp;
+  <img src="assets/templates/pfe-en/preview.png" width="280" alt="Cover page of the English PFE report">
+</p>
+
+- Dedication, acknowledgments, table of contents, lists of figures and tables, and abbreviations
+- General introduction, two example chapters, general conclusion, bibliography and appendices
+- A back cover with the summary in French and in English
+- Write your title, name and institute at the top of `main.tex`
+- Put your school's logo in `images/logo.png`, and an Arabic summary in `images/arabic.jpg` if you need one
+
+The layout is adapted from the report template by Sarah Ouerghemmi, after Nizar Tenzekhti.
+
+**Before you hand it in**
+
+- **Page goal:** click the word count to set how many pages you need, and see the words in each file
+- **Check before submitting:** missing references, figures never mentioned and places still to fill in
+- **Version history:** go back to how a file was earlier
+- **Slides from the report:** a first draft of your presentation, made from your chapters
+
 ## Install
 
 Everything is on the page of the [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest).
