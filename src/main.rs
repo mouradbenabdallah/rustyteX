@@ -16,6 +16,7 @@ mod compile;
 mod editor;
 mod format;
 mod git;
+mod goal;
 mod help;
 mod highlight;
 mod images;

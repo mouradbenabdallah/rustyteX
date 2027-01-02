@@ -61,6 +61,8 @@ pub struct Config {
     pub files_ratio: f32,
     /// Share of the remaining workspace width given to the PDF preview.
     pub pdf_ratio: f32,
+    /// How many pages the report of a project should have.
+    pub goals: Vec<(PathBuf, usize)>,
 }
 
 impl Default for Config {
@@ -83,6 +85,7 @@ impl Default for Config {
             maximized: false,
             files_ratio: DEFAULT_FILES_RATIO,
             pdf_ratio: DEFAULT_PDF_RATIO,
+            goals: Vec::new(),
         }
     }
 }
@@ -112,6 +115,7 @@ const WINDOW_SIZE: &str = "window=";
 const WINDOW_MAXIMIZED: &str = "window-maximized";
 const FILES_RATIO: &str = "files-ratio=";
 const PDF_RATIO: &str = "pdf-ratio=";
+const GOAL: &str = "goal=";
 
 fn parse_window_size(value: &str) -> Option<(f32, f32)> {
     let (w, h) = value.trim().split_once('x')?;
@@ -167,6 +171,11 @@ pub fn parse_config(text: &str) -> Config {
     if let Some(r) = text.lines().find_map(|l| l.trim().strip_prefix(PDF_RATIO)?.parse::<f32>().ok()).filter(|r| r.is_finite()) {
         cfg.pdf_ratio = r.clamp(0.20, 0.78);
     }
+    cfg.goals = text
+        .lines()
+        .filter_map(|l| l.strip_prefix(GOAL)?.split_once('|'))
+        .filter_map(|(pages, path)| Some((PathBuf::from(path), pages.parse().ok()?)))
+        .collect();
     let language = text.lines().find_map(|l| Language::from_code(l.trim().strip_prefix(SPELLING)?));
     cfg.spelling = language.unwrap_or(cfg.spelling);
     let mut projs: Vec<PathBuf> = lines
@@ -187,6 +196,7 @@ pub fn parse_config(text: &str) -> Config {
                 && !l.starts_with(WINDOW_SIZE)
                 && !l.starts_with(FILES_RATIO)
                 && !l.starts_with(PDF_RATIO)
+                && !l.starts_with(GOAL)
         })
         .map(PathBuf::from)
         .collect();
@@ -280,6 +290,10 @@ pub fn format_config(cfg: &Config) -> String {
     }
     if (cfg.pdf_ratio - DEFAULT_PDF_RATIO).abs() > 0.001 {
         out.push_str(&format!("{PDF_RATIO}{:.4}\n", cfg.pdf_ratio.clamp(0.20, 0.78)));
+    }
+    for (path, pages) in &cfg.goals {
+        let path = path.to_string_lossy().replace(['\r', '\n'], "");
+        out.push_str(&format!("{GOAL}{pages}|{path}\n"));
     }
     out
 }

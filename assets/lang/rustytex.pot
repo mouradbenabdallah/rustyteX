@@ -938,6 +938,34 @@ msgstr ""
 msgid "Could not create the folder {parent}: {reason}."
 msgstr ""
 
+#: src/goal.rs
+msgid "{count} words"
+msgstr ""
+
+#: src/goal.rs
+msgid "{done} of {goal} pages"
+msgstr ""
+
+#: src/goal.rs
+msgid "Words and pages"
+msgstr ""
+
+#: src/goal.rs
+msgid "Page goal"
+msgstr ""
+
+#: src/goal.rs
+msgid "Compile to count the pages."
+msgstr ""
+
+#: src/goal.rs
+msgid "Words in each file"
+msgstr ""
+
+#: src/goal.rs
+msgid "Total"
+msgstr ""
+
 #: src/help.rs
 msgid "This is only a part of a document"
 msgstr ""
@@ -3182,10 +3210,6 @@ msgstr ""
 
 #: src/view.rs
 msgid "Line {line}, column {column}"
-msgstr ""
-
-#: src/view.rs
-msgid "{count} words"
 msgstr ""
 
 #: src/view.rs

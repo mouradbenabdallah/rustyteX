@@ -471,7 +471,7 @@ impl App {
                         let (line, column) = self.cursor;
                         let words = self.word_count(ui);
                         ui.label(small(t!("Line {line}, column {column}", line, column), p.muted));
-                        ui.label(small(t!("{count} words", count = words), p.muted));
+                        self.word_goal(ui, words);
                     }
                     // An update that goes on after its note was hidden.
                     if !self.show_update {

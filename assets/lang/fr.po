@@ -939,6 +939,34 @@ msgstr "Choisissez un dossier."
 msgid "Could not create the folder {parent}: {reason}."
 msgstr "Impossible de créer le dossier {parent} : {reason}."
 
+#: src/goal.rs
+msgid "{count} words"
+msgstr "{count} mots"
+
+#: src/goal.rs
+msgid "{done} of {goal} pages"
+msgstr "{done} sur {goal} pages"
+
+#: src/goal.rs
+msgid "Words and pages"
+msgstr "Mots et pages"
+
+#: src/goal.rs
+msgid "Page goal"
+msgstr "Objectif de pages"
+
+#: src/goal.rs
+msgid "Compile to count the pages."
+msgstr "Compilez pour compter les pages."
+
+#: src/goal.rs
+msgid "Words in each file"
+msgstr "Mots par fichier"
+
+#: src/goal.rs
+msgid "Total"
+msgstr "Total"
+
 #: src/help.rs
 msgid "This is only a part of a document"
 msgstr "Ce n’est qu’une partie d’un document"
@@ -3184,10 +3212,6 @@ msgstr "Afficher les problèmes"
 #: src/view.rs
 msgid "Line {line}, column {column}"
 msgstr "Ligne {line}, colonne {column}"
-
-#: src/view.rs
-msgid "{count} words"
-msgstr "{count} mots"
 
 #: src/view.rs
 msgid "Retry"
