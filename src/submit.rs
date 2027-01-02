@@ -253,7 +253,8 @@ mod tests {
 
     #[test]
     fn reads_the_margins_from_the_log() {
-        let log = "Overfull \\hbox (12.5pt too wide) in paragraph at lines 3--4\nOverfull \\hbox (0.4pt too wide) in paragraph at lines 9--9\n";
+        let log =
+            "Overfull \\hbox (12.5pt too wide) in paragraph at lines 3--4\nOverfull \\hbox (0.4pt too wide) in paragraph at lines 9--9\n";
         assert_eq!(overflows(log).len(), 1);
     }
 }
