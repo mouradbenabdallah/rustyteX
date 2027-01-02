@@ -23,11 +23,11 @@ One click, no account. Pick your system:
 
 | Your computer | Get rustyteX | LaTeX engine |
 | :--- | :---: | :--- |
-| **Windows** 10 and 11 | [![Download for Windows](https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.5/rustyteX-3.1.5-windows-x64-setup.exe) | Included |
-| **Ubuntu**, Debian, Linux Mint | [![Download for Ubuntu](https://img.shields.io/badge/Download-Ubuntu-e95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.5/rustytex_3.1.5_amd64.deb) | Included |
-| **Arch** | [![Download for Arch](https://img.shields.io/badge/Download-Arch-1793d1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.5/rustytex-bin-3.1.5-1-x86_64.pkg.tar.zst) | Included |
-| **Fedora** | [![Download for Fedora](https://img.shields.io/badge/Download-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.5/rustytex-3.1.5-1.x86_64.rpm) | Installed with it |
-| **macOS** (experimental), Apple Silicon | [![Download for macOS](https://img.shields.io/badge/Download-macOS-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.1.5/rustyteX-3.1.5-macos.dmg) | Included |
+| **Windows** 10 and 11 | [![Download for Windows](https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.2.0/rustyteX-3.2.0-windows-x64-setup.exe) | Included |
+| **Ubuntu**, Debian, Linux Mint | [![Download for Ubuntu](https://img.shields.io/badge/Download-Ubuntu-e95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.2.0/rustytex_3.2.0_amd64.deb) | Included |
+| **Arch** | [![Download for Arch](https://img.shields.io/badge/Download-Arch-1793d1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.2.0/rustytex-bin-3.2.0-1-x86_64.pkg.tar.zst) | Included |
+| **Fedora** | [![Download for Fedora](https://img.shields.io/badge/Download-Fedora-51a2da?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.2.0/rustytex-3.2.0-1.x86_64.rpm) | Installed with it |
+| **macOS** (experimental), Apple Silicon | [![Download for macOS](https://img.shields.io/badge/Download-macOS-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/mouradbenabdallah/rustyteX/releases/download/v3.2.0/rustyteX-3.2.0-macos.dmg) | Included |
 
 Other Linux, or nothing to install? Take a portable file from the
 [latest release](https://github.com/mouradbenabdallah/rustyteX/releases/latest). Stuck? See [Install](#install).

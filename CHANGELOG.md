@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.2.0
+
+### For your end of studies report
+
+- New templates: PFE report in French and in English
+- Set a page goal and see the words in each file, by clicking the word count
+- **Check before submitting** finds missing references, figures that are never mentioned, places still to fill in and text
+  beyond the margins
+- **Version history** keeps older versions of your files on your computer, ready to restore
+- **Make slides from the report** writes a first draft of your presentation
+
 ## 3.1.5
 
 ### macOS with TeX included
