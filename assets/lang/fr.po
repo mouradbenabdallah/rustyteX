@@ -281,7 +281,7 @@ msgstr "Recherche de la version…"
 msgid "TeX is not installed."
 msgstr "TeX n’est pas installé."
 
-#: src/app/dialogs.rs src/share.rs src/submit.rs src/sync.rs src/theme.rs src/view/problems.rs
+#: src/app/dialogs.rs src/history.rs src/share.rs src/submit.rs src/sync.rs src/theme.rs src/view/problems.rs
 msgid "Close"
 msgstr "Fermer"
 
@@ -516,6 +516,10 @@ msgstr "Rechercher dans le projet"
 #: src/commands.rs src/submit.rs src/view.rs
 msgid "Check before submitting"
 msgstr "Vérifier avant de rendre"
+
+#: src/commands.rs src/history.rs src/view.rs
+msgid "Version history"
+msgstr "Historique des versions"
 
 #: src/commands.rs
 msgid "Show cursor position in PDF"
@@ -1634,6 +1638,36 @@ msgstr "{name} est une image. Ouvrez d’abord un document, puis déposez l’im
 #: src/help.rs
 msgid "rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."
 msgstr "rustyteX ne peut pas ouvrir {name}. Ouvrez un fichier .tex, un dossier ou un fichier ZIP."
+
+#: src/history.rs
+msgid "Just now"
+msgstr "À l'instant"
+
+#: src/history.rs
+msgid "{count} minute ago"
+msgid_plural "{count} minutes ago"
+msgstr[0] "Il y a {count} minute"
+msgstr[1] "Il y a {count} minutes"
+
+#: src/history.rs
+msgid "{count} hour ago"
+msgid_plural "{count} hours ago"
+msgstr[0] "Il y a {count} heure"
+msgstr[1] "Il y a {count} heures"
+
+#: src/history.rs
+msgid "{count} day ago"
+msgid_plural "{count} days ago"
+msgstr[0] "Il y a {count} jour"
+msgstr[1] "Il y a {count} jours"
+
+#: src/history.rs
+msgid "No older version yet. One is kept while you work and save."
+msgstr "Pas encore d'ancienne version. Elles sont gardées quand vous travaillez et enregistrez."
+
+#: src/history.rs
+msgid "Restore this version"
+msgstr "Restaurer cette version"
 
 #: src/images.rs
 msgid "The file is damaged. Copy or export the picture again."

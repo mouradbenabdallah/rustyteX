@@ -107,6 +107,7 @@ pub struct App {
     pub show_about: bool,
     /// What the check before submitting found, while it is shown.
     pub findings: Option<Vec<crate::submit::Finding>>,
+    pub versions: Option<crate::history::Versions>,
     pub update_rx: Option<Receiver<Option<String>>>,
     pub update_check_rx: Option<Receiver<Result<Option<String>, String>>>,
     pub update: Option<String>,
@@ -222,6 +223,7 @@ impl App {
             toast_retry: None,
             show_about: false,
             findings: None,
+            versions: None,
             update_rx: None,
             update_check_rx: None,
             update: None,
@@ -549,6 +551,7 @@ impl App {
             });
             match store::write(&path, p.buffer.as_bytes()) {
                 Ok(()) => {
+                    crate::history::keep(&p.root, &rel, &p.saved);
                     p.saved = p.buffer.clone();
                     p.last_edit = None;
                     self.outdated = true;
@@ -1049,6 +1052,7 @@ impl App {
         self.dialogs(&ctx);
         self.about_window(&ctx);
         self.findings_window(&ctx);
+        self.history_window(&ctx);
     }
 }
 

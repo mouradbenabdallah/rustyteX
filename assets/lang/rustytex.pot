@@ -280,7 +280,7 @@ msgstr ""
 msgid "TeX is not installed."
 msgstr ""
 
-#: src/app/dialogs.rs src/share.rs src/submit.rs src/sync.rs src/theme.rs src/view/problems.rs
+#: src/app/dialogs.rs src/history.rs src/share.rs src/submit.rs src/sync.rs src/theme.rs src/view/problems.rs
 msgid "Close"
 msgstr ""
 
@@ -514,6 +514,10 @@ msgstr ""
 
 #: src/commands.rs src/submit.rs src/view.rs
 msgid "Check before submitting"
+msgstr ""
+
+#: src/commands.rs src/history.rs src/view.rs
+msgid "Version history"
 msgstr ""
 
 #: src/commands.rs
@@ -1632,6 +1636,36 @@ msgstr ""
 
 #: src/help.rs
 msgid "rustyteX cannot open {name}. Open a .tex file, a folder or a ZIP file."
+msgstr ""
+
+#: src/history.rs
+msgid "Just now"
+msgstr ""
+
+#: src/history.rs
+msgid "{count} minute ago"
+msgid_plural "{count} minutes ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/history.rs
+msgid "{count} hour ago"
+msgid_plural "{count} hours ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/history.rs
+msgid "{count} day ago"
+msgid_plural "{count} days ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/history.rs
+msgid "No older version yet. One is kept while you work and save."
+msgstr ""
+
+#: src/history.rs
+msgid "Restore this version"
 msgstr ""
 
 #: src/images.rs

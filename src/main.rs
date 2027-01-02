@@ -19,6 +19,7 @@ mod git;
 mod goal;
 mod help;
 mod highlight;
+mod history;
 mod images;
 mod kept;
 mod latex;

@@ -220,6 +220,7 @@ impl App {
                                         (t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject),
                                         (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
                                         (t!("Check before submitting"), "", TopAction::CheckBeforeSubmitting),
+                                        (t!("Version history"), "", TopAction::History),
                                     ] {
                                         if menu_item(ui, label, key) {
                                             action = Some(run);
