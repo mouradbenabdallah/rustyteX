@@ -19,7 +19,11 @@ fn words(name: &str, text: &str) -> usize {
     if !project::is_tex(name) {
         return count(text);
     }
-    highlight::Cache::default().prose_syntax(text, highlight::Syntax::Latex, &(0..text.len())).into_iter().map(|range| count(&text[range])).sum()
+    highlight::Cache::default()
+        .prose_syntax(text, highlight::Syntax::Latex, &(0..text.len()))
+        .into_iter()
+        .map(|range| count(&text[range]))
+        .sum()
 }
 
 /// The page goal of a project, from the goals in the settings.
