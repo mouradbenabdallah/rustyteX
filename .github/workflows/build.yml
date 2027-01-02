@@ -34,8 +34,14 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - shell: bash
+        run: |
+          say() { t=$(head -c 3500 "$2"); t=${t//$'\r'/}; t=${t//\%/%25}; t=${t//$'\n'/%0A}; echo "::error title=$1::$t"; }
+          if ! cargo fmt --check > fmt.log 2>&1; then say fmt fmt.log; fi
+          if ! cargo clippy --locked --all-targets --message-format=short -- -D warnings > clippy.log 2>&1; then
+            grep -E '(error|warning)(\[|:)' clippy.log > short.log; say clippy short.log; exit 1
+          fi
+          [ ! -s fmt.log ]
 
   windows:
     runs-on: windows-latest
