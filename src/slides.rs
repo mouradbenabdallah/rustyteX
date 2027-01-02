@@ -196,7 +196,9 @@ mod tests {
         let main = "\\documentclass[french]{report}\n\\begin{document}\n\\chapter*{Remerciements}\n\\section{Hidden}\n\\include{one}\n\\end{document}\n";
         let one = "\\chapter{Analyse}\n\\section{Besoins}\n\\subsection{Acteurs}\n\\begin{figure}\\includegraphics[width=3cm]{a.png}\n\\caption{Un \\textbf{schéma}}\n\\end{figure}\n";
         let slides = make(main, "R&D", &|name| (name == "one").then(|| one.to_owned()));
-        for part in ["\\section{Analyse}", "\\begin{frame}{Besoins}", "\\item Acteurs", "{a.png}", "{Un \\textbf{schéma}}", "R\\&D", "Merci"] {
+        for part in
+            ["\\section{Analyse}", "\\begin{frame}{Besoins}", "\\item Acteurs", "{a.png}", "{Un \\textbf{schéma}}", "R\\&D", "Merci"]
+        {
             assert!(slides.contains(part), "no {part} in {slides}");
         }
         assert!(!slides.contains("Hidden") && !slides.contains("Remerciements"), "{slides}");
