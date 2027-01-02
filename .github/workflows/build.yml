@@ -314,6 +314,9 @@ jobs:
           [ "$ok" = 1 ]
           if [ -d dist-tex/TinyTeX/tlpkg/backups ]; then rm -r dist-tex/TinyTeX/tlpkg/backups; fi
       - run: desktop-file-validate packaging/rustytex.desktop
+      - run: TEXBIN="$PWD/dist-tex/TinyTeX/bin/x86_64-linux" cargo test --release --locked draws_missing_template_pictures -- --ignored
+      - run: base64 -w 3800 assets/templates/pfe-fr/preview.png | { n=0; while read -r part || [ -n "$part" ]; do echo "::notice title=pfe-fr-$n::$part"; n=$((n+1)); done; }
+      - run: base64 -w 3800 assets/templates/pfe-en/preview.png | { n=0; while read -r part || [ -n "$part" ]; do echo "::notice title=pfe-en-$n::$part"; n=$((n+1)); done; }
       - run: TEXBIN="$PWD/dist-tex/TinyTeX/bin/x86_64-linux" bash .github/test.sh
       - run: cargo build --release --locked
       - run: cargo install cargo-about@0.9.3 --locked --features cli

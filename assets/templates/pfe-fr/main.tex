@@ -1,0 +1,38 @@
+% End of studies project (PFE). Fill in the lines below, then write in the folder chapters.
+% For a logo on the cover, put logo.png into a folder named images.
+% Layout adapted from the report template by Sarah Ouerghemmi, after Nizar Tenzekhti.
+\documentclass[12pt,a4paper,oneside,french]{pfe-report}
+
+\title{@TITLE@}
+\author{Prénom NOM}
+\renewcommand{\institute}{Nom de l'institut}
+\renewcommand{\contentsname}{Table des matières}
+\renewcommand{\listfigurename}{Table des figures}
+\renewcommand{\listtablename}{Liste des tableaux}
+\renewcommand{\chaptername}{Chapitre}
+\renewcommand{\figurename}{Figure}
+\renewcommand{\tablename}{Tableau}
+\renewcommand{\bibname}{Bibliographie}
+\renewcommand{\appendixname}{Annexe}
+
+\begin{document}
+
+\input{chapters/cover}
+\onehalfspacing
+\pagenumbering{roman}
+\input{chapters/dedication}
+\input{chapters/acknowledgments}
+\allthelists
+\input{chapters/abbreviations}
+
+\clearpage
+\pagenumbering{arabic}
+\input{chapters/introduction}
+\input{chapters/chapter-1}
+\input{chapters/chapter-2}
+\input{chapters/conclusion}
+\input{chapters/bibliography}
+\input{chapters/appendices}
+\input{chapters/back-cover}
+
+\end{document}

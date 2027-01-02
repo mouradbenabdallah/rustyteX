@@ -4,7 +4,18 @@ use crate::app::App;
 use crate::{latex, project, store};
 
 /// Parts of a report that nobody presents.
-const NOT_SHOWN: [&str; 6] = ["Dédicaces", "Remerciements", "Résumé", "Abstract", "Acknowledgments", "Dedication"];
+const NOT_SHOWN: [&str; 10] = [
+    "Dédicaces",
+    "Remerciements",
+    "Résumé",
+    "Liste des abréviations",
+    "Annexes",
+    "Dedication",
+    "Acknowledgments",
+    "Abstract",
+    "List of abbreviations",
+    "Appendices",
+];
 /// Files that include each other must end somewhere.
 const DEEPEST: usize = 8;
 

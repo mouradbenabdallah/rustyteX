@@ -230,6 +230,10 @@ mod tests {
             let main = files.iter().find(|(name, _)| name == "main.tex").map(|(_, bytes)| String::from_utf8_lossy(bytes));
             let s = if main.is_some_and(|main| is_french(&main)) { &mut french } else { &mut english };
             for (name, bytes) in files {
+                // The summary there is in two languages.
+                if name == "chapters/back-cover.tex" {
+                    continue;
+                }
                 let text = String::from_utf8(bytes.into_owned()).unwrap_or_default();
                 let words = if name.ends_with(".tex") { wrong(s, &text) } else { Vec::new() };
                 // The name of a person.
