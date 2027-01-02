@@ -3366,12 +3366,12 @@ msgstr ""
 msgid "Report"
 msgstr ""
 
-#: assets/templates/pfe-en
-msgid "PFE report (English)"
-msgstr ""
-
 #: assets/templates/pfe-fr
 msgid "PFE report (French)"
+msgstr ""
+
+#: assets/templates/pfe-en
+msgid "PFE report (English)"
 msgstr ""
 
 #: assets/templates/thesis

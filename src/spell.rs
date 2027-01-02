@@ -230,8 +230,8 @@ mod tests {
             let main = files.iter().find(|(name, _)| name == "main.tex").map(|(_, bytes)| String::from_utf8_lossy(bytes));
             let s = if main.is_some_and(|main| is_french(&main)) { &mut french } else { &mut english };
             for (name, bytes) in files {
-                // The summary there is in two languages.
-                if name == "chapters/back-cover.tex" {
+                // These have titles and a summary in another language.
+                if ["chapters/back-cover.tex", "chapters/bibliography.tex"].contains(&name.as_str()) {
                     continue;
                 }
                 let text = String::from_utf8(bytes.into_owned()).unwrap_or_default();
