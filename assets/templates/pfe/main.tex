@@ -1,0 +1,93 @@
+% Rapport de projet de fin d'études. Remplacez les textes entre crochets.
+% Pour le logo, mettez logo.png à côté de ce fichier : il est placé tout seul.
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[left=3cm,right=2.5cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage{setspace}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\renewcommand{\contentsname}{Table des matières}
+\renewcommand{\listfigurename}{Table des figures}
+\renewcommand{\listtablename}{Liste des tableaux}
+\renewcommand{\chaptername}{Chapitre}
+\renewcommand{\figurename}{Figure}
+\renewcommand{\tablename}{Tableau}
+\renewcommand{\bibname}{Bibliographie}
+
+\onehalfspacing
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\nouppercase{\leftmark}}
+\fancyfoot[C]{\thepage}
+
+% Les informations de la page de garde.
+\newcommand{\ministere}{Ministère de l'Enseignement Supérieur et de la Recherche Scientifique}
+\newcommand{\universite}{[Nom de l'université]}
+\newcommand{\institut}{[Nom de l'institut]}
+\newcommand{\diplome}{[Licence / Mastère / Diplôme national d'ingénieur]}
+\newcommand{\specialite}{[Spécialité]}
+\newcommand{\auteur}{[Prénom Nom]}
+\newcommand{\encadrant}{[Prénom Nom]}
+\newcommand{\encadrantpro}{[Prénom Nom]}
+\newcommand{\entreprise}{[Nom de l'entreprise]}
+\newcommand{\annee}{2026 -- 2027}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  République Tunisienne\par
+  \ministere\par
+  \vspace{0.4cm}
+  {\large\bfseries \universite\par}
+  {\large \institut\par}
+  \vspace{0.6cm}
+  \IfFileExists{logo.png}{\includegraphics[height=2.5cm]{logo.png}\par}{}
+  \vfill
+  {\Large Rapport de projet de fin d'études\par}
+  \vspace{0.3cm}
+  Présenté en vue de l'obtention du\par
+  \diplome\par
+  Spécialité : \specialite\par
+  \vfill
+  \rule{\linewidth}{1pt}\par
+  \vspace{0.4cm}
+  {\huge\bfseries @TITLE@\par}
+  \vspace{0.2cm}
+  \rule{\linewidth}{1pt}\par
+  \vfill
+  Réalisé par\par
+  {\large\bfseries \auteur\par}
+  \vfill
+  \begin{tabular}{@{}ll@{}}
+    Encadrant universitaire : & \encadrant \\
+    Encadrant professionnel : & \encadrantpro \\
+    Organisme d'accueil : & \entreprise \\
+  \end{tabular}\par
+  \vfill
+  Année universitaire \annee\par
+\end{titlepage}
+
+\pagenumbering{roman}
+\include{chapters/debut}
+\tableofcontents
+\listoffigures
+\listoftables
+
+\clearpage
+\pagenumbering{arabic}
+\include{chapters/introduction}
+\include{chapters/contexte}
+\include{chapters/analyse}
+\include{chapters/realisation}
+\include{chapters/conclusion}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

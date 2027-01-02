@@ -3252,6 +3252,10 @@ msgstr ""
 msgid "Report"
 msgstr ""
 
+#: assets/templates/pfe
+msgid "PFE (Tunisia)"
+msgstr ""
+
 #: assets/templates/thesis
 msgid "Thesis"
 msgstr ""

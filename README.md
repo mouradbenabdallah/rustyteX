@@ -149,8 +149,8 @@ Look at the pictures of your project and add them with one click, or paste them 
   <source media="(prefers-color-scheme: dark)" srcset="docs/templates-dark.png">
   <img src="docs/templates-light.png" alt="The templates with small pictures of their first pages">
 </picture>
-<br><b>14 templates, and your own</b><br>
-Report, thesis, slides, lab report, homework, CV, letter and more. To add your own, choose
+<br><b>15 templates, and your own</b><br>
+Report, PFE, thesis, slides, lab report, homework, CV, letter and more. To add your own, choose
 <i>New project &gt; Add your own</i> and put a folder with your document there.
 </td>
 <td valign="top">

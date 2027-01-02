@@ -3253,6 +3253,10 @@ msgstr "Article"
 msgid "Report"
 msgstr "Rapport"
 
+#: assets/templates/pfe
+msgid "PFE (Tunisia)"
+msgstr "PFE (Tunisie)"
+
 #: assets/templates/thesis
 msgid "Thesis"
 msgstr "Mémoire ou thèse"
