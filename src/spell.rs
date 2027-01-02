@@ -225,7 +225,8 @@ mod tests {
         let mut french = speller(Language::French);
         let mut found = Vec::new();
         for template in crate::templates::built_in() {
-            let files = template.files("My project").unwrap();
+            // Without a name: it would be English in a French template.
+            let files = template.files("").unwrap();
             let main = files.iter().find(|(name, _)| name == "main.tex").map(|(_, bytes)| String::from_utf8_lossy(bytes));
             let s = if main.is_some_and(|main| is_french(&main)) { &mut french } else { &mut english };
             for (name, bytes) in files {
