@@ -61,7 +61,7 @@ pub struct Heading {
 }
 
 /// The text without its comment.
-fn code(line: &str) -> &str {
+pub fn code(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut from = 0;
     while let Some(rel) = bytes[from..].iter().position(|&b| b == b'%') {

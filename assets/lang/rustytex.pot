@@ -280,7 +280,7 @@ msgstr ""
 msgid "TeX is not installed."
 msgstr ""
 
-#: src/app/dialogs.rs src/share.rs src/sync.rs src/theme.rs src/view/problems.rs
+#: src/app/dialogs.rs src/share.rs src/submit.rs src/sync.rs src/theme.rs src/view/problems.rs
 msgid "Close"
 msgstr ""
 
@@ -510,6 +510,10 @@ msgstr ""
 
 #: src/commands.rs src/macos_menu.rs src/view.rs
 msgid "Find in project"
+msgstr ""
+
+#: src/commands.rs src/submit.rs src/view.rs
+msgid "Check before submitting"
 msgstr ""
 
 #: src/commands.rs
@@ -2278,6 +2282,46 @@ msgstr ""
 
 #: src/store.rs
 msgid "This file is damaged."
+msgstr ""
+
+#: src/submit.rs
+msgid "Still to fill in: {text}"
+msgstr ""
+
+#: src/submit.rs
+msgid "The label {name} is used twice."
+msgstr ""
+
+#: src/submit.rs
+msgid "There is no label {name}."
+msgstr ""
+
+#: src/submit.rs
+msgid "There is no source {name} in the bibliography."
+msgstr ""
+
+#: src/submit.rs
+msgid "This table has no caption."
+msgstr ""
+
+#: src/submit.rs
+msgid "This figure has no caption."
+msgstr ""
+
+#: src/submit.rs
+msgid "This table is never mentioned in the text."
+msgstr ""
+
+#: src/submit.rs
+msgid "This figure is never mentioned in the text."
+msgstr ""
+
+#: src/submit.rs
+msgid "Text goes beyond the margin by {points} pt, at lines {lines}."
+msgstr ""
+
+#: src/submit.rs
+msgid "Nothing to fix was found."
 msgstr ""
 
 #: src/sync.rs

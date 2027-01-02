@@ -219,6 +219,7 @@ impl App {
                                         (t!("Find and replace"), "Ctrl+H", TopAction::Replace),
                                         (t!("Find in project"), "Ctrl+Shift+F", TopAction::FindInProject),
                                         (t!("Show in PDF"), "Ctrl+J", TopAction::ShowInPdf),
+                                        (t!("Check before submitting"), "", TopAction::CheckBeforeSubmitting),
                                     ] {
                                         if menu_item(ui, label, key) {
                                             action = Some(run);

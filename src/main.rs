@@ -37,6 +37,7 @@ mod search;
 mod share;
 mod spell;
 mod store;
+mod submit;
 mod symbols;
 mod sync;
 mod synctex;

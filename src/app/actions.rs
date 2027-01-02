@@ -24,6 +24,7 @@ pub enum TopAction {
     Find,
     Replace,
     FindInProject,
+    CheckBeforeSubmitting,
     ShowInPdf,
     Present,
     Focus,
@@ -127,6 +128,7 @@ impl App {
             TopAction::Find => self.open_find(false, false),
             TopAction::Replace => self.open_find(true, false),
             TopAction::FindInProject => self.open_find(self.find.replacing, true),
+            TopAction::CheckBeforeSubmitting => self.check_before_submitting(),
             TopAction::ShowInPdf => self.show_in_pdf(true),
             TopAction::Present => self.start_presentation(ctx),
             TopAction::Focus => {
